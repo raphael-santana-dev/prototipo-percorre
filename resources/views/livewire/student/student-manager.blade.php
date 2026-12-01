@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
 
     <x-page-header 
@@ -7,13 +13,13 @@
         :breadcrumbs="$breadcrumbs" 
         :metricas="$metricas ?? null">
 
-        <x-slot name="actions">
-            @if(feature('estudante.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.criar')))
+        @if($pode('secretaria.alunos.criar_acesso'))
+            <x-slot name="actions">
                 <button wire:click="openModal" class="flex items-center gap-2 px-4 py-2 text-white transition-colors rounded-lg shadow-sm bg-purpura-500 hover:bg-purpura-600">
                     <i class="ph ph-plus text-lg"></i> Novo Aluno
                 </button>
-            @endif
-        </x-slot>
+            </x-slot>
+        @endif
 
         <x-slot name="filters">
             <div class="flex gap-2">
@@ -82,10 +88,10 @@
                 
                 <td class="px-4 py-2.5 whitespace-nowrap">
                     <div class="flex items-center gap-2">
+                        @if($pode('secretaria.alunos.status'))
                             <x-toggle :status="$student->is_active" action="toggleStatus({{ $student->id }})" />
-                        
-                            <span class="w-2 h-2 rounded-full {{ $student->is_active ? 'bg-green-500' : 'bg-gray-400' }}"></span>
-                        
+                        @endif
+                        <span class="w-2 h-2 rounded-full {{ $student->is_active ? 'bg-green-500' : 'bg-gray-400' }}"></span>
                         <span class="text-[10px] font-bold {{ $student->is_active ? 'text-green-600' : 'text-gray-400' }}">
                             {{ $student->is_active ? 'ATIVO' : 'INATIVO' }}
                         </span>
@@ -94,8 +100,10 @@
 
                 <td class="px-4 py-2.5 whitespace-nowrap">
                     <div class="flex items-center gap-2">
+                        @if($pode('secretaria.alunos.matricular'))
                             <x-toggle :status="$student->matriculado" action="toggleMatriculado({{ $student->id }})" />
-                            <span class="w-2 h-2 rounded-full {{ $student->matriculado ? 'bg-green-500' : 'bg-gray-400' }}"></span>
+                        @endif
+                        <span class="w-2 h-2 rounded-full {{ $student->matriculado ? 'bg-green-500' : 'bg-gray-400' }}"></span>
                         <span class="text-[10px] font-bold {{ $student->matriculado ? 'text-green-600' : 'text-gray-400' }}">
                             {{ $student->matriculado ? 'MATRICULADO' : 'PENDENTE' }}
                         </span>
@@ -104,23 +112,25 @@
                 
                 <td class="px-4 py-2.5 whitespace-nowrap text-right">
                     <div class="flex items-center justify-end gap-1">
-                        @if(feature('estudante.visualizar') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.visualizar')))
+                        @if($pode('secretaria.alunos.visualizar'))
                             <button wire:click="showQuickDetails({{ $student->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ficha Rápida">
                                 <i class="text-lg ph ph-info"></i>
                             </button>
+                        @endif
 
+                        @if($pode('secretaria.alunos.detalhar'))
                             <a href="{{ route('students.show', $student->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-ponkan-500 hover:bg-ponkan-50 dark:hover:bg-gray-600" title="Ver Perfil Completo">
                                 <i class="text-lg ph ph-eye"></i>
                             </a>
                         @endif
                         
-                        @if(feature('estudante.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.editar')))
+                        @if($pode('secretaria.alunos.editar'))
                             <button wire:click="edit({{ $student->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-600" title="Editar Matrícula">
                                 <i class="text-lg ph ph-pencil-simple"></i>
                             </button>
                         @endif
                         
-                        @if(feature('estudante.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.excluir')))
+                        @if($pode('secretaria.alunos.excluir'))
                             <button wire:click="delete({{ $student->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir Aluno" onclick="confirm('Excluir permanentemente este aluno do sistema?') || event.stopImmediatePropagation()">
                                 <i class="text-lg ph ph-trash"></i>
                             </button>
@@ -130,7 +140,7 @@
             </tr>
         @empty
             <tr>
-                <td colspan="5" class="px-4 py-8 text-center text-gray-500">
+                <td colspan="6" class="px-4 py-8 text-center text-gray-500">
                     <p class="font-semibold">Nenhum aluno encontrado.</p>
                     <p class="text-xs mt-1">Ajuste os filtros ou cadastre um novo aluno.</p>
                 </td>
@@ -138,7 +148,7 @@
         @endforelse
 
         <x-slot name="gridSlot">
-            @foreach ( $registros as $student )
+            @foreach ($registros as $student)
                 <div class="flex flex-col p-4 bg-white border border-gray-100 shadow-sm rounded-xl dark:bg-gray-800 dark:border-gray-700 hover:shadow-md transition-shadow">
                     <div class="flex items-center justify-between mb-2">
                         <div class="text-sm font-bold text-gray-900 dark:text-white truncate">{{ $student->name }}</div>
@@ -159,9 +169,9 @@
                     
                     <div class="flex items-center justify-between mt-auto pt-4 border-t border-gray-100 dark:border-gray-700">
                         <div>
-                            @if(feature('estudante.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.editar')))
+                            @if($pode('secretaria.alunos.status'))
                                 <x-toggle :status="$student->is_active" action="toggleStatus({{ $student->id }})" />
-                                @else
+                            @else
                                 <span class="w-2 h-2 rounded-full {{ $student->is_active ? 'bg-green-500' : 'bg-gray-400' }}"></span>
                             @endif
                             <div class="text-[10px] mt-1 font-bold {{ $student->is_active ? 'text-green-600' : 'text-gray-500' }}">
@@ -170,23 +180,25 @@
                         </div>
                     
                         <div class="flex items-center gap-1">
-                            @if(feature('estudante.visualizar') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.visualizar')))
+                            @if($pode('secretaria.alunos.visualizar'))
                                 <button wire:click="showQuickDetails({{ $student->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ficha Rápida">
                                     <i class="text-lg ph ph-info"></i>
                                 </button>
+                            @endif
 
+                            @if($pode('secretaria.alunos.detalhar'))
                                 <a href="{{ route('students.show', $student->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-ponkan-500 hover:bg-ponkan-50 dark:hover:bg-gray-600" title="Ver Perfil Completo">
                                     <i class="text-lg ph ph-eye"></i>
-                                </button>
+                                </a>
                             @endif
                         
-                            @if(feature('estudante.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.editar')))
+                            @if($pode('secretaria.alunos.editar'))
                                 <button wire:click="edit({{ $student->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-600" title="Editar Matrícula">
                                     <i class="text-lg ph ph-pencil-simple"></i>
                                 </button>
                             @endif
                         
-                            @if(feature('estudante.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('estudante.excluir')))
+                            @if($pode('secretaria.alunos.excluir'))
                                 <button wire:click="delete({{ $student->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir Aluno" onclick="confirm('Excluir permanentemente este aluno do sistema?') || event.stopImmediatePropagation()">
                                     <i class="text-lg ph ph-trash"></i>
                                 </button>
@@ -242,38 +254,44 @@
                             </div>
 
                             <div class="sm:col-span-2 pt-2 flex flex-col gap-3">
-                                <label class="flex items-center gap-2 cursor-pointer w-max">
-                                    <input type="checkbox" wire:model="is_active" class="w-5 h-5 text-purpura-600 border-gray-300 rounded focus:ring-purpura-500 dark:bg-gray-700 dark:border-gray-600">
-                                    <span class="text-sm font-bold text-gray-900 dark:text-gray-300">Matrícula Ativa</span>
+                                <label class="flex items-center gap-2 w-max {{ $isEditMode && !$pode('secretaria.alunos.status') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer' }}">
+                                    <input type="checkbox" wire:model="is_active" @disabled($isEditMode && !$pode('secretaria.alunos.status')) class="w-5 h-5 text-purpura-600 border-gray-300 rounded focus:ring-purpura-500 dark:bg-gray-700 dark:border-gray-600">
+                                    <span class="text-sm font-bold text-gray-900 dark:text-gray-300">Acesso Ativo</span>
                                 </label>
 
-                                <label class="flex items-center gap-2 cursor-pointer w-max">
-                                    <input type="checkbox" wire:model.live="is_aprendiz" class="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600">
-                                    <span class="text-sm font-bold text-indigo-700 dark:text-indigo-400">Aluno do Programa Aprendiz?</span>
-                                </label>
+                                @if($pode('secretaria.alunos.aprendizagem'))
+                                    <label class="flex items-center gap-2 cursor-pointer w-max">
+                                        <input type="checkbox" wire:model.live="is_aprendiz" class="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600">
+                                        <span class="text-sm font-bold text-indigo-700 dark:text-indigo-400">Aluno do Programa Aprendiz?</span>
+                                    </label>
+                                @endif
                             </div>
                         </div>
 
-                        <div class="sm:col-span-2 p-4 bg-indigo-50 border border-indigo-100 rounded-lg dark:bg-indigo-900/10 dark:border-indigo-800" x-show="$wire.is_aprendiz" x-cloak>
-                            <label class="block mb-1 text-sm font-bold text-indigo-900 dark:text-indigo-300">
-                                <i class="ph-fill ph-buildings"></i> Empresa Vinculada <span class="text-red-500">*</span>
-                            </label>
-                            <select wire:model="empresa_id" class="w-full mt-1 border-indigo-200 rounded-md shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:bg-gray-800 dark:border-gray-700 dark:text-white">
-                                <option value="">Selecione a empresa parceira...</option>
-                                @foreach($empresas as $empresa)
-                                    <option value="{{ $empresa->id }}">{{ $empresa->nome_fantasia ?? $empresa->razao_social }}</option>
-                                @endforeach
-                            </select>
-                            @error('empresa_id') <span class="block mt-1 text-xs text-red-500 font-bold">{{ $message }}</span> @enderror
-                        </div>
+                        @if($pode('secretaria.alunos.aprendizagem'))
+                            <div class="sm:col-span-2 p-4 bg-indigo-50 border border-indigo-100 rounded-lg dark:bg-indigo-900/10 dark:border-indigo-800" x-show="$wire.is_aprendiz" x-cloak>
+                                <label class="block mb-1 text-sm font-bold text-indigo-900 dark:text-indigo-300">
+                                    <i class="ph-fill ph-buildings"></i> Empresa Vinculada <span class="text-red-500">*</span>
+                                </label>
+                                <select wire:model="empresa_id" class="w-full mt-1 border-indigo-200 rounded-md shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:bg-gray-800 dark:border-gray-700 dark:text-white">
+                                    <option value="">Selecione a empresa parceira...</option>
+                                    @foreach($empresas as $empresa)
+                                        <option value="{{ $empresa->id }}">{{ $empresa->nome_fantasia ?? $empresa->razao_social }}</option>
+                                    @endforeach
+                                </select>
+                                @error('empresa_id') <span class="block mt-1 text-xs text-red-500 font-bold">{{ $message }}</span> @enderror
+                            </div>
+                        @endif
 
                         <div class="flex justify-end gap-3 pt-4 mt-6 border-t border-gray-100 dark:border-gray-700">
                             <button type="button" wire:click="$set('showModal', false)" class="px-4 py-2 text-sm font-bold border rounded-lg text-purpura-500 border-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-700">
                                 Cancelar
                             </button>
-                            <button type="submit" class="px-4 py-2 text-sm font-bold text-white rounded-lg shadow-sm bg-ponkan-500 hover:bg-ponkan-600">
-                                Salvar Matrícula
-                            </button>
+                            @if($isEditMode ? $pode('secretaria.alunos.editar') : $pode('secretaria.alunos.criar_acesso'))
+                                <button type="submit" class="px-4 py-2 text-sm font-bold text-white rounded-lg shadow-sm bg-ponkan-500 hover:bg-ponkan-600">
+                                    Salvar Matrícula
+                                </button>
+                            @endif
                         </div>
                     </form>
                 </div>
