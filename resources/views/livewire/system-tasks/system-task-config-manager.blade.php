@@ -1,12 +1,20 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     <div class="mb-6 flex justify-between items-end">
         <div>
             <h1 class="text-2xl font-black text-gray-900 flex items-center gap-2"><i class="ph-bold ph-plugs text-purpura-600"></i> Hub de Integrações (Dicionário de Models)</h1>
             <p class="text-sm text-gray-500 font-medium">Defina onde o sistema deve buscar os IDs (foreign keys) quando receber textos via planilhas externas.</p>
         </div>
-        <button wire:click="abrirModalNovo" class="bg-purpura-600 hover:bg-purpura-700 text-white font-bold py-2 px-4 rounded-lg shadow-sm flex items-center gap-2">
-            <i class="ph-bold ph-plus"></i> Novo Mapeamento
-        </button>
+        @if($pode('administracao.hub_integracao.acessar'))
+            <button wire:click="abrirModalNovo" class="bg-purpura-600 hover:bg-purpura-700 text-white font-bold py-2 px-4 rounded-lg shadow-sm flex items-center gap-2">
+                <i class="ph-bold ph-plus"></i> Novo Mapeamento
+            </button>
+        @endif
     </div>
 
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
@@ -30,8 +38,10 @@
                             @if($c->auto_cadastro) <span class="bg-green-100 text-green-700 px-2 py-1 rounded text-[10px] font-bold">SIM</span> @else <span class="bg-red-100 text-red-700 px-2 py-1 rounded text-[10px] font-bold">NÃO</span> @endif
                         </td>
                         <td class="p-4 text-right">
-                            <button wire:click="editar({{ $c->id }})" class="p-1.5 text-blue-500 hover:bg-blue-50 rounded"><i class="ph-fill ph-pencil-simple text-lg"></i></button>
-                            <button wire:click="excluir({{ $c->id }})" class="p-1.5 text-red-500 hover:bg-red-50 rounded"><i class="ph-fill ph-trash text-lg"></i></button>
+                            @if($pode('administracao.hub_integracao.acessar'))
+                                <button wire:click="editar({{ $c->id }})" class="p-1.5 text-blue-500 hover:bg-blue-50 rounded"><i class="ph-fill ph-pencil-simple text-lg"></i></button>
+                                <button wire:click="excluir({{ $c->id }})" class="p-1.5 text-red-500 hover:bg-red-50 rounded"><i class="ph-fill ph-trash text-lg"></i></button>
+                            @endif
                         </td>
                     </tr>
                 @empty

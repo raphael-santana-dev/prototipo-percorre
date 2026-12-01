@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     <x-page-header 
         title="Grupos" 
@@ -6,7 +12,7 @@
         :breadcrumbs="$breadcrumbs" 
         :metricas="$metricas ?? null">
 
-        @if(feature('acl.role.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.role.criar')))
+        @if($pode('administracao.perfis.criar'))
             <x-slot name="actions">
                 <button wire:click="openModal" class="flex items-center gap-2 px-4 py-2 text-white transition-colors rounded-lg shadow-sm bg-purpura-500 hover:bg-purpura-600">
                     <i class="ph ph-plus text-lg"></i> Novos Grupos
@@ -45,19 +51,19 @@
                 
                 <td class="px-4 py-2.5 whitespace-nowrap text-right">
                     <div class="flex items-center justify-end gap-1">
-                        @if(feature('acl.role.permissoes') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.role.permissoes')))
+                        @if($pode('administracao.perfis.editar'))
                             <a href="{{ route('roles.permissions', $role->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-ponkan-500 hover:bg-ponkan-50 dark:hover:bg-gray-600" title="Gerenciar Permissões do Grupo">
                                 <i class="text-lg ph ph-key"></i>
                             </a>
                         @endif
                         
                         @if(!in_array($role->name, ['dev', 'admin']))
-                            @if(feature('acl.role.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.role.editar')))
+                            @if($pode('administracao.perfis.editar'))
                                 <button wire:click="edit({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Editar Nome">
                                     <i class="text-lg ph ph-pencil-simple"></i>
                                 </button>
                             @endif
-                            @if(feature('acl.role.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.role.excluir')))
+                            @if($pode('administracao.perfis.excluir'))
                                 <button wire:click="delete({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir Grupo" onclick="confirm('Excluir este grupo permanentemente?') || event.stopImmediatePropagation()">
                                     <i class="text-lg ph ph-trash"></i>
                                 </button>
@@ -84,16 +90,22 @@
                     </div>
                     <div class="flex items-center justify-end mt-auto pt-4 border-t border-gray-100 dark:border-gray-700">
                         <div class="flex items-center gap-1">
-                            <a href="{{ route('roles.permissions', $role->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-ponkan-500 hover:bg-ponkan-50 dark:hover:bg-gray-600" title="Permissões">
-                                <i class="text-lg ph ph-key"></i>
-                            </a>
+                            @if($pode('administracao.perfis.editar'))
+                                <a href="{{ route('roles.permissions', $role->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-ponkan-500 hover:bg-ponkan-50 dark:hover:bg-gray-600" title="Permissões">
+                                    <i class="text-lg ph ph-key"></i>
+                                </a>
+                            @endif
                             @if(!in_array($role->name, ['dev', 'admin']))
-                                <button wire:click="edit({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Editar">
-                                    <i class="text-lg ph ph-pencil-simple"></i>
-                                </button>
-                                <button wire:click="delete({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir" onclick="confirm('Excluir este grupo?') || event.stopImmediatePropagation()">
-                                    <i class="text-lg ph ph-trash"></i>
-                                </button>
+                                @if($pode('administracao.perfis.editar'))
+                                    <button wire:click="edit({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Editar">
+                                        <i class="text-lg ph ph-pencil-simple"></i>
+                                    </button>
+                                @endif
+                                @if($pode('administracao.perfis.excluir'))
+                                    <button wire:click="delete({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir" onclick="confirm('Excluir este grupo?') || event.stopImmediatePropagation()">
+                                        <i class="text-lg ph ph-trash"></i>
+                                    </button>
+                                @endif
                             @endif
                         </div>
                     </div>

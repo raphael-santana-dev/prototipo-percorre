@@ -6,11 +6,14 @@ use Livewire\Component;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use App\Models\SystemTaskConfig;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Configurações de Integração - DEV')]
 class SystemTaskConfigManager extends Component
 {
+    use ValidaAcesso;
+
     public $configs;
     public $modalAberto = false;
     
@@ -18,7 +21,7 @@ class SystemTaskConfigManager extends Component
 
     public function mount()
     {
-        //abort_if(!auth()->user()->hasRole('dev'), 403, 'Acesso exclusivo para Desenvolvedores.');
+        $this->autorizarTela('administracao.hub_integracao.acessar', 'hub de integrações');
         $this->carregarConfigs();
     }
 
@@ -29,12 +32,20 @@ class SystemTaskConfigManager extends Component
 
     public function abrirModalNovo()
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'criar mapeamento de integração')) {
+            return;
+        }
+
         $this->reset(['configId', 'coluna', 'model_class', 'campo_busca', 'auto_cadastro', 'payload_padrao']);
         $this->modalAberto = true;
     }
 
     public function editar($id)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'editar mapeamento de integração')) {
+            return;
+        }
+
         $config = SystemTaskConfig::findOrFail($id);
         $this->configId = $config->id;
         $this->coluna = $config->coluna;
@@ -47,6 +58,10 @@ class SystemTaskConfigManager extends Component
 
     public function salvar()
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'salvar mapeamento de integração')) {
+            return;
+        }
+
         $this->validate([
             'coluna' => 'required|string',
             'model_class' => 'required|string',
@@ -80,6 +95,10 @@ class SystemTaskConfigManager extends Component
 
     public function excluir($id)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'excluir mapeamento de integração')) {
+            return;
+        }
+
         SystemTaskConfig::findOrFail($id)->delete();
         $this->carregarConfigs();
         $this->dispatch('sucesso', msg: 'Configuração removida.');

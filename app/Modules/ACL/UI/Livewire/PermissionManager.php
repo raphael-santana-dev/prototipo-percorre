@@ -36,7 +36,7 @@ class PermissionManager extends Component
 
     public function mount()
     {
-        $this->autorizarTela('acl.permissao.listar', 'gerenciamento de permissões');
+        $this->autorizarTela('administracao.permissoes.listar', 'gerenciamento de permissões');
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = true;
     }
@@ -56,7 +56,7 @@ class PermissionManager extends Component
 
     public function abrirModal($id = null)
     {
-        $permissaoNecessaria = $id ? 'acl.permissao.editar' : 'acl.permissao.criar';
+        $permissaoNecessaria = $id ? 'administracao.permissoes.editar' : 'administracao.permissoes.criar';
         if (!$this->autorizarAcao($permissaoNecessaria, $id ? 'editar permissões' : 'criar permissões')) {
             return;
         }
@@ -105,7 +105,7 @@ class PermissionManager extends Component
 
     public function salvar()
     {
-        $permissaoNecessaria = $this->permissionId ? 'acl.permissao.editar' : 'acl.permissao.criar';
+        $permissaoNecessaria = $this->permissionId ? 'administracao.permissoes.editar' : 'administracao.permissoes.criar';
         if (!$this->autorizarAcao($permissaoNecessaria, 'salvar permissões')) {
             return;
         }
@@ -242,7 +242,7 @@ class PermissionManager extends Component
 
     public function excluir($id)
     {
-        if (!$this->autorizarAcao('acl.permissao.excluir', 'excluir permissões')) {
+        if (!$this->autorizarAcao('administracao.permissoes.excluir', 'excluir permissões')) {
             return;
         }
 
