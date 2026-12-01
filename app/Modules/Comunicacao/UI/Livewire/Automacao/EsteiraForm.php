@@ -15,10 +15,13 @@ use App\Models\StatusInscricao;
 use App\Models\Curso;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Models\CampoFormulario;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Facades\DB;
 
 class EsteiraForm extends Component
 {
+    use ValidaAcesso;
+
     public ?int $esteiraId = null;
     public string $nome = '';
     public string $descricao = '';
@@ -54,6 +57,11 @@ class EsteiraForm extends Component
 
     public function mount($id = null)
     {
+        $this->autorizarTela(
+            $id ? 'comunicacao.esteira_disparo.editar' : 'comunicacao.esteira_disparo.criar',
+            $id ? 'edição de esteira de disparo' : 'criação de esteira de disparo'
+        );
+
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
             ['label' => 'Esteiras de Disparo', 'url' => route('esteiras.index')],
@@ -347,6 +355,10 @@ class EsteiraForm extends Component
 
     public function previewTemplate(int $templateId): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.visualizar', 'pré-visualizar template da etapa')) {
+            return;
+        }
+
         $template = EmailTemplate::find($templateId);
         if (!$template) {
             $this->dispatch('erro', msg: 'Template não encontrado.');
@@ -368,6 +380,11 @@ class EsteiraForm extends Component
 
     public function salvar()
     {
+        $chave = $this->esteiraId ? 'comunicacao.esteira_disparo.editar' : 'comunicacao.esteira_disparo.criar';
+        if (!$this->autorizarAcao($chave, $this->esteiraId ? 'atualizar esteira de disparo' : 'criar esteira de disparo')) {
+            return null;
+        }
+
         $this->validate([
             'nome'                      => 'required|string|min:3|max:255',
             'publico_alvo'              => 'required|in:inscricoes,formulario_publico,estudantes,usuarios,lista_manual',
@@ -421,11 +438,20 @@ class EsteiraForm extends Component
             }
         }
 
-        DB::transaction(function () {
+        $statusFinal = (bool) $this->status;
+        if ($this->esteiraId) {
+            $podePausar = feature('comunicacao.esteira_disparo.pausar')
+                && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicacao.esteira_disparo.pausar'));
+            if (!$podePausar) {
+                $statusFinal = (bool) EsteiraComunicacao::findOrFail($this->esteiraId)->status;
+            }
+        }
+
+        DB::transaction(function () use ($statusFinal) {
             $dadosEsteira = [
                 'nome'                         => $this->nome,
                 'descricao'                    => $this->descricao,
-                'status'                       => $this->status,
+                'status'                       => $statusFinal,
                 'publico_alvo'                 => $this->publico_alvo,
                 'ciclo_id'                     => $this->publico_alvo === 'inscricoes' ? ($this->ciclo_id ?: null) : null,
                 'formulario_id'                => $this->publico_alvo === 'formulario_publico' ? ($this->formulario_id ?: null) : null,

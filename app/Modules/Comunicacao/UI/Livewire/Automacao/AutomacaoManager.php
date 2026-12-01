@@ -5,13 +5,14 @@ namespace App\Modules\Comunicacao\UI\Livewire\Automacao;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Helpers\BreadcrumbHelper;
 use App\Modules\Comunicacao\Domain\Models\Automacao;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 
 class AutomacaoManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public array $breadcrumbs = [];
     public string $filtro_busca = '';
@@ -33,8 +34,7 @@ class AutomacaoManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('automacao.listar'), 403, 'Módulo desativado.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('automacao.listar'), 403);
+        $this->autorizarTela('comunicacao.automacao.listar', 'gestão de automações');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = false;
@@ -42,6 +42,10 @@ class AutomacaoManager extends Component
 
     public function previewTemplate($templateId)
     {
+        if (!$this->autorizarAcao('comunicacao.automacao.detalhar', 'pré-visualizar template da automação')) {
+            return;
+        }
+
         $template = EmailTemplate::find($templateId);
         
         if ($template) {
@@ -95,8 +99,9 @@ class AutomacaoManager extends Component
 
     public function toggleStatus($id)
     {
-        //abort_if(!feature('automacao.editar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('automacao.editar'), 403);
+        if (!$this->autorizarAcao('comunicacao.automacao.status', 'alterar status da automação')) {
+            return;
+        }
 
         $automacao = Automacao::findOrFail($id);
         $automacao->status = !$automacao->status;
@@ -107,8 +112,9 @@ class AutomacaoManager extends Component
 
     public function excluir($id)
     {
-        //abort_if(!feature('automacao.excluir'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('automacao.excluir'), 403);
+        if (!$this->autorizarAcao('comunicacao.automacao.excluir', 'excluir regra de automação')) {
+            return;
+        }
         
         Automacao::findOrFail($id)->delete();
         $this->dispatch('sucesso', msg: 'Regra de automação excluída.');

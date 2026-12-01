@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -26,8 +32,8 @@
                         <p class="text-xs text-gray-500 dark:text-gray-400">Nome interno para localizar esta automação na listagem.</p>
                     </div>
 
-                    <label class="inline-flex items-center gap-2 cursor-pointer select-none">
-                        <input type="checkbox" wire:model.live="status" class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300 dark:border-gray-600">
+                    <label class="inline-flex items-center gap-2 select-none {{ $automacaoId && !$pode('comunicacao.automacao.status') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer' }}">
+                        <input type="checkbox" wire:model.live="status" @disabled($automacaoId && !$pode('comunicacao.automacao.status')) class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300 dark:border-gray-600">
                         <span class="text-xs font-medium {{ $status ? 'text-gray-900 dark:text-white' : 'text-gray-400' }}">
                             {{ $status ? 'Regra ativa' : 'Regra pausada' }}
                         </span>
@@ -241,9 +247,11 @@
                                     Expandir preview
                                 </button>
                             @endif
-                            <a href="{{ route('templates.create') }}" target="_blank" class="text-xs font-medium text-purpura-600 hover:underline">
-                                + Novo template
-                            </a>
+                            @if($pode('comunicacao.templates.criar'))
+                                <a href="{{ route('templates.create') }}" target="_blank" class="text-xs font-medium text-purpura-600 hover:underline">
+                                    + Novo template
+                                </a>
+                            @endif
                         </div>
                     </div>
                     <select wire:model.live="template_id" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white px-3.5 py-2 text-sm focus:ring-1 focus:ring-purpura-500 focus:border-purpura-500">
@@ -289,7 +297,7 @@
 
                 <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-gray-100 dark:border-gray-700">
                     <a href="{{ route('automacoes.index') }}" class="btn btn--secondary btn--medium">Cancelar</a>
-                    @if(feature('automacao.editar') || feature('automacao.criar'))
+                    @if($automacaoId ? $pode('comunicacao.automacao.editar') : $pode('comunicacao.automacao.criar'))
                         <button type="submit" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                             {{ $automacaoId ? 'Salvar Alterações' : 'Salvar Automação' }}
                         </button>
@@ -305,7 +313,7 @@
                     <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">
                         Pré-visualização
                     </span>
-                    @if($this->templateSelecionado)
+                    @if($this->templateSelecionado && $pode('comunicacao.templates.editar'))
                         <a href="{{ route('templates.edit', $this->templateSelecionado->id) }}" target="_blank" class="text-xs text-purpura-600 hover:underline">
                             Editar template ↗
                         </a>

@@ -5,6 +5,7 @@ namespace App\Modules\Comunicacao\UI\Livewire\Automacao;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Helpers\BreadcrumbHelper;
 use App\Modules\Comunicacao\Domain\Models\EsteiraComunicacao;
 use App\Modules\Comunicacao\Domain\Models\EsteiraDisparo;
@@ -12,7 +13,7 @@ use App\Modules\Comunicacao\Services\EsteiraComunicacaoService;
 
 class EsteiraManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public array $breadcrumbs = [];
     public string $filtro_busca = '';
@@ -21,6 +22,8 @@ class EsteiraManager extends Component
 
     public function mount()
     {
+        $this->autorizarTela('comunicacao.esteira_disparo.listar', 'esteiras de disparo');
+
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
             ['label' => 'Automações', 'url' => route('automacoes.index')],
@@ -44,6 +47,10 @@ class EsteiraManager extends Component
 
     public function toggleStatus(int $id): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.pausar', 'ativar ou pausar esteira de disparo')) {
+            return;
+        }
+
         $esteira = EsteiraComunicacao::findOrFail($id);
         $esteira->status = !$esteira->status;
         $esteira->save();
@@ -53,12 +60,20 @@ class EsteiraManager extends Component
 
     public function processarAgora(): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.adiantar_processamento', 'executar fila de disparos agora')) {
+            return;
+        }
+
         $enviados = EsteiraComunicacaoService::processarEsteirasAtivas();
         $this->dispatch('sucesso', msg: "Processamento manual executado! {$enviados} disparo(s) enviado(s) para a fila.");
     }
 
     public function excluir(int $id): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.excluir', 'excluir esteira de disparo')) {
+            return;
+        }
+
         EsteiraComunicacao::findOrFail($id)->delete();
         $this->dispatch('sucesso', msg: 'Esteira de comunicação excluída.');
     }
@@ -78,6 +93,10 @@ class EsteiraManager extends Component
 
     public function previewTemplate(int $templateId): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.visualizar', 'pré-visualizar template da etapa')) {
+            return;
+        }
+
         $template = \App\Modules\Comunicacao\Domain\Models\EmailTemplate::find($templateId);
         if (!$template) {
             $this->dispatch('erro', msg: 'Template não encontrado.');

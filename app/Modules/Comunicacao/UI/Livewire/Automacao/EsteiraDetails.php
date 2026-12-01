@@ -8,10 +8,11 @@ use App\Modules\Comunicacao\Domain\Models\EsteiraComunicacao;
 use App\Modules\Comunicacao\Domain\Models\EsteiraDisparo;
 use App\Modules\Comunicacao\Domain\Models\Comunicado;
 use App\Modules\Comunicacao\Services\EsteiraComunicacaoService;
+use App\Traits\ValidaAcesso;
 
 class EsteiraDetails extends Component
 {
-    use WithPagination;
+    use WithPagination, ValidaAcesso;
 
     public EsteiraComunicacao $esteira;
     public array $breadcrumbs = [];
@@ -24,6 +25,8 @@ class EsteiraDetails extends Component
 
     public function mount($id)
     {
+        $this->autorizarTela('comunicacao.esteira_disparo.detalhar', 'detalhes da esteira de disparo');
+
         $this->esteira = EsteiraComunicacao::with(['etapas.template', 'ciclo', 'formulario'])->findOrFail($id);
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
@@ -47,6 +50,10 @@ class EsteiraDetails extends Component
 
     public function alternarStatusEsteira()
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.pausar', 'pausar ou ativar esteira')) {
+            return;
+        }
+
         $this->esteira->status = !$this->esteira->status;
         $this->esteira->save();
         $this->dispatch('sucesso', msg: $this->esteira->status ? 'Esteira ativada!' : 'Esteira pausada!');
@@ -54,12 +61,20 @@ class EsteiraDetails extends Component
 
     public function processarEsteiraAgora()
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.adiantar_processamento', 'processar fila da esteira agora')) {
+            return;
+        }
+
         $enviados = EsteiraComunicacaoService::processarEsteirasAtivas();
         $this->dispatch('sucesso', msg: "Verificação executada! {$enviados} novo(s) disparo(s) processado(s).");
     }
 
     public function reenviarEtapa(int $disparoId): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.reenviar', 'reenviar etapa da esteira')) {
+            return;
+        }
+
         $ok = EsteiraComunicacaoService::reenviarDisparoIndividual($disparoId);
 
         if ($ok) {
@@ -71,6 +86,10 @@ class EsteiraDetails extends Component
 
     public function cancelarEtapasDestinatario(int $disparoId): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.pausar', 'cancelar próximas etapas para o destinatário')) {
+            return;
+        }
+
         $disparo = EsteiraDisparo::findOrFail($disparoId);
 
         if ($disparo->status !== 'enviado') {
@@ -93,6 +112,10 @@ class EsteiraDetails extends Component
 
     public function reativarDestinatario(int $disparoId): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.pausar', 'reativar destinatário na esteira')) {
+            return;
+        }
+
         $disparo = EsteiraDisparo::findOrFail($disparoId);
 
         $removidos = EsteiraComunicacaoService::reativarDestinatarioNaEsteira(
@@ -106,6 +129,10 @@ class EsteiraDetails extends Component
 
     public function showQuickView(int $disparoId)
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.visualizar', 'visualizar detalhes do disparo')) {
+            return;
+        }
+
         $disparo = EsteiraDisparo::with(['etapa.template'])->findOrFail($disparoId);
 
         // Localiza o registro correspondente em Comunicados para detalhar leituras e cliques

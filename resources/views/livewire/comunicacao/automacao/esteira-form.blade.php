@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -26,8 +32,8 @@
                         <p class="text-xs text-gray-500">Defina a origem dos destinatários desta sequência.</p>
                     </div>
 
-                    <label class="inline-flex items-center gap-2 cursor-pointer select-none">
-                        <input type="checkbox" wire:model.live="status" class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300">
+                    <label class="inline-flex items-center gap-2 select-none {{ $esteiraId && !$pode('comunicacao.esteira_disparo.pausar') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer' }}">
+                        <input type="checkbox" wire:model.live="status" @disabled($esteiraId && !$pode('comunicacao.esteira_disparo.pausar')) class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300">
                         <span class="text-xs font-medium {{ $status ? 'text-gray-900 dark:text-white' : 'text-gray-400' }}">
                             {{ $status ? 'Esteira ativa' : 'Esteira pausada' }}
                         </span>
@@ -232,7 +238,7 @@
                                 <div class="md:col-span-5">
                                     <div class="flex items-center justify-between mb-1">
                                         <label class="block text-[11px] font-medium text-gray-500">Template *</label>
-                                        @if(!empty($etapa['template_id']))
+                                        @if(!empty($etapa['template_id']) && $pode('comunicacao.esteira_disparo.visualizar'))
                                             <button type="button" wire:click="previewTemplate({{ (int) $etapa['template_id'] }})" class="text-[11px] text-purpura-600 hover:underline">
                                                 Ver template
                                             </button>
@@ -360,11 +366,13 @@
                     </label>
                 </div>
 
-                <div class="pt-4 border-t border-gray-100 dark:border-gray-700">
-                    <button type="submit" class="w-full py-2.5 px-4 bg-purpura-600 hover:bg-purpura-700 text-white font-semibold text-xs rounded-lg transition">
-                        {{ $esteiraId ? 'Salvar Alterações da Esteira' : 'Salvar e Agendar Esteira' }}
-                    </button>
-                </div>
+                @if($esteiraId ? $pode('comunicacao.esteira_disparo.editar') : $pode('comunicacao.esteira_disparo.criar'))
+                    <div class="pt-4 border-t border-gray-100 dark:border-gray-700">
+                        <button type="submit" class="w-full py-2.5 px-4 bg-purpura-600 hover:bg-purpura-700 text-white font-semibold text-xs rounded-lg transition">
+                            {{ $esteiraId ? 'Salvar Alterações da Esteira' : 'Salvar e Agendar Esteira' }}
+                        </button>
+                    </div>
+                @endif
             </div>
         </div>
 
