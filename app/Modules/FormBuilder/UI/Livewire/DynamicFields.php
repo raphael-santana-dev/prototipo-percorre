@@ -13,6 +13,7 @@ use App\Models\CampoFormulario;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\FormBuilder\Services\FormBuilderService;
 use App\Traits\WithEditingLock;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -20,6 +21,7 @@ class DynamicFields extends Component
 {
     use WithFileUploads;
     use WithEditingLock;
+    use ValidaAcesso;
 
     public $campoId = null;
     public $etapa = 1;
@@ -60,9 +62,46 @@ class DynamicFields extends Component
     public $link_file_upload;
     public bool $isCicloCustomizado = false;
     public bool $isEncerrado = false;
+    public string $permissaoConstruir = '';
+    public string $permissaoEncerrar = '';
+
+    private function podeAcessarChave(string $chave): bool
+    {
+        $u = auth()->user();
+        return feature($chave) && ($u && ($u->hasRole('dev') || $u->can($chave)));
+    }
+
+    private function resolverPermissoesContexto(): void
+    {
+        if ($this->contextoTipo === 'ciclo') {
+            $this->permissaoConstruir = 'inscricao.ciclo.construir';
+            $this->permissaoEncerrar  = 'inscricao.ciclo.encerrar';
+            return;
+        }
+
+        $form = Formulario::findOrFail($this->contextoId);
+
+        if ($form->tipo === 'aprendizagem') {
+            $this->permissaoConstruir = 'instituicao.formbuilder.construir_form_aprendizagem';
+            $this->permissaoEncerrar  = 'instituicao.formbuilder.editar_form_aprendizagem';
+            return;
+        }
+
+        $this->permissaoConstruir = $this->podeAcessarChave('instituicao.formularios.construir')
+            ? 'instituicao.formularios.construir'
+            : 'instituicao.formbuilder.construir_form_geral';
+
+        $this->permissaoEncerrar = $this->podeAcessarChave('instituicao.formularios.bloquear')
+            ? 'instituicao.formularios.bloquear'
+            : 'instituicao.formbuilder.editar_form_geral';
+    }
 
     public function toggleEncerradoContexto(): void
     {
+        if (!$this->autorizarAcao($this->permissaoEncerrar, 'encerrar ou reabrir edição do formulário')) {
+            return;
+        }
+
         $model = $this->contextoTipo === 'ciclo'
             ? Ciclo::findOrFail($this->contextoId)
             : Formulario::findOrFail($this->contextoId);
@@ -129,8 +168,12 @@ class DynamicFields extends Component
     }
 
     public function moverCamposFixosParaEtapa($novaEtapa): void
- {
-     if ($this->isLockedByOther || $this->contextoTipo !== 'ciclo') return;
+    {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'mover campos fixos do formulário')) {
+            return;
+        }
+
+        if ($this->isLockedByOther || $this->contextoTipo !== 'ciclo') return;
 
      $destino = max(1, (int) $novaEtapa);
      $this->formSettings['fixed_fields_etapa'] = $destino;
@@ -157,6 +200,10 @@ class DynamicFields extends Component
     {
         $this->contextoTipo     = $tipo;
         $this->contextoId       = (int) $id;
+
+        $this->resolverPermissoesContexto();
+        $this->autorizarTela($this->permissaoConstruir, 'construtor de formulários');
+
         $this->resourceLockType = $tipo;
         $this->resourceLockId   = $this->contextoId;
         $this->checkAndAcquireLock();
@@ -247,6 +294,7 @@ class DynamicFields extends Component
 
     public function moverCamposSelecionadosParaEtapa(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'mover campos entre páginas')) return;
         if ($this->isLockedByOther) return;
         $destino = (int) $this->etapaDestinoLote;
         if ($destino < 1 || empty($this->camposSelecionados)) {
@@ -265,6 +313,7 @@ class DynamicFields extends Component
 
     public function moverSelecionadosNaMesmaEtapa(string $posicao = 'topo'): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'reordenar campos')) return;
         if ($this->isLockedByOther || empty($this->camposSelecionados)) return;
         $this->service()->moverSelecionadosNaMesmaEtapa($this->getContextColumn(), $this->contextoId, $this->camposSelecionados, $posicao);
         $this->atualizarProximaOrdem();
@@ -273,6 +322,7 @@ class DynamicFields extends Component
 
     public function excluirCamposSelecionados(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir campos em lote')) return;
         if ($this->isLockedByOther || empty($this->camposSelecionados)) return;
         $qtd = count($this->camposSelecionados);
         $estavaEmEdicao = $this->campoId && in_array((string) $this->campoId, $this->camposSelecionados, true);
@@ -295,6 +345,8 @@ class DynamicFields extends Component
 
     public function adicionarEtapa(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'adicionar página ao formulário')) return;
+
         $proxNumero = $this->etapasDisponiveis->max('numero') + 1;
         Etapa::create([$this->getContextColumn() => $this->contextoId, 'numero' => $proxNumero, 'nome' => $proxNumero . 'º Fase']);
         $this->carregarEtapas();
@@ -303,6 +355,8 @@ class DynamicFields extends Component
 
     public function atualizarNomeEtapa($id, $novoNome): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'renomear página do formulário')) return;
+
         if (!empty(trim($novoNome))) {
             Etapa::where('id', $id)->update(['nome' => trim($novoNome)]);
             $this->carregarEtapas();
@@ -311,6 +365,8 @@ class DynamicFields extends Component
 
     public function excluirEtapa($id): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir página do formulário')) return;
+
         $etapa = Etapa::find($id);
         if (!$etapa) return;
 
@@ -362,6 +418,8 @@ class DynamicFields extends Component
 
     public function salvarFases(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'salvar fases do formulário')) return;
+
         if (!empty($this->fasesConfig)) {
             $this->validate([
                 'fasesConfig.*.nome'           => 'required|string|max:255',
@@ -430,6 +488,8 @@ class DynamicFields extends Component
 
     public function salvarFormSettings(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'salvar aparência do formulário')) return;
+
         $tabelaFoco = $this->contextoTipo === 'ciclo' ? 'ciclos' : 'formularios';
         $this->slug = Str::slug($this->slug);
 
@@ -785,6 +845,8 @@ class DynamicFields extends Component
 
     public function salvar(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'salvar bloco do formulário')) return;
+
         if ($this->isEncerrado) {
             $this->dispatch('erro', msg: 'Este formulário/ciclo está marcado como Encerrado e permite apenas visualização.');
             return;
@@ -918,6 +980,8 @@ class DynamicFields extends Component
 
     public function excluir($id): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir bloco do formulário')) return;
+
         $campo = CampoFormulario::findOrFail($id);
         $etapaExcluida = (int) $campo->etapa;
         $campo->delete();

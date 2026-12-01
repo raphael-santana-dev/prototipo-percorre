@@ -17,6 +17,7 @@ use Livewire\WithPagination;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\ComPadraoListagem;
 use App\Traits\WithToggleStatus;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Gerenciar Unidades - Percorre')]
@@ -26,6 +27,7 @@ class UnidadeManager extends Component
     use ComPadraoListagem;
     use WithToggleStatus;
     use WithCepConsulta;
+    use ValidaAcesso;
 
     public bool $showModal = false;
     public bool $isEditMode = false;
@@ -54,6 +56,7 @@ class UnidadeManager extends Component
 
     public function mount()
     {
+        $this->autorizarTela('instituicao.unidades.listar', 'gerenciamento de unidades');
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = true;
     }
@@ -137,6 +140,10 @@ class UnidadeManager extends Component
 
     public function openModal(): void
     {
+        if (!$this->autorizarAcao('instituicao.unidades.criar', 'cadastrar nova unidade')) {
+            return;
+        }
+
         $this->resetInputFields();
         $primeiroCurso = Curso::whereIn('status', ['Ativo', 'ativo', '1', 1, true])->orderBy('nome')->first();
         if ($primeiroCurso) {
@@ -153,6 +160,11 @@ class UnidadeManager extends Component
 
     public function save(UnidadeService $service)
     {
+        $chave = $this->isEditMode ? 'instituicao.unidades.editar' : 'instituicao.unidades.criar';
+        if (!$this->autorizarAcao($chave, $this->isEditMode ? 'atualizar unidade' : 'cadastrar unidade')) {
+            return;
+        }
+
         $this->validate([
             'nome'             => 'required|string|max:255',
             'cep'              => 'required|string|max:10',
@@ -164,12 +176,21 @@ class UnidadeManager extends Component
             'data_inauguracao' => 'nullable|date',
         ]);
 
+        $statusFinal = $this->status;
+        if ($this->isEditMode) {
+            $podeStatus = feature('instituicao.unidades.status')
+                && (auth()->user()->hasRole('dev') || auth()->user()->can('instituicao.unidades.status'));
+            if (!$podeStatus) {
+                $statusFinal = $service->buscarPorId($this->unidadeId)->status;
+            }
+        }
+
         $enderecoCompleto = trim("{$this->logradouro}, {$this->numero}" . ($this->complemento ? " - {$this->complemento}" : "") . " - {$this->bairro}, {$this->cidade}/{$this->estado}", " ,-/");
 
         $dados = [
             'nome'             => $this->nome,
             'slug'             => Str::slug($this->nome),
-            'status'           => $this->status,
+            'status'           => $statusFinal,
             'email'            => $this->email,
             'telefone'         => $this->telefone,
             'data_inauguracao' => $this->data_inauguracao,
@@ -247,6 +268,10 @@ class UnidadeManager extends Component
 
     public function edit(UnidadeService $service, int $id)
     {
+        if (!$this->autorizarAcao('instituicao.unidades.editar', 'editar unidade')) {
+            return;
+        }
+
         $this->resetInputFields();
         $unidade = $service->buscarPorId($id);
         $unidade->load('cursos');
@@ -290,6 +315,10 @@ class UnidadeManager extends Component
 
     public function delete(UnidadeService $service, int $id)
     {
+        if (!$this->autorizarAcao('instituicao.unidades.excluir', 'excluir unidade')) {
+            return;
+        }
+
         if (Schema::hasTable('unidade_curso_turno')) {
             DB::table('unidade_curso_turno')->where('unidade_id', $id)->delete();
         }
@@ -311,6 +340,10 @@ class UnidadeManager extends Component
 
     public function showQuickView(UnidadeService $service, int $id)
     {
+        if (!$this->autorizarAcao('instituicao.unidades.visualizar', 'visualizar detalhes rápidos da unidade')) {
+            return;
+        }
+
         $unidade = $service->buscarPorId($id);
         $unidade->load('cursos');
 
@@ -364,6 +397,10 @@ class UnidadeManager extends Component
 
     public function toggleStatus($id)
     {
+        if (!$this->autorizarAcao('instituicao.unidades.status', 'alterar status da unidade')) {
+            return;
+        }
+
         $unidade = Unidade::findOrFail($id);
         $unidade->update([
             'status' => $unidade->status === 'Ativa' ? 'Inativa' : 'Ativa',

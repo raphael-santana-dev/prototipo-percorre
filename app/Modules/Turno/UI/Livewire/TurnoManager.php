@@ -14,14 +14,15 @@ use Livewire\WithPagination;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\ComPadraoListagem;
 use App\Traits\WithToggleStatus;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Gerenciar Turnos - Administrativo')]
 class TurnoManager extends Component
 {
-    use WithPagination;
-    use ComPadraoListagem;
-    use WithToggleStatus;
+    use WithPagination, ComPadraoListagem, WithToggleStatus, ValidaAcesso {
+        WithToggleStatus::toggleStatus as traitToggleStatus;
+    }
 
     public bool $showModal = false;
     public bool $isEditMode = false;
@@ -37,15 +38,16 @@ class TurnoManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('turno.listar'), 403, 'Módulo desativado.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turno.listar'), 403);
+        $this->autorizarTela('instituicao.turnos.listar', 'gerenciamento de turnos');
         $this->breadcrumbs = BreadcrumbHelper::generate();
     }
 
     public function openModal()
     {
-        //abort_if(!feature('turno.criar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turno.criar'), 403);
+        if (!$this->autorizarAcao('instituicao.turnos.criar', 'cadastrar novo turno')) {
+            return;
+        }
+
         $this->resetInputFields();
         $this->showModal = true;
     }
@@ -58,12 +60,9 @@ class TurnoManager extends Component
 
     public function save(TurnoService $service)
     {
-        if ($this->isEditMode) {
-            //abort_if(!feature('turno.editar'), 403);
-            //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turno.editar'), 403);
-        } else {
-            //abort_if(!feature('turno.criar'), 403);
-            //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turno.criar'), 403);
+        $chave = $this->isEditMode ? 'instituicao.turnos.editar' : 'instituicao.turnos.criar';
+        if (!$this->autorizarAcao($chave, $this->isEditMode ? 'atualizar turno' : 'cadastrar turno')) {
+            return;
         }
 
         $this->validate([
@@ -92,8 +91,9 @@ class TurnoManager extends Component
 
     public function edit(TurnoService $service, int $id)
     {
-        //abort_if(!feature('turno.editar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turno.editar'), 403);
+        if (!$this->autorizarAcao('instituicao.turnos.editar', 'editar turno')) {
+            return;
+        }
         
         $turno = $service->buscarPorId($id);
         
@@ -108,8 +108,9 @@ class TurnoManager extends Component
 
     public function delete(TurnoService $service, int $id)
     {
-        //abort_if(!feature('turno.excluir'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turno.excluir'), 403);
+        if (!$this->autorizarAcao('instituicao.turnos.excluir', 'excluir turno')) {
+            return;
+        }
         
         $service->deletarTurno($id);
         $this->dispatch('sucesso', msg: 'Turno excluído com sucesso!');
@@ -156,8 +157,10 @@ class TurnoManager extends Component
 
     public function toggleStatus($id)
     {
-        //abort_if(!feature('turno.editar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turno.editar'), 403);
+        if (!$this->autorizarAcao('instituicao.turnos.status', 'alterar status do turno')) {
+            return;
+        }
+
         $this->traitToggleStatus($id);
     }
 }

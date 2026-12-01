@@ -39,7 +39,7 @@ class EscolaManager extends Component
 
     public function mount(): void
     {
-        $this->autorizarTela('escola.listar', 'gerenciamento de escolas');
+        $this->autorizarTela('instituicao.escolas.listar', 'gerenciamento de escolas');
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = true;
     }
@@ -59,7 +59,7 @@ class EscolaManager extends Component
 
     public function abrirModal(?int $id = null): void
     {
-        $permissao = $id ? 'escola.editar' : 'escola.criar';
+        $permissao = $id ? 'instituicao.escolas.editar' : 'instituicao.escolas.cadastrar';
         if (!$this->autorizarAcao($permissao, $id ? 'editar escola' : 'cadastrar escola')) {
             return;
         }
@@ -89,7 +89,7 @@ class EscolaManager extends Component
 
     public function salvar(): void
     {
-        $permissao = $this->escolaId ? 'escola.editar' : 'escola.criar';
+        $permissao = $this->escolaId ? 'instituicao.escolas.editar' : 'instituicao.escolas.cadastrar';
         if (!$this->autorizarAcao($permissao, 'salvar escola')) {
             return;
         }
@@ -106,11 +106,20 @@ class EscolaManager extends Component
             'regiao.required' => 'Informe a região da escola.',
         ]);
 
+        $statusFinal = (bool) $this->status;
+        if ($this->escolaId) {
+            $podeStatus = feature('instituicao.escolas.status')
+                && (auth()->user()->hasRole('dev') || auth()->user()->can('instituicao.escolas.status'));
+            if (!$podeStatus) {
+                $statusFinal = (bool) Escola::findOrFail($this->escolaId)->status;
+            }
+        }
+
         $dados = [
             'nome'   => trim($this->nome),
             'tipo'   => $this->tipo,
             'regiao' => trim($this->regiao),
-            'status' => $this->status,
+            'status' => $statusFinal,
         ];
 
         if ($this->escolaId) {
@@ -127,7 +136,7 @@ class EscolaManager extends Component
 
     public function toggleStatus($id): void
     {
-        if (!$this->autorizarAcao('escola.editar', 'alterar status da escola')) {
+        if (!$this->autorizarAcao('instituicao.escolas.status', 'alterar status da escola')) {
             return;
         }
 
@@ -136,7 +145,7 @@ class EscolaManager extends Component
 
     public function excluir(int $id): void
     {
-        if (!$this->autorizarAcao('escola.excluir', 'excluir escola')) {
+        if (!$this->autorizarAcao('instituicao.escolas.excluir', 'excluir escola')) {
             return;
         }
 

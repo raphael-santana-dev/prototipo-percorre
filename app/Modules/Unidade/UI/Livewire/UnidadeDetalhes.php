@@ -7,18 +7,20 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use App\Modules\Unidade\Application\Services\UnidadeService;
 use App\Modules\Unidade\Domain\Models\Unidade;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Detalhes da Unidade - Administrativo')]
 class UnidadeDetalhes extends Component
 {
+    use ValidaAcesso;
+
     public Unidade $unidade;
 
     public function mount(int $id, UnidadeService $service)
     {
-        //abort_if(!feature('unidade.visualizar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('unidade.visualizar'), 403);
-        
+        $this->autorizarTela('instituicao.unidades.detalhar', 'detalhes da unidade');
+
         $this->unidade = $service->buscarPorId($id);
 
         $user = auth()->user();

@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => $chave !== '' && feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="font-sans flex flex-col bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden w-full relative"
      wire:poll.5s="pingLock"
      x-data="{ modoExpandido: true, navbarOculta: true }"
@@ -88,21 +94,23 @@
                     </button>
                 </div>
 
-                <button type="button"
-                        wire:click="toggleEncerradoContexto"
-                        class="btn btn--secondary btn--small {{ $isEncerrado ? '!bg-amber-50 !border-amber-300 !text-amber-800 dark:!bg-amber-900/30 dark:!border-amber-700 dark:!text-amber-300' : '' }}"
-                        title="{{ $isEncerrado ? 'Clique para reabrir a edição deste Ciclo/Formulário' : 'Clique para encerrar e bloquear edições neste Ciclo/Formulário' }}">
-                    <i class="ph-fill {{ $isEncerrado ? 'ph-archive' : 'ph-lock-key-open' }}"></i>
-                    <span>{{ $isEncerrado ? 'Encerrado (Somente Leitura)' : 'Encerrar Edição' }}</span>
-                </button>
+                @if($pode($permissaoEncerrar))
+                    <button type="button"
+                            wire:click="toggleEncerradoContexto"
+                            class="btn btn--secondary btn--small {{ $isEncerrado ? '!bg-amber-50 !border-amber-300 !text-amber-800 dark:!bg-amber-900/30 dark:!border-amber-700 dark:!text-amber-300' : '' }}"
+                            title="{{ $isEncerrado ? 'Clique para reabrir a edição deste Ciclo/Formulário' : 'Clique para encerrar e bloquear edições neste Ciclo/Formulário' }}">
+                        <i class="ph-fill {{ $isEncerrado ? 'ph-archive' : 'ph-lock-key-open' }}"></i>
+                        <span>{{ $isEncerrado ? 'Encerrado (Somente Leitura)' : 'Encerrar Edição' }}</span>
+                    </button>
+                @endif
 
-                @if(!$isEncerrado)
+                @if(!$isEncerrado && $pode($permissaoConstruir))
                     <button type="button" wire:click="abrirModalFases" class="btn btn--secondary btn--small">
                         <i class="ph ph-calendar-plus"></i> Fases
                     </button>
                 @endif
 
-                @if(auth()->user()->hasAnyRole(['dev', 'admin']) || auth()->user()->can('formulario.testar') || auth()->user()->can('inscricao.criar'))
+                @if($pode($permissaoConstruir) || $pode('inscricao.inscritos.criar'))
                     @php
                         $urlTeste = $contextoTipo === 'ciclo' ? url('/inscricao?modo=teste&ciclo_id=' . $contextoId) : url('/f/' . $slug . '?modo=teste');
                     @endphp
