@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="font-sans flex flex-col transition-all duration-300 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden w-full relative"
      @if($templateId) wire:poll.5s="pingLock" @endif
      x-data="{ modoExpandido: true, navbarOculta: true }"
@@ -130,8 +136,8 @@
 
             <!-- CONTROLES DE STATUS, TELA E SALVAMENTO -->
             <div class="flex items-center gap-3">
-                <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 cursor-pointer select-none">
-                    <input type="checkbox" wire:model.live="status" class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300">
+                <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 select-none {{ $templateId && !$pode('comunicacao.templates.status') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer' }}">
+                    <input type="checkbox" wire:model.live="status" @disabled($templateId && !$pode('comunicacao.templates.status')) class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300">
                     <span class="text-xs font-medium {{ $status ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
                         {{ $status ? 'Template Ativo' : 'Template Inativo' }}
                     </span>
@@ -146,7 +152,7 @@
                     </button>
                 </div>
 
-                @if(feature('template.editar') || feature('template.criar'))
+                @if($templateId ? $pode('comunicacao.templates.editar') : $pode('comunicacao.templates.criar'))
                     <button type="button" wire:click="salvar" wire:loading.attr="disabled" wire:target="salvar" class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none flex items-center gap-1.5">
                         <i class="ph ph-spinner animate-spin text-sm" wire:loading wire:target="salvar"></i>
                         <span wire:loading.remove wire:target="salvar">{{ $templateId ? 'Atualizar Template' : 'Salvar Template' }}</span>
@@ -318,9 +324,11 @@
                                     Categoria, cabeçalho de mídia, rodapé e mapeamento das variáveis.
                                 </p>
                             </div>
-                            <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 text-xs font-mono bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-200 transition">
-                                { } JSON Suri
-                            </button>
+                            @if($pode('comunicacao.templates.inspecionar'))
+                                <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 text-xs font-mono bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-200 transition">
+                                    { } JSON Suri
+                                </button>
+                            @endif
                         </div>
 
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -542,9 +550,11 @@
                             <button type="button" wire:click="$set('abaPreview', 'whatsapp')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition {{ $abaPreview === 'whatsapp' ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500' }}">
                                 WhatsApp
                             </button>
-                            <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition {{ $abaPreview === 'json_suri' ? 'bg-gray-900 text-white' : 'text-gray-500' }}">
-                                JSON
-                            </button>
+                            @if($pode('comunicacao.templates.inspecionar'))
+                                <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition {{ $abaPreview === 'json_suri' ? 'bg-gray-900 text-white' : 'text-gray-500' }}">
+                                    JSON
+                                </button>
+                            @endif
                         @endif
                     </div>
                 </div>

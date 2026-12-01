@@ -9,12 +9,14 @@ use App\Modules\Comunicacao\Services\EmailParserService;
 use App\Modules\Teste\Suri\Services\SuriApiService;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\WithEditingLock;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Facades\Schema;
 
 class TemplateForm extends Component
 {
     use WithEditingLock;
     use WithFileUploads;
+    use ValidaAcesso;
 
     public $templateId = null;
     public string $nome = '';
@@ -46,6 +48,11 @@ class TemplateForm extends Component
 
     public function mount($id = null)
     {
+        $this->autorizarTela(
+            $id ? 'comunicacao.templates.editar' : 'comunicacao.templates.criar',
+            $id ? 'edição de template' : 'criação de template'
+        );
+
         if ($id) {
             $template = EmailTemplate::findOrFail($id);
             $this->templateId = $template->id;
@@ -196,6 +203,11 @@ class TemplateForm extends Component
 
     public function salvar()
     {
+        $chave = $this->templateId ? 'comunicacao.templates.editar' : 'comunicacao.templates.criar';
+        if (!$this->autorizarAcao($chave, $this->templateId ? 'atualizar template' : 'criar template')) {
+            return null;
+        }
+
         if ($this->isLockedByOther) {
             $this->dispatch('erro', msg: 'Este template está sendo editado por outro usuário.');
             return;
@@ -312,7 +324,15 @@ class TemplateForm extends Component
             $dados['canal'] = $this->canal;
         }
         if (Schema::hasColumn('email_templates', 'status')) {
-            $dados['status'] = (bool) $this->status;
+            $statusFinal = (bool) $this->status;
+            if ($this->templateId) {
+                $podeStatus = feature('comunicacao.templates.status')
+                    && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicacao.templates.status'));
+                if (!$podeStatus) {
+                    $statusFinal = (bool) (EmailTemplate::findOrFail($this->templateId)->status ?? true);
+                }
+            }
+            $dados['status'] = $statusFinal;
         }
         if (Schema::hasColumn('email_templates', 'botoes')) {
             $dados['botoes'] = in_array($this->canal, ['whatsapp', 'ambos']) ? array_values($this->botoes) : [];

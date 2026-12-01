@@ -14,12 +14,13 @@ use App\Modules\Matricula\Domain\Models\DocumentoExigido;
 use App\Modules\Matricula\Domain\Models\DocumentoMatricula;
 use Illuminate\Support\Facades\Storage;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Acompanhamento de Matrículas')]
 class ProcessoMatriculaManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public $abaAtiva = 'dossies';
 
@@ -40,7 +41,7 @@ class ProcessoMatriculaManager extends Component
 
     public function mount()
     {
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('matricula.listar'), 403, 'Acesso restrito.');
+        $this->autorizarTela('inscricao.inscritos.validar_docs', 'acompanhamento e validação de documentos');
     }
 
     public function updating($nomePropriedade)
@@ -107,6 +108,10 @@ class ProcessoMatriculaManager extends Component
 
     public function abrirDossie($inscricaoId)
     {
+        if (!$this->autorizarAcao('inscricao.inscritos.validar_docs', 'abrir dossiê de documentos')) {
+            return;
+        }
+
         $this->inscricaoSelecionada = Inscricao::with(['curso', 'unidade'])->findOrFail($inscricaoId);
         
         $this->documentosExigidos = DocumentoExigido::where('ciclo_id', $this->inscricaoSelecionada->ciclo_id)->get();
@@ -120,6 +125,10 @@ class ProcessoMatriculaManager extends Component
 
     public function aprovarDocumento($documentoMatriculaId)
     {
+        if (!$this->autorizarAcao('inscricao.inscritos.validar_docs', 'aprovar documento de matrícula')) {
+            return;
+        }
+
         $doc = DocumentoMatricula::findOrFail($documentoMatriculaId);
         $doc->update(['status_analise' => 'aprovado_manual', 'avaliado_por' => auth()->id()]);
         
@@ -131,6 +140,10 @@ class ProcessoMatriculaManager extends Component
 
     public function reprovarDocumento($documentoMatriculaId)
     {
+        if (!$this->autorizarAcao('inscricao.inscritos.validar_docs', 'reprovar documento de matrícula')) {
+            return;
+        }
+
         $this->validate([
             "motivosReprovacao.$documentoMatriculaId" => 'required|min:5'
         ], [
@@ -160,6 +173,10 @@ class ProcessoMatriculaManager extends Component
 
     public function showContactInfo(int $id)
     {
+        if (!$this->autorizarAcao('inscricao.inscritos.visualizar', 'visualizar contatos do candidato')) {
+            return;
+        }
+
         $inscricao = Inscricao::findOrFail($id);
         
         $html = '<div class="space-y-5">';

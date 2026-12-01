@@ -19,11 +19,14 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Dashboard de Comunicação')]
 class ComunicacaoDashboard extends Component
 {
+    use ValidaAcesso;
+
     public string $periodoRapido = 'semana'; // 'hoje', 'semana', 'mes', 'trimestre', 'custom'
     public string $dataInicio = '';
     public string $dataFim = '';
@@ -66,6 +69,8 @@ class ComunicacaoDashboard extends Component
 
     public function mount(): void
     {
+        $this->autorizarTela('comunicacao.dashboard.visualizar', 'dashboard de comunicação');
+
         // Inicialmente na semana (últimos 7 dias incluindo hoje)
         $this->aplicarPeriodoRapido('semana', false);
         $this->inicializarEstruturaGraficos();
@@ -143,6 +148,10 @@ class ComunicacaoDashboard extends Component
 
     public function atualizarManualmente(): void
     {
+        if (!$this->autorizarAcao('comunicacao.dashboard.visualizar', 'atualizar métricas de comunicação')) {
+            return;
+        }
+
         $this->carregando = true;
         $this->graficoDetalhado = [];
         Cache::forget($this->getCacheKey());
@@ -151,6 +160,10 @@ class ComunicacaoDashboard extends Component
 
     public function carregarDados(): void
     {
+        if (!$this->autorizarAcao('comunicacao.dashboard.visualizar', 'carregar métricas de comunicação')) {
+            return;
+        }
+
         $inicio = Carbon::parse($this->dataInicio ?: now()->subDays(6))->startOfDay();
         $fim    = Carbon::parse($this->dataFim ?: now())->endOfDay();
 
@@ -576,6 +589,10 @@ class ComunicacaoDashboard extends Component
     #[On('chart-click')]
     public function processarCliqueGrafico($chartId, $label): void
     {
+        if (!$this->autorizarAcao('comunicacao.dashboard.visualizar', 'detalhar gráfico de comunicação')) {
+            return;
+        }
+
         if ($chartId === 'grafico-top-templates' && $label !== 'Sem disparos no período') {
             $inicio = Carbon::parse($this->dataInicio)->startOfDay();
             $fim    = Carbon::parse($this->dataFim)->endOfDay();

@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative space-y-6 font-sans"
      wire:init="carregarDados"
      wire:poll.60s="carregarDados">
@@ -235,9 +241,11 @@
                             Acompanhe em qual etapa cada régua de comunicação está operando.
                         </p>
                     </div>
-                    <a href="{{ route('esteiras.index') }}" class="text-xs font-medium text-purpura-600 dark:text-purpura-400 hover:underline">
-                        Gerenciar esteiras →
-                    </a>
+                    @if($pode('comunicacao.esteira_disparo.listar'))
+                        <a href="{{ route('esteiras.index') }}" class="text-xs font-medium text-purpura-600 dark:text-purpura-400 hover:underline">
+                            Gerenciar esteiras →
+                        </a>
+                    @endif
                 </div>
 
                 <div class="divide-y divide-gray-100 dark:divide-gray-700">
@@ -245,9 +253,13 @@
                         <div class="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/60 transition">
                             <div class="space-y-1.5 min-w-0">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <a href="{{ route('esteiras.show', $est['id']) }}" class="text-sm font-semibold text-gray-900 dark:text-white hover:text-purpura-600">
-                                        {{ $est['nome'] }}
-                                    </a>
+                                    @if($pode('comunicacao.esteira_disparo.detalhar'))
+                                        <a href="{{ route('esteiras.show', $est['id']) }}" class="text-sm font-semibold text-gray-900 dark:text-white hover:text-purpura-600">
+                                            {{ $est['nome'] }}
+                                        </a>
+                                    @else
+                                        <span class="text-sm font-semibold text-gray-900 dark:text-white">{{ $est['nome'] }}</span>
+                                    @endif
                                     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border {{ $est['progresso']['cor'] }}">
                                         {{ $est['progresso']['label'] }}
                                     </span>
@@ -281,9 +293,11 @@
                                     <span class="block font-semibold text-gray-900 dark:text-white">{{ $est['enviados'] }} enviado(s)</span>
                                     <span class="block text-[11px] text-gray-500 dark:text-gray-400">{{ $est['poupados'] }} poupado(s)</span>
                                 </div>
-                                <a href="{{ route('esteiras.show', $est['id']) }}" class="px-3 py-1.5 rounded-md bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-gray-700 text-xs font-medium transition">
-                                    Ver detalhes
-                                </a>
+                                @if($pode('comunicacao.esteira_disparo.detalhar'))
+                                    <a href="{{ route('esteiras.show', $est['id']) }}" class="px-3 py-1.5 rounded-md bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-gray-700 text-xs font-medium transition">
+                                        Ver detalhes
+                                    </a>
+                                @endif
                             </div>
                         </div>
                     @empty

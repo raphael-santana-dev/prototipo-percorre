@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="p-6 max-w-7xl mx-auto font-sans space-y-5">
     
     <x-page-header 
@@ -8,13 +14,17 @@
         :breadcrumbs="$breadcrumbs">
 
         <x-slot name="actions">
-            <a href="{{ route('suri.dashboard') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                Laboratório Suri
-            </a>
+            @if($pode('comunicacao.laboratorio_suri.acessar'))
+                <a href="{{ route('suri.dashboard') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
+                    Laboratório Suri
+                </a>
+            @endif
 
-            <a href="{{ route('templates.create') }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
-                <i class="ph ph-plus"></i> Novo Template
-            </a>
+            @if($pode('comunicacao.templates.criar'))
+                <a href="{{ route('templates.create') }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
+                    <i class="ph ph-plus"></i> Novo Template
+                </a>
+            @endif
         </x-slot>
 
         <x-slot name="filters">
@@ -25,11 +35,13 @@
                             class="px-3.5 py-1.5 rounded-md text-xs font-medium transition {{ $abaAtiva === 'locais' ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-600 dark:text-gray-400' }}">
                         Templates do Sistema
                     </button>
-                    <button type="button"
-                            wire:click="alternarAba('suri_remotos')"
-                            class="px-3.5 py-1.5 rounded-md text-xs font-medium transition {{ $abaAtiva === 'suri_remotos' ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-600 dark:text-gray-400' }}">
-                        Templates na Suri (API)
-                    </button>
+                    @if($pode('comunicacao.templates.inspecionar'))
+                        <button type="button"
+                                wire:click="alternarAba('suri_remotos')"
+                                class="px-3.5 py-1.5 rounded-md text-xs font-medium transition {{ $abaAtiva === 'suri_remotos' ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-600 dark:text-gray-400' }}">
+                            Templates na Suri (API)
+                        </button>
+                    @endif
                 </div>
 
                 @if($abaAtiva === 'locais')
@@ -100,13 +112,20 @@
                     {{-- NOVA COLUNA: EM QUAIS AUTOMAÇÕES / ESTEIRAS ESTÁ SENDO USADO --}}
                     <td class="px-4 py-3 whitespace-nowrap text-center">
                         @if($totalUsos > 0)
-                            <button type="button"
-                                    wire:click="verUsoAutomacoes({{ $template->id }})"
-                                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-purpura-50 text-purpura-700 border border-purpura-200 hover:bg-purpura-100 dark:bg-purpura-900/30 dark:text-purpura-300 dark:border-purpura-800 transition cursor-pointer"
-                                    title="Clique para visualizar em quais automações e esteiras este template está vinculado">
-                                <i class="ph ph-git-branch"></i>
-                                <span>{{ $totalUsos }} {{ $totalUsos === 1 ? 'vínculo' : 'vínculos' }}</span>
-                            </button>
+                            @if($pode('comunicacao.templates.visuallizar'))
+                                <button type="button"
+                                        wire:click="verUsoAutomacoes({{ $template->id }})"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-purpura-50 text-purpura-700 border border-purpura-200 hover:bg-purpura-100 dark:bg-purpura-900/30 dark:text-purpura-300 dark:border-purpura-800 transition cursor-pointer"
+                                        title="Clique para visualizar em quais automações e esteiras este template está vinculado">
+                                    <i class="ph ph-git-branch"></i>
+                                    <span>{{ $totalUsos }} {{ $totalUsos === 1 ? 'vínculo' : 'vínculos' }}</span>
+                                </button>
+                            @else
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700">
+                                    <i class="ph ph-git-branch"></i>
+                                    <span>{{ $totalUsos }} {{ $totalUsos === 1 ? 'vínculo' : 'vínculos' }}</span>
+                                </span>
+                            @endif
                         @else
                             <span class="text-xs text-gray-400">Não utilizado</span>
                         @endif
@@ -114,17 +133,23 @@
 
                     {{-- NOVA COLUNA: STATUS INTERNO (ATIVO / INATIVO) --}}
                     <td class="px-4 py-3 whitespace-nowrap text-center">
-                        <div class="inline-flex items-center gap-2">
-                            <x-toggle :status="$isAtivo" action="toggleStatus({{ $template->id }})" />
-                            <span class="text-[11px] font-medium {{ $isAtivo ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                        @if($pode('comunicacao.templates.status'))
+                            <div class="inline-flex items-center gap-2">
+                                <x-toggle :status="$isAtivo" action="toggleStatus({{ $template->id }})" />
+                                <span class="text-[11px] font-medium {{ $isAtivo ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                                    {{ $isAtivo ? 'Ativo' : 'Inativo' }}
+                                </span>
+                            </div>
+                        @else
+                            <span class="px-2 py-0.5 text-[11px] font-medium rounded border {{ $isAtivo ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-500 border-gray-200' }}">
                                 {{ $isAtivo ? 'Ativo' : 'Inativo' }}
                             </span>
-                        </div>
+                        @endif
                     </td>
 
                     <td class="px-4 py-3 text-right whitespace-nowrap">
                         <div class="flex items-center justify-end gap-1">
-                            @if(!$template->suri_template_id && in_array($template->canal ?? 'email', ['whatsapp', 'ambos']))
+                            @if(!$template->suri_template_id && in_array($template->canal ?? 'email', ['whatsapp', 'ambos']) && $pode('comunicacao.templates.editar'))
                                 <button type="button"
                                         wire:click="sincronizarSuri({{ $template->id }})"
                                         wire:loading.attr="disabled"
@@ -132,23 +157,29 @@
                                         title="Sincronizar com Suri">
                                     <i class="text-base ph ph-arrows-clockwise" wire:loading.class="animate-spin" wire:target="sincronizarSuri({{ $template->id }})"></i>
                                 </button>
-                            @elseif($template->suri_template_id)
+                            @elseif($template->suri_template_id && $pode('comunicacao.templates.inspecionar'))
                                 <button type="button" wire:click="inspecionarTemplateSuriEspecifico('{{ $template->suri_template_id }}')" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Inspecionar JSON na Suri">
                                     <i class="text-base ph ph-code"></i>
                                 </button>
                             @endif
 
-                            <button type="button" wire:click="preVisualizar({{ $template->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Pré-visualizar">
-                                <i class="text-base ph ph-eye"></i>
-                            </button>
+                            @if($pode('comunicacao.templates.visuallizar'))
+                                <button type="button" wire:click="preVisualizar({{ $template->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Pré-visualizar">
+                                    <i class="text-base ph ph-eye"></i>
+                                </button>
+                            @endif
 
-                            <a href="{{ route('templates.edit', $template->id) }}" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Editar">
-                                <i class="text-base ph ph-pencil-simple"></i>
-                            </a>
+                            @if($pode('comunicacao.templates.editar'))
+                                <a href="{{ route('templates.edit', $template->id) }}" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Editar">
+                                    <i class="text-base ph ph-pencil-simple"></i>
+                                </a>
+                            @endif
 
-                            <button type="button" wire:click="excluir({{ $template->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir" onclick="confirm('Excluir este template permanentemente?') || event.stopImmediatePropagation()">
-                                <i class="text-base ph ph-trash"></i>
-                            </button>
+                            @if($pode('comunicacao.templates.excluir'))
+                                <button type="button" wire:click="excluir({{ $template->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir" onclick="confirm('Excluir este template permanentemente?') || event.stopImmediatePropagation()">
+                                    <i class="text-base ph ph-trash"></i>
+                                </button>
+                            @endif
                         </div>
                     </td>
                 </tr>
@@ -231,29 +262,39 @@
                                 </td>
                                 <td class="px-4 py-3 text-center">
                                     @if($tplLocalVinculado)
-                                        <div class="inline-flex items-center gap-2">
-                                            <x-toggle :status="(bool) ($tplLocalVinculado->status ?? true)" action="toggleStatus({{ $tplLocalVinculado->id }})" />
-                                            <span class="text-[11px] font-medium {{ ($tplLocalVinculado->status ?? true) ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
+                                        @if($pode('comunicacao.templates.status'))
+                                            <div class="inline-flex items-center gap-2">
+                                                <x-toggle :status="(bool) ($tplLocalVinculado->status ?? true)" action="toggleStatus({{ $tplLocalVinculado->id }})" />
+                                                <span class="text-[11px] font-medium {{ ($tplLocalVinculado->status ?? true) ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
+                                                    {{ ($tplLocalVinculado->status ?? true) ? 'Ativo' : 'Inativo' }}
+                                                </span>
+                                            </div>
+                                        @else
+                                            <span class="px-2 py-0.5 text-[11px] font-medium rounded border {{ ($tplLocalVinculado->status ?? true) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-500 border-gray-200' }}">
                                                 {{ ($tplLocalVinculado->status ?? true) ? 'Ativo' : 'Inativo' }}
                                             </span>
-                                        </div>
+                                        @endif
                                     @else
                                         <span class="text-[11px] text-gray-400">Não importado</span>
                                     @endif
                                 </td>
                                 <td class="px-4 py-3 text-right">
                                     <div class="inline-flex items-center justify-end gap-1.5">
-                                        <button type="button"
-                                                wire:click="inspecionarTemplateSuriEspecifico('{{ $suriId }}')"
-                                                class="px-2.5 py-1 bg-white dark:bg-gray-800 hover:bg-gray-50 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded text-xs font-medium transition">
-                                            JSON API
-                                        </button>
+                                        @if($pode('comunicacao.templates.inspecionar'))
+                                            <button type="button"
+                                                    wire:click="inspecionarTemplateSuriEspecifico('{{ $suriId }}')"
+                                                    class="px-2.5 py-1 bg-white dark:bg-gray-800 hover:bg-gray-50 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded text-xs font-medium transition">
+                                                JSON API
+                                            </button>
+                                        @endif
 
                                         @if($tplLocalVinculado)
-                                            <a href="{{ route('templates.edit', $tplLocalVinculado->id) }}" class="px-2.5 py-1 bg-purpura-50 text-purpura-700 border border-purpura-200 rounded text-xs font-medium hover:bg-purpura-100 transition">
-                                                Editar Local
-                                            </a>
-                                        @else
+                                            @if($pode('comunicacao.templates.editar'))
+                                                <a href="{{ route('templates.edit', $tplLocalVinculado->id) }}" class="px-2.5 py-1 bg-purpura-50 text-purpura-700 border border-purpura-200 rounded text-xs font-medium hover:bg-purpura-100 transition">
+                                                    Editar Local
+                                                </a>
+                                            @endif
+                                        @elseif($pode('comunicacao.templates.criar'))
                                             <button type="button"
                                                     wire:click="importarTemplateDaSuriParaLocal('{{ $suriId }}', '{{ addslashes($suriTitle) }}', '{{ addslashes($suriBody) }}', '{{ $suriCat }}')"
                                                     class="px-2.5 py-1 bg-gray-900 hover:bg-black text-white rounded text-xs font-medium transition">

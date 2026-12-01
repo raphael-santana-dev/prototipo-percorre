@@ -5,13 +5,14 @@ namespace App\Modules\Comunicacao\UI\Livewire\Template;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Helpers\BreadcrumbHelper;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Teste\Suri\Services\SuriApiService;
 
 class TemplateManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public array $breadcrumbs = [];
     public string $filtro_busca = '';
@@ -35,6 +36,10 @@ class TemplateManager extends Component
 
     public function toggleStatus(int $id): void
     {
+        if (!$this->autorizarAcao('comunicacao.templates.status', 'alterar status do template')) {
+            return;
+        }
+
         $tpl = EmailTemplate::findOrFail($id);
         $tpl->status = !($tpl->status ?? true);
         $tpl->save();
@@ -46,6 +51,10 @@ class TemplateManager extends Component
 
     public function toggleStatusPorSuriId(string $suriId): void
     {
+        if (!$this->autorizarAcao('comunicacao.templates.status', 'alterar status do template')) {
+            return;
+        }
+
         $tpl = EmailTemplate::where('suri_template_id', $suriId)->first();
         if (!$tpl) {
             $this->dispatch('erro', msg: 'Importe o template para o sistema primeiro antes de alterar o status.');
@@ -56,6 +65,15 @@ class TemplateManager extends Component
 
     public function verUsoAutomacoes(int $templateId): void
     {
+        if (!$this->autorizarAcao('comunicacao.templates.visuallizar', 'visualizar vínculos do template')) {
+            return;
+        }
+
+        $u = auth()->user();
+        $isDev = $u->hasRole('dev');
+        $podeEditarAuto = feature('comunicacao.automacao.editar') && ($isDev || $u->can('comunicacao.automacao.editar'));
+        $podeEditarEsteira = feature('comunicacao.esteira_disparo.editar') && ($isDev || $u->can('comunicacao.esteira_disparo.editar'));
+
         $tpl = EmailTemplate::with(['automacoes', 'esteiraEtapas.esteira'])->findOrFail($templateId);
 
         $htmlAuto = '';
@@ -65,15 +83,15 @@ class TemplateManager extends Component
                 $badgeSt = $auto->status
                     ? '<span class="px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Ativa</span>'
                     : '<span class="px-2 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-500 border border-gray-200">Pausada</span>';
-                $urlEdit = route('automacoes.edit', $auto->id);
+                $linkAbrir = $podeEditarAuto
+                    ? '<a href="' . route('automacoes.edit', $auto->id) . '" class="px-2.5 py-1 rounded bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-xs font-medium text-purpura-600 hover:underline">Abrir ↗</a>'
+                    : '';
                 $htmlAuto .= '<div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">'
                     . '<div class="min-w-0">'
                     . '<div class="text-xs font-semibold text-gray-900 dark:text-white truncate">' . e($auto->nome) . '</div>'
                     . '<div class="text-[11px] font-mono text-gray-500 mt-0.5">Gatilho: ' . e($auto->evento_gatilho) . '</div>'
                     . '</div>'
-                    . '<div class="flex items-center gap-2 shrink-0">' . $badgeSt
-                    . '<a href="' . $urlEdit . '" class="px-2.5 py-1 rounded bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-xs font-medium text-purpura-600 hover:underline">Abrir ↗</a>'
-                    . '</div></div>';
+                    . '<div class="flex items-center gap-2 shrink-0">' . $badgeSt . $linkAbrir . '</div></div>';
             }
             $htmlAuto .= '</div>';
         } else {
@@ -89,15 +107,15 @@ class TemplateManager extends Component
                 $badgeSt = $esteira->status
                     ? '<span class="px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Ativa</span>'
                     : '<span class="px-2 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-500 border border-gray-200">Pausada</span>';
-                $urlEsteira = route('esteiras.edit', $esteira->id);
+                $linkAbrir = $podeEditarEsteira
+                    ? '<a href="' . route('esteiras.edit', $esteira->id) . '" class="px-2.5 py-1 rounded bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-xs font-medium text-purpura-600 hover:underline">Abrir ↗</a>'
+                    : '';
                 $htmlEsteiras .= '<div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">'
                     . '<div class="min-w-0">'
                     . '<div class="text-xs font-semibold text-gray-900 dark:text-white truncate">' . e($esteira->nome) . '</div>'
                     . '<div class="text-[11px] text-gray-500 mt-0.5">Etapa #' . $etapa->ordem . ': ' . e($etapa->nome) . '</div>'
                     . '</div>'
-                    . '<div class="flex items-center gap-2 shrink-0">' . $badgeSt
-                    . '<a href="' . $urlEsteira . '" class="px-2.5 py-1 rounded bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-xs font-medium text-purpura-600 hover:underline">Abrir ↗</a>'
-                    . '</div></div>';
+                    . '<div class="flex items-center gap-2 shrink-0">' . $badgeSt . $linkAbrir . '</div></div>';
             }
             $htmlEsteiras .= '</div>';
         } else {
@@ -131,12 +149,17 @@ class TemplateManager extends Component
 
     public function mount()
     {
+        $this->autorizarTela('comunicacao.templates.listar', 'templates de comunicação');
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = false;
     }
 
     public function alternarAba(string $aba): void
     {
+        if ($aba === 'suri_remotos' && !$this->autorizarAcao('comunicacao.templates.inspecionar', 'inspecionar templates na API da Suri')) {
+            return;
+        }
+
         $this->abaAtiva = $aba;
         if ($aba === 'suri_remotos' && empty($this->templatesSuriRemotos)) {
             $this->carregarTemplatesDaSuri();
@@ -148,6 +171,10 @@ class TemplateManager extends Component
      */
     public function carregarTemplatesDaSuri(): void
     {
+        if (!$this->autorizarAcao('comunicacao.templates.inspecionar', 'consultar templates na Suri')) {
+            return;
+        }
+
         $this->erroApiSuri = null;
         $res = app(SuriApiService::class)->listarTemplates();
 
@@ -174,6 +201,10 @@ class TemplateManager extends Component
      */
     public function inspecionarTemplateSuriEspecifico(string $templateId): void
     {
+        if (!$this->autorizarAcao('comunicacao.templates.inspecionar', 'inspecionar JSON do template na Suri')) {
+            return;
+        }
+
         $res = app(SuriApiService::class)->obterTemplate($templateId);
 
         if (!$res['sucesso']) {
@@ -190,6 +221,10 @@ class TemplateManager extends Component
      */
     public function importarTemplateDaSuriParaLocal(string $suriTemplateId, string $titulo, string $corpo, string $categoria = 'MARKETING'): void
     {
+        if (!$this->autorizarAcao('comunicacao.templates.criar', 'importar template da Suri')) {
+            return;
+        }
+
         $existente = EmailTemplate::where('suri_template_id', $suriTemplateId)->first();
         if ($existente) {
             $this->dispatch('erro', msg: "Este template da Suri já está vinculado ao template local #{$existente->id} ({$existente->nome}).");
@@ -210,6 +245,10 @@ class TemplateManager extends Component
 
     public function sincronizarSuri($id): void
     {
+        if (!$this->autorizarAcao('comunicacao.templates.editar', 'sincronizar template com a Suri')) {
+            return;
+        }
+
         $template = EmailTemplate::findOrFail($id);
         $res = app(\App\Modules\Teste\Suri\Services\SuriApiService::class)->syncTemplateComDetalhes($template);
 
@@ -254,6 +293,10 @@ class TemplateManager extends Component
 
     public function preVisualizar($id)
     {
+        if (!$this->autorizarAcao('comunicacao.templates.visuallizar', 'pré-visualizar template')) {
+            return;
+        }
+
         $template = EmailTemplate::findOrFail($id);
         $canal = $template->canal ?? 'email';
         $botoes = is_array($template->botoes) ? $template->botoes : [];
@@ -291,6 +334,10 @@ class TemplateManager extends Component
 
     public function excluir($id)
     {
+        if (!$this->autorizarAcao('comunicacao.templates.excluir', 'excluir template')) {
+            return;
+        }
+
         try {
             EmailTemplate::findOrFail($id)->delete();
             $this->dispatch('sucesso', msg: 'Template removido com sucesso!');
