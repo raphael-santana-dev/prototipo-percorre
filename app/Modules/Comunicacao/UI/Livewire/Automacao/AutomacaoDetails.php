@@ -7,10 +7,11 @@ use Livewire\WithPagination;
 use App\Modules\Comunicacao\Domain\Models\Automacao;
 use App\Modules\Comunicacao\Domain\Models\Comunicado;
 use App\Helpers\BreadcrumbHelper;
+use App\Traits\ValidaAcesso;
 
 class AutomacaoDetails extends Component
 {
-    use WithPagination;
+    use WithPagination, ValidaAcesso;
 
     public Automacao $automacao;
     public array $breadcrumbs = [];
@@ -21,8 +22,7 @@ class AutomacaoDetails extends Component
 
     public function mount($id)
     {
-        //abort_if(!feature('automacao.visualizar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('automacao.visualizar'), 403);
+        $this->autorizarTela('comunicacao.automacao.detalhar', 'detalhes da automação');
         
         $this->automacao = Automacao::with('template')->findOrFail($id);
         $this->breadcrumbs = BreadcrumbHelper::generate('Histórico: ' . $this->automacao->nome);
@@ -43,8 +43,9 @@ class AutomacaoDetails extends Component
 
     public function alternarStatusRegra()
     {
-        //abort_if(!feature('automacao.editar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('automacao.editar'), 403);
+        if (!$this->autorizarAcao('comunicacao.automacao.status', 'alterar status da automação')) {
+            return;
+        }
 
         $this->automacao->status = !$this->automacao->status;
         $this->automacao->save();
@@ -53,6 +54,10 @@ class AutomacaoDetails extends Component
 
     public function showQuickView($id)
     {
+        if (!$this->autorizarAcao('comunicacao.automacao.detalhar', 'visualizar auditoria do disparo')) {
+            return;
+        }
+
         $log = Comunicado::with(['template', 'eventos'])->findOrFail($id);
 
         $destinatariosHtml = '';

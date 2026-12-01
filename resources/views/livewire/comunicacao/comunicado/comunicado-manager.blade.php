@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -8,16 +14,18 @@
         :breadcrumbs="$breadcrumbs"
         :metricas="$metricas ?? null">
 
-        @if(feature('comunicado.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicado.criar')))
-            <x-slot name="actions">
+        <x-slot name="actions">
+            @if($pode('comunicacao.monitor_emails.listar'))
                 <a href="{{ route('monitor.emails') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
                     Monitor de Envios
                 </a>
+            @endif
+            @if($pode('comunicacao.comunicados.cadastrar'))
                 <a href="{{ route('comunicados.create') }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                     <i class="ph ph-plus"></i> Novo Disparo
                 </a>
-            </x-slot>
-        @endif
+            @endif
+        </x-slot>
 
         <x-slot name="filters">
             <div class="flex flex-wrap items-center gap-2">
@@ -118,16 +126,20 @@
 
                     <td class="px-4 py-3 text-right whitespace-nowrap">
                         <div class="flex items-center justify-end gap-1">
-                            <button type="button" wire:click="showQuickView({{ $comunicado->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Ver Detalhes">
-                                <i class="text-base ph ph-eye"></i>
-                            </button>
+                            @if($pode('comunicacao.comunicados.detalhar'))
+                                <button type="button" wire:click="showQuickView({{ $comunicado->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Ver Detalhes">
+                                    <i class="text-base ph ph-eye"></i>
+                                </button>
+                            @endif
 
-                            @if(feature('comunicado.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicado.excluir')))
-                                @if($comunicado->status === 'pendente')
+                            @if($comunicado->status === 'pendente')
+                                @if($pode('comunicacao.comunicados.cancelar'))
                                     <button wire:click="excluir({{ $comunicado->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Cancelar Agendamento" onclick="confirm('Tem certeza que deseja cancelar este envio agendado?') || event.stopImmediatePropagation()">
                                         <i class="text-base ph ph-x-square"></i>
                                     </button>
-                                @else
+                                @endif
+                            @else
+                                @if($pode('comunicacao.comunicados.excluir'))
                                     <button wire:click="excluir({{ $comunicado->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir Histórico" onclick="confirm('Excluir este registro do histórico?') || event.stopImmediatePropagation()">
                                         <i class="text-base ph ph-trash"></i>
                                     </button>
