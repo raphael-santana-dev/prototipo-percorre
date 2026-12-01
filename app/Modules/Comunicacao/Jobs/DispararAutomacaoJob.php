@@ -99,10 +99,13 @@ class DispararAutomacaoJob implements ShouldQueue
         $corpoMiolo = EmailParserService::parseTexto($this->template->corpo, $this->inscricao, $this->dadosExtras, $this->template);
         $assuntoFormatado = EmailParserService::parseTexto($this->template->assunto ?: $this->template->nome, $this->inscricao, $this->dadosExtras, $this->template);
 
+        $telefoneComunicado = $this->inscricao?->celular
+            ?? ($this->dadosExtras['celular'] ?? $this->dadosExtras['telefone'] ?? null);
+
         $comunicado = Comunicado::create([
             'template_id'      => $this->template->id,
             'inscricao_id'     => $this->inscricao ? $this->inscricao->id : null,
-            'destinatarios'    => array_values(array_filter([$this->emailDestino, $this->inscricao?->celular])),
+            'destinatarios'    => array_values(array_unique(array_filter([$this->emailDestino, $telefoneComunicado]))),
             'data_agendamento' => now(),
             'status'           => 'enviando',
         ]);
@@ -179,9 +182,11 @@ class DispararAutomacaoJob implements ShouldQueue
             $suriService = app(SuriApiService::class);
             $dest        = $suriService->resolverDestinatarioParaDisparo($this->inscricao, $this->dadosExtras);
 
-            $mapaSobrescrito = is_array($this->dadosExtras['variaveis_mapeadas'] ?? null)
-                ? $this->dadosExtras['variaveis_mapeadas']
-                : [];
+            $mapaBruto = $this->dadosExtras['variaveis_mapeadas']
+                ?? $this->dadosExtras['variaveis_map_override']
+                ?? [];
+
+            $mapaSobrescrito = is_array($mapaBruto) ? $mapaBruto : [];
 
             $bodyParameters = EmailParserService::montarBodyParametersSuri(
                 $this->template,

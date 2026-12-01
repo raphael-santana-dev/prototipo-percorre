@@ -20,6 +20,8 @@ class FormularioFase extends Model
         'data_encerramento',
         'email_template_id',
         'notificacao_enviada_em',
+        'canal_disparo',
+        'variaveis_map'
     ];
 
     protected $casts = [
@@ -27,6 +29,7 @@ class FormularioFase extends Model
         'data_liberacao'         => 'datetime',
         'data_encerramento'      => 'datetime',
         'notificacao_enviada_em' => 'datetime',
+        'variaveis_map' => 'array',
     ];
 
     public function ciclo()
