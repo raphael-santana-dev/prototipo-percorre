@@ -648,9 +648,9 @@ class SystemTaskManager extends Component
         $this->modalDetalhesAberto = true;
     }
 
-    public function baixarArquivoOriginal($id)
+    public function baixarErros($id)
     {
-        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'baixar arquivo original')) {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'baixar relatório de erros')) {
             return null;
         }
 
@@ -719,7 +719,10 @@ class SystemTaskManager extends Component
 
     public function baixarArquivoOriginal($id)
     {
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('tarefas.acessar'), 403);
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'baixar arquivo original')) {
+            return null;
+        }
+
         $task = SystemTask::findOrFail($id);
 
         if ($task->arquivo_caminho && Storage::disk('local')->exists($task->arquivo_caminho)) {
@@ -876,6 +879,10 @@ class SystemTaskManager extends Component
 
     public function reentrarNaFila($id)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'reenviar tarefa para a fila')) {
+            return;
+        }
+
         $task = SystemTask::findOrFail($id);
 
         $task->update([

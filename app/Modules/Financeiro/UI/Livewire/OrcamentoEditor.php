@@ -575,10 +575,10 @@ class OrcamentoEditor extends Component
         $this->dispatch('sucesso', msg: 'Despesas selecionadas removidas. Clique em Salvar para confirmar.');
     }
 
-    public function finalizarOrcamento()
+    public function salvarOrcamento(): void
     {
-        if (!$this->autorizarAcao('financeiro.orcamento.editar', 'submeter orçamento para aprovação')) {
-            return null;
+        if (!$this->autorizarAcao('financeiro.orcamento.editar', 'salvar alterações do orçamento')) {
+            return;
         }
 
         if ($this->isLockedGlobal) {
@@ -622,9 +622,13 @@ class OrcamentoEditor extends Component
      */
     public function finalizarOrcamento()
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.editar', 'submeter orçamento para aprovação')) {
+            return null;
+        }
+
         if ($this->isLockedGlobal) {
             $this->dispatch('erro', msg: 'Este orçamento já foi enviado para aprovação.');
-            return;
+            return null;
         }
 
         // Slide 46: Não permite submeter caso exista alguma despesa com status "Aguardando Revisão pelo Responsável"
@@ -717,7 +721,7 @@ class OrcamentoEditor extends Component
     private function notificarAvaliadoresPorEmail(): void
     {
         try {
-            $emails = User::permission('financeiro.orcamentos.avaliacao')
+            $emails = User::permission('financeiro.orcamento.aprovar')
                 ->pluck('email')
                 ->filter()
                 ->unique()

@@ -3,7 +3,10 @@
 namespace Database\Seeders;
 
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
 use App\Modules\ACL\Domain\Models\Permission;
+use App\Modules\FeatureToggle\Domain\Models\Feature;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -14,116 +17,70 @@ class MenuPermissionsSeeder extends Seeder
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
         $permissoes = [
-            [
-                'module'      => 'dashboard',
-                'submodule'   => null,
-                'action'      => 'acessar',
-                'description' => 'Acessar o painel principal',
-            ],
-            [
-                'module'      => 'inscricao',
-                'submodule'   => 'crm',
-                'action'      => 'acessar',
-                'description' => 'Acessar o quadro Kanban (CRM) de inscrições',
-            ],
-            [
-                'module'      => 'matricula',
-                'submodule'   => 'acompanhamento',
-                'action'      => 'listar',
-                'description' => 'Acompanhar validações de documentos (Portal IA)',
-            ],
-            [
-                'module'      => 'matricula',
-                'submodule'   => 'ia',
-                'action'      => 'configurar',
-                'description' => 'Configurar regras de IA para validação de matrículas',
-            ],
-            [
-                'module'      => 'solicitacao',
-                'submodule'   => null,
-                'action'      => 'listar',
-                'description' => 'Listar e gerenciar solicitações',
-            ],
-            [
-                'module'      => 'comunicacao',
-                'submodule'   => 'dashboard',
-                'action'      => 'acessar',
-                'description' => 'Acessar o dashboard de comunicação e automação',
-            ],
-            [
-                'module'      => 'comunicacao',
-                'submodule'   => 'esteira',
-                'action'      => 'listar',
-                'description' => 'Listar e gerenciar esteiras de disparo',
-            ],
-            [
-                'module'      => 'comunicacao',
-                'submodule'   => 'suri_monitor',
-                'action'      => 'acessar',
-                'description' => 'Acessar o monitor de webhooks da Suri',
-            ],
-            [
-                'module'      => 'comunicacao',
-                'submodule'   => 'suri_lab',
-                'action'      => 'acessar',
-                'description' => 'Acessar o laboratório de testes da Suri',
-            ],
-            [
-                'module'      => 'avaliacao',
-                'submodule'   => null,
-                'action'      => 'listar',
-                'description' => 'Listar avaliações educacionais',
-            ],
-            [
-                'module'      => 'sistema',
-                'submodule'   => 'erros',
-                'action'      => 'listar',
-                'description' => 'Visualizar a central de erros do sistema',
-            ],
-            [
-                'module'      => 'dev',
-                'submodule'   => 'rd_crm',
-                'action'      => 'acessar',
-                'description' => 'Acessar a tela de testes do RD CRM',
-            ],
-            [
-                'module'      => 'dev',
-                'submodule'   => 'design_system',
-                'action'      => 'acessar',
-                'description' => 'Acessar o visualizador do Design System',
-            ],
-            ['module' => 'escola', 'submodule' => null, 'action' => 'listar',  'description' => 'Listar escolas cadastradas'],
-            ['module' => 'escola', 'submodule' => null, 'action' => 'criar',   'description' => 'Cadastrar novas escolas'],
-            ['module' => 'escola', 'submodule' => null, 'action' => 'editar',  'description' => 'Editar escolas cadastradas'],
-            ['module' => 'escola', 'submodule' => null, 'action' => 'excluir', 'description' => 'Excluir escolas cadastradas'],
+            ['module' => 'principal',     'submodule' => 'dashboard',        'action' => 'visualizar',   'description' => 'Acessar o painel principal'],
+            ['module' => 'inscricao',     'submodule' => 'ciclo',            'action' => 'listar',       'description' => 'Listar e gerenciar ciclos de inscrição'],
+            ['module' => 'inscricao',     'submodule' => 'inscritos',        'action' => 'listar',       'description' => 'Listar inscrições e acessar o quadro Kanban (CRM)'],
+            ['module' => 'inscricao',     'submodule' => 'inscritos',        'action' => 'validar_docs', 'description' => 'Acompanhar validações de documentos (Portal IA)'],
+            ['module' => 'ia',            'submodule' => 'configuracao',     'action' => null,           'description' => 'Configurar regras de IA para validação de matrículas'],
+            ['module' => 'secretaria',    'submodule' => 'solicitacoes',     'action' => 'listar',       'description' => 'Listar e gerenciar solicitações'],
+            ['module' => 'comunicacao',   'submodule' => 'dashboard',        'action' => 'visualizar',   'description' => 'Acessar o dashboard de comunicação e automação'],
+            ['module' => 'comunicacao',   'submodule' => 'esteira_disparo',  'action' => 'listar',       'description' => 'Listar e gerenciar esteiras de disparo'],
+            ['module' => 'comunicacao',   'submodule' => 'webhook_suri',     'action' => 'acessar',      'description' => 'Acessar o monitor de webhooks da Suri'],
+            ['module' => 'comunicacao',   'submodule' => 'laboratorio_suri', 'action' => 'acessar',      'description' => 'Acessar o laboratório de testes da Suri'],
+            ['module' => 'educacional',   'submodule' => 'avaliacoes',       'action' => 'acessar',      'description' => 'Acessar avaliações educacionais'],
+            ['module' => 'administracao', 'submodule' => 'central_erros',    'action' => 'acessar',      'description' => 'Visualizar a central de erros do sistema'],
+            ['module' => 'administracao', 'submodule' => 'teste_crm',        'action' => 'acessar',      'description' => 'Acessar a tela de testes do RD CRM'],
+            ['module' => 'administracao', 'submodule' => 'design_systema',   'action' => 'acessar',      'description' => 'Acessar o visualizador do Design System'],
+            ['module' => 'instituicao',   'submodule' => 'escolas',          'action' => 'listar',       'description' => 'Listar escolas cadastradas'],
+            ['module' => 'instituicao',   'submodule' => 'escolas',          'action' => 'cadastrar',    'description' => 'Cadastrar novas escolas'],
+            ['module' => 'instituicao',   'submodule' => 'escolas',          'action' => 'editar',       'description' => 'Editar escolas cadastradas'],
+            ['module' => 'instituicao',   'submodule' => 'escolas',          'action' => 'excluir',      'description' => 'Excluir escolas cadastradas'],
+            ['module' => 'instituicao',   'submodule' => 'escolas',          'action' => 'status',       'description' => 'Alterar status de escolas cadastradas'],
         ];
 
-        $nomesCriados = [];
+        $permTemSubmodule    = Schema::hasColumn('permissions', 'submodule');
+        $featureTemSubmodule = Schema::hasColumn('features', 'submodule');
+        $nomesCriados        = [];
 
         foreach ($permissoes as $item) {
             $modulo    = strtolower(trim($item['module']));
             $submodulo = $item['submodule'] ? strtolower(trim($item['submodule'])) : null;
-            $acao      = strtolower(trim($item['action']));
+            $acao      = !empty($item['action']) ? strtolower(trim($item['action'])) : null;
 
             $fullName     = implode('.', array_filter([$modulo, $submodulo, $acao]));
-            $moduleColumn = implode('.', array_filter([$modulo, $submodulo]));
+            $moduleColumn = $acao ? implode('.', array_filter([$modulo, $submodulo])) : $modulo;
+
+            $dadosPerm = [
+                'module'      => $moduleColumn,
+                'description' => $item['description'],
+            ];
+            if ($permTemSubmodule) {
+                $dadosPerm['submodule'] = $acao ? $submodulo : null;
+            }
 
             Permission::updateOrCreate(
-                [
-                    'name'       => $fullName,
-                    'guard_name' => 'web',
-                ],
-                [
-                    'module'      => $moduleColumn,
-                    'submodule'   => $submodulo,
-                    'description' => $item['description'],
-                ]
+                ['name' => $fullName, 'guard_name' => 'web'],
+                $dadosPerm
             );
 
+            $dadosFeature = [
+                'module'      => $moduleColumn,
+                'is_active'   => true,
+                'description' => $item['description'],
+            ];
+            if ($featureTemSubmodule) {
+                $dadosFeature['submodule'] = $acao ? $submodulo : null;
+            }
+
+            Feature::updateOrCreate(
+                ['name' => $fullName],
+                $dadosFeature
+            );
+
+            Cache::forget("feature_status_{$fullName}");
             $nomesCriados[] = $fullName;
         }
 
-        // Vincula automaticamente as novas permissões ao perfil dev (se existir)
         $roleDev = Role::where('name', 'dev')->where('guard_name', 'web')->first();
         if ($roleDev) {
             $roleDev->givePermissionTo($nomesCriados);
