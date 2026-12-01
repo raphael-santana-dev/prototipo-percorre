@@ -31,13 +31,9 @@
             </div>
 
             <div class="flex justify-end pt-2 border-t border-gray-100 dark:border-gray-700">
-                @if(feature('estudante.perfil'))
-                    <button type="submit" class="px-4 py-2 text-xs font-semibold text-white rounded-lg bg-purpura-600 hover:bg-purpura-700 transition">
-                        Salvar Dados
-                    </button>
-                @else
-                    <span class="text-xs font-semibold text-red-600">A edição de perfil está temporariamente desativada.</span>
-                @endif
+                <button type="submit" class="px-4 py-2 text-xs font-semibold text-white rounded-lg bg-purpura-600 hover:bg-purpura-700 transition">
+                    Salvar Dados
+                </button>
             </div>
         </form>
     </div>
@@ -68,13 +64,9 @@
             </div>
 
             <div class="flex justify-end pt-2 border-t border-gray-100 dark:border-gray-700">
-                @if(feature('estudante.perfil'))
-                    <button type="submit" class="px-4 py-2 text-xs font-semibold text-white rounded-lg bg-gray-900 hover:bg-black dark:bg-purpura-600 dark:hover:bg-purpura-700 transition">
-                        Atualizar Senha
-                    </button>
-                @else
-                    <span class="text-xs font-semibold text-red-600">A alteração de senha está bloqueada.</span>
-                @endif
+                <button type="submit" class="px-4 py-2 text-xs font-semibold text-white rounded-lg bg-gray-900 hover:bg-black dark:bg-purpura-600 dark:hover:bg-purpura-700 transition">
+                    Atualizar Senha
+                </button>
             </div>
         </form>
     </div>

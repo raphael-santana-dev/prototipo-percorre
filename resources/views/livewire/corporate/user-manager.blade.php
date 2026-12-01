@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative font-sans" x-data="{ showModal: @entangle('showModal') }" x-effect="document.body.classList.toggle('overflow-hidden', showModal)">
 
     <x-page-header 
@@ -7,7 +13,7 @@
         :breadcrumbs="$breadcrumbs" 
         :metricas="$metricas ?? null">
         
-        @if(feature('usuario.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('usuario.criar')))
+        @if($pode('administracao.usuarios.criar'))
             <x-slot name="actions">
                 <button wire:click="openModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                     <i class="ph ph-plus"></i> Novo Usuário
@@ -179,30 +185,32 @@
                 {{-- 7. Ações --}}
                 <td class="px-4 py-2.5 whitespace-nowrap text-right">
                     <div class="flex items-center justify-end gap-1">
-                        @if(feature('usuario.visualizar') && (auth()->user()->hasRole('dev') || auth()->user()->can('usuario.visualizar')))
+                        @if($pode('administracao.usuarios.visualizar'))
                             <button wire:click="showQuickDetails({{ $user->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ficha Rápida">
                                 <i class="text-lg ph ph-info"></i>
                             </button>
+                        @endif
+                        @if($pode('administracao.usuarios.detalhar'))
                             <a href="{{ route('users.show', $user->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-ponkan-500 hover:bg-ponkan-50 dark:hover:bg-gray-600" title="Visualizar Perfil">
                                 <i class="text-lg ph ph-eye"></i>
                             </a>
                         @endif
-                        @if(feature('usuario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('usuario.editar')))
-                            @if(!$user->hasRole('dev') || auth()->user()->hasRole('dev'))
-                                <button type="button"
-                                        wire:click="reenviarEmailPrimeiroAcesso({{ $user->id }})"
-                                        wire:confirm="Gerar uma nova senha provisória e reenviar o e-mail de primeiro acesso para {{ $user->email }}?"
-                                        wire:loading.attr="disabled"
-                                        class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-600"
-                                        title="Reenviar E-mail de Primeiro Acesso">
-                                    <i class="text-lg ph ph-paper-plane-tilt"></i>
-                                </button>
-                            @endif
+                        @if($pode('administracao.usuarios.primeiro_acesso') && (!$user->hasRole('dev') || $isDev))
+                            <button type="button"
+                                    wire:click="reenviarEmailPrimeiroAcesso({{ $user->id }})"
+                                    wire:confirm="Gerar uma nova senha provisória e reenviar o e-mail de primeiro acesso para {{ $user->email }}?"
+                                    wire:loading.attr="disabled"
+                                    class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-600"
+                                    title="Reenviar E-mail de Primeiro Acesso">
+                                <i class="text-lg ph ph-paper-plane-tilt"></i>
+                            </button>
+                        @endif
+                        @if($pode('administracao.usuarios.editar') && (!$user->hasRole('dev') || $isDev))
                             <button wire:click="edit({{ $user->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-600" title="Editar Usuário (Wizard)">
                                 <i class="text-lg ph ph-pencil-simple"></i>
                             </button>
                         @endif
-                        @if($user->id !== auth()->id() && !$user->hasRole('dev'))
+                        @if($user->id !== auth()->id() && !$user->hasRole('dev') && $pode('administracao.usuarios.excluir'))
                             <button wire:click="delete({{ $user->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir Usuário" onclick="confirm('Excluir este usuário permanentemente?') || event.stopImmediatePropagation()">
                                 <i class="text-lg ph ph-trash"></i>
                             </button>
@@ -243,21 +251,25 @@
                         </span>
                         
                         <div class="flex items-center gap-1">
-                            <button wire:click="showQuickDetails({{ $user->id }})" class="p-1.5 text-gray-400 hover:text-purpura-500 rounded-lg" title="Ficha Rápida"><i class="text-base ph ph-info"></i></button>
-                            <a href="{{ route('users.show', $user->id) }}" class="p-1.5 text-gray-400 hover:text-ponkan-500 rounded-lg" title="Visualizar Perfil"><i class="text-base ph ph-eye"></i></a>
-                            @if(feature('usuario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('usuario.editar')))
-                                @if(!$user->hasRole('dev') || auth()->user()->hasRole('dev'))
-                                    <button type="button"
-                                            wire:click="reenviarEmailPrimeiroAcesso({{ $user->id }})"
-                                            wire:confirm="Gerar uma nova senha provisória e reenviar o e-mail de primeiro acesso para {{ $user->email }}?"
-                                            class="p-1.5 text-gray-400 hover:text-emerald-600 rounded-lg"
-                                            title="Reenviar E-mail de Primeiro Acesso">
-                                        <i class="text-base ph ph-paper-plane-tilt"></i>
-                                    </button>
-                                @endif
+                            @if($pode('administracao.usuarios.visualizar'))
+                                <button wire:click="showQuickDetails({{ $user->id }})" class="p-1.5 text-gray-400 hover:text-purpura-500 rounded-lg" title="Ficha Rápida"><i class="text-base ph ph-info"></i></button>
+                            @endif
+                            @if($pode('administracao.usuarios.detalhar'))
+                                <a href="{{ route('users.show', $user->id) }}" class="p-1.5 text-gray-400 hover:text-ponkan-500 rounded-lg" title="Visualizar Perfil"><i class="text-base ph ph-eye"></i></a>
+                            @endif
+                            @if($pode('administracao.usuarios.primeiro_acesso') && (!$user->hasRole('dev') || $isDev))
+                                <button type="button"
+                                        wire:click="reenviarEmailPrimeiroAcesso({{ $user->id }})"
+                                        wire:confirm="Gerar uma nova senha provisória e reenviar o e-mail de primeiro acesso para {{ $user->email }}?"
+                                        class="p-1.5 text-gray-400 hover:text-emerald-600 rounded-lg"
+                                        title="Reenviar E-mail de Primeiro Acesso">
+                                    <i class="text-base ph ph-paper-plane-tilt"></i>
+                                </button>
+                            @endif
+                            @if($pode('administracao.usuarios.editar') && (!$user->hasRole('dev') || $isDev))
                                 <button wire:click="edit({{ $user->id }})" class="p-1.5 text-gray-400 hover:text-blue-500 rounded-lg" title="Editar Usuário"><i class="text-base ph ph-pencil-simple"></i></button>
                             @endif
-                            @if($user->id !== auth()->id() && !$user->hasRole('dev'))
+                            @if($user->id !== auth()->id() && !$user->hasRole('dev') && $pode('administracao.usuarios.excluir'))
                                 <button wire:click="delete({{ $user->id }})" class="p-1.5 text-gray-400 hover:text-red-500 rounded-lg" title="Excluir Usuário" onclick="confirm('Excluir este usuário?') || event.stopImmediatePropagation()"><i class="text-base ph ph-trash"></i></button>
                             @endif
                         </div>
@@ -737,7 +749,7 @@
                             </button>
 
                             <div class="flex items-center gap-2">
-                                @if($isEditMode && $etapaAtual < 3)
+                                @if($isEditMode && $etapaAtual < 3 && $pode('administracao.usuarios.editar'))
                                     <button type="button" wire:click="save" wire:loading.attr="disabled" class="btn btn--secondary btn--medium">
                                         Salvar Direto
                                     </button>
@@ -747,7 +759,7 @@
                                     <button type="button" wire:click="proximoPasso" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                                         Próximo Passo <i class="ph ph-arrow-right"></i>
                                     </button>
-                                @else
+                                @elseif($isEditMode ? $pode('administracao.usuarios.editar') : $pode('administracao.usuarios.criar'))
                                     <button type="button" wire:click="save" wire:loading.attr="disabled" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                                         <i class="ph ph-floppy-disk"></i> {{ $isEditMode ? 'Salvar Alterações' : 'Concluir Cadastro' }}
                                     </button>

@@ -23,6 +23,7 @@ use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Gerenciar Usuários - Administrativo')]
@@ -30,6 +31,7 @@ class UserManager extends Component
 {
     use WithPagination;
     use ComPadraoListagem;
+    use ValidaAcesso;
 
     // --- CONTROLE DO WIZARD ---
     public int $etapaAtual = 1;
@@ -104,6 +106,8 @@ class UserManager extends Component
 
     public function mount()
     {
+        $this->autorizarTela('administracao.usuarios.listar', 'gestão de usuários');
+
         Permission::firstOrCreate(
             ['name' => 'financeiro.visao_global.edicao', 'guard_name' => 'web'],
             ['module' => 'financeiro', 'description' => 'Acesso global a todos os centros de custo para EDIÇÃO de orçamentos']
@@ -120,6 +124,10 @@ class UserManager extends Component
 
     public function openModal()
     {
+        if (!$this->autorizarAcao('administracao.usuarios.criar', 'cadastrar novo usuário')) {
+            return;
+        }
+
         $this->resetInputFields();
         $this->showModal = true;
     }
@@ -382,6 +390,11 @@ class UserManager extends Component
 
     public function save()
     {
+        $chave = $this->isEditMode ? 'administracao.usuarios.editar' : 'administracao.usuarios.criar';
+        if (!$this->autorizarAcao($chave, $this->isEditMode ? 'atualizar usuário' : 'cadastrar usuário')) {
+            return;
+        }
+
         $this->validarEtapa1();
         $this->validarEtapa2();
 
@@ -567,6 +580,10 @@ class UserManager extends Component
 
     public function edit(int $id)
     {
+        if (!$this->autorizarAcao('administracao.usuarios.editar', 'editar usuário')) {
+            return;
+        }
+
         $user = User::with(['roles', 'unidades', 'cursos', 'turnos', 'centros_de_custo', 'permissions'])->findOrFail($id);
 
         if ($user->hasRole('dev') && !auth()->user()->hasRole('dev')) {
@@ -675,6 +692,10 @@ class UserManager extends Component
 
     public function delete(int $id)
     {
+        if (!$this->autorizarAcao('administracao.usuarios.excluir', 'excluir usuário')) {
+            return;
+        }
+
         $user = User::findOrFail($id);
         if ($user->id === auth()->id()) {
             $this->dispatch('erro', msg: 'Você não pode excluir a sua própria conta.');
@@ -691,8 +712,7 @@ class UserManager extends Component
 
     public function reenviarEmailPrimeiroAcesso(int $id): void
     {
-        if (!auth()->user()->hasRole('dev') && !auth()->user()->can('usuario.editar')) {
-            $this->dispatch('erro', msg: 'Você não tem permissão para reenviar o e-mail de primeiro acesso.');
+        if (!$this->autorizarAcao('administracao.usuarios.primeiro_acesso', 'reenviar e-mail de primeiro acesso')) {
             return;
         }
 
@@ -865,6 +885,10 @@ class UserManager extends Component
 
     public function showQuickDetails(int $id)
     {
+        if (!$this->autorizarAcao('administracao.usuarios.visualizar', 'visualizar ficha rápida do usuário')) {
+            return;
+        }
+
         $user = User::with(['roles', 'unidades', 'cursos', 'turnos', 'centros_de_custo_edicao', 'centros_de_custo_aprovacao', 'permissions'])->findOrFail($id);
 
         $combinacoesAtivas = $user->obterCombinacoesVinculoAtivas();

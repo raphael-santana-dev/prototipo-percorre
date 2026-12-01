@@ -12,12 +12,14 @@ use App\Models\OfertaVaga;
 use App\Models\Curso;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\Turno\Domain\Models\Turno;
+use App\Traits\ValidaAcesso;
+use Illuminate\Support\Facades\DB;
 
 #[Layout('components.layouts.app')]
 #[Title('Central de Solicitações')]
 class SolicitacoesManager extends Component
 {
-    use WithPagination;
+    use WithPagination, ValidaAcesso;
 
     public $filtroStatus = 'pendente';
     public bool $modalResposta = false;
@@ -30,31 +32,31 @@ class SolicitacoesManager extends Component
     public bool $alertaUF = false;
     public bool $alertaVagas = false;
 
+    public function mount(): void
+    {
+        $this->autorizarTela('secretaria.solicitacoes.listar', 'central de solicitações');
+    }
+
     public function usuarioPodeAvaliar(?Solicitacao $req = null): bool
     {
         $user = auth()->user();
-        if (!$user) return false;
-
-        if ($user->hasAnyRole(['dev', 'admin'])) {
-            return true;
+        if (!$user) {
+            return false;
         }
 
-        if ($req && $req->tema === 'alteracao_academica') {
-            return $user->can('inscricao.edicao.solicitacao_troca');
-        }
-
-        return $user->hasRole('professor') || $user->can('inscricao.edicao.solicitacao_troca');
+        return feature('secretaria.solicitacoes.aprovar')
+            && ($user->hasRole('dev') || $user->can('secretaria.solicitacoes.aprovar'));
     }
 
     public function abrirResposta($id, $acao = 'visualizar'): void
     {
-        $this->reset(['textoResposta', 'alertaUF', 'alertaVagas', 'detalhesEstudante', 'detalhesVaga']);
-        $this->solicitacaoAtiva = Solicitacao::with(['solicitante', 'responsavel'])->findOrFail($id);
-
-        if ($acao !== 'visualizar' && !$this->usuarioPodeAvaliar($this->solicitacaoAtiva)) {
-            $this->dispatch('erro', msg: 'Você não possui a permissão "inscricao.edicao.solicitacao_troca" para aprovar ou reprovar esta solicitação.');
+        $chave = $acao === 'visualizar' ? 'secretaria.solicitacoes.visualizar' : 'secretaria.solicitacoes.aprovar';
+        if (!$this->autorizarAcao($chave, $acao === 'visualizar' ? 'visualizar detalhes da solicitação' : 'aprovar ou reprovar solicitação')) {
             return;
         }
+
+        $this->reset(['textoResposta', 'alertaUF', 'alertaVagas', 'detalhesEstudante', 'detalhesVaga']);
+        $this->solicitacaoAtiva = Solicitacao::with(['solicitante', 'responsavel'])->findOrFail($id);
 
         $this->acaoResposta = $acao;
         $this->modalResposta = true;
@@ -125,8 +127,7 @@ class SolicitacoesManager extends Component
 
     public function confirmarResposta(): void
     {
-        if (!$this->solicitacaoAtiva || !$this->usuarioPodeAvaliar($this->solicitacaoAtiva)) {
-            $this->dispatch('erro', msg: 'Sem permissão para processar esta solicitação.');
+        if (!$this->solicitacaoAtiva || !$this->autorizarAcao('secretaria.solicitacoes.aprovar', 'confirmar avaliação da solicitação')) {
             return;
         }
 
