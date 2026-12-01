@@ -16,6 +16,10 @@
     </style>
 
     @php
+        $u = auth()->user();
+        $isDev = $u?->hasRole('dev') ?? false;
+        $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+
         $mesesConfig = [
             'jan' => 'Janeiro', 'fev' => 'Fevereiro', 'mar' => 'Março', 'abr' => 'Abril',
             'mai' => 'Maio', 'jun' => 'Junho', 'jul' => 'Julho', 'ago' => 'Agosto',
@@ -65,7 +69,7 @@
                 <i class="ph-bold ph-clock-counter-clockwise"></i> Histórico Geral
             </button>
 
-            @if(!in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado – Integrado ao Protheus'], true))
+            @if($pode('financeiro.orcamento.aprovar') && !in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado – Integrado ao Protheus'], true))
                 <button type="button" wire:click="salvarAnaliseAprovador" wire:loading.attr="disabled" class="px-4 py-1.5 text-xs font-medium rounded bg-gray-900 hover:bg-black text-white transition flex items-center gap-1.5">
                     <i class="ph-bold ph-floppy-disk"></i> Salvar Análise
                 </button>

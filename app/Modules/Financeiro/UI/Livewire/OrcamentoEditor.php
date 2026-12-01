@@ -14,11 +14,14 @@ use App\Modules\Financeiro\Domain\Models\OrcamentoItem;
 use App\Modules\Financeiro\Domain\Models\Natureza;
 use App\Modules\Financeiro\Domain\Models\OrcamentoAvaliacao;
 use App\Modules\Financeiro\Services\ProtheusOrcamentoService;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Edição de Orçamento')]
 class OrcamentoEditor extends Component
 {
+    use ValidaAcesso;
+
     public Orcamento $orcamento;
     public string $justificativaGeral = '';
     public array $itensOrcamento = [];
@@ -56,6 +59,14 @@ class OrcamentoEditor extends Component
 
     public function mount($id)
     {
+        $u = auth()->user();
+        $podeEditar = feature('financeiro.orcamento.editar') && ($u->hasRole('dev') || $u->can('financeiro.orcamento.editar'));
+        $podeVisualizar = feature('financeiro.orcamento.visualizar') && ($u->hasRole('dev') || $u->can('financeiro.orcamento.visualizar'));
+
+        if (!$podeEditar && !$podeVisualizar) {
+            $this->autorizarTela('financeiro.orcamento.editar', 'editor de orçamento');
+        }
+
         $this->orcamento = Orcamento::with([
             'itens' => fn($q) => $q->orderBy('id', 'asc'),
             'itens.natureza',
@@ -91,6 +102,9 @@ class OrcamentoEditor extends Component
 
     private function atualizarBloqueioGlobal(): void
     {
+        $u = auth()->user();
+        $podeEditar = feature('financeiro.orcamento.editar') && ($u->hasRole('dev') || $u->can('financeiro.orcamento.editar'));
+
         $statusBloqueados = [
             'Finalizado – Aguardando Aprovação',
             'Finalizado – Aprovado',
@@ -100,7 +114,7 @@ class OrcamentoEditor extends Component
             'Aprovado com ressalvas',
         ];
 
-        $this->isLockedGlobal = in_array($this->orcamento->status, $statusBloqueados, true);
+        $this->isLockedGlobal = !$podeEditar || in_array($this->orcamento->status, $statusBloqueados, true);
 
         if ($this->orcamento->prazo_edicao && now()->greaterThan($this->orcamento->prazo_edicao)) {
             $this->isLockedGlobal = true;
@@ -561,8 +575,12 @@ class OrcamentoEditor extends Component
         $this->dispatch('sucesso', msg: 'Despesas selecionadas removidas. Clique em Salvar para confirmar.');
     }
 
-    public function salvarOrcamento(): void
+    public function finalizarOrcamento()
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.editar', 'submeter orçamento para aprovação')) {
+            return null;
+        }
+
         if ($this->isLockedGlobal) {
             $this->dispatch('erro', msg: 'O orçamento está bloqueado para edições no momento.');
             return;
@@ -668,6 +686,10 @@ class OrcamentoEditor extends Component
 
     public function integrarComProtheus(): void
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.sincronizar', 'integrar orçamento ao Protheus')) {
+            return;
+        }
+
         if (!in_array($this->orcamento->status, ['Finalizado – Aprovado', 'Finalizado - Aprovado', 'Aprovado'], true)) {
             $this->dispatch('erro', msg: 'A integração com o Protheus só é permitida quando o status do orçamento for "Finalizado – Aprovado".');
             return;
@@ -816,6 +838,10 @@ class OrcamentoEditor extends Component
 
     public function solicitarReabertura(): void
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.editar', 'solicitar reabertura do orçamento')) {
+            return;
+        }
+
         $this->validate(['motivoReabertura' => 'required|string|min:5']);
 
         $this->orcamento->update([

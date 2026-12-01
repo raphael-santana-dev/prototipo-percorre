@@ -9,11 +9,14 @@ use App\Models\User;
 use App\Modules\Financeiro\Domain\Models\Orcamento;
 use App\Modules\Financeiro\Domain\Models\OrcamentoItem;
 use App\Modules\Financeiro\Domain\Models\OrcamentoAvaliacao;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Análise e Aprovação de Orçamento')]
 class OrcamentoAprovacaoEditor extends Component
 {
+    use ValidaAcesso;
+
     public Orcamento $orcamento;
 
     // Índice do item selecionado na tabela da esquerda
@@ -55,6 +58,8 @@ class OrcamentoAprovacaoEditor extends Component
 
     public function mount($id)
     {
+        $this->autorizarTela('financeiro.orcamento.aprovar', 'análise e aprovação de orçamento');
+
         $this->orcamento = Orcamento::with([
             'itens' => fn($q) => $q->orderBy('id', 'asc'),
             'itens.natureza',
@@ -117,6 +122,10 @@ class OrcamentoAprovacaoEditor extends Component
 
     public function salvarAnaliseAprovador()
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.aprovar', 'salvar análise de aprovação do orçamento')) {
+            return;
+        }
+
         if (!$this->podeInserirComentarios()) {
             $this->dispatch('erro', msg: 'Este orçamento já está finalizado e não permite novas análises.');
             return;
@@ -527,6 +536,10 @@ class OrcamentoAprovacaoEditor extends Component
 
     public function aprovarReabertura(): void
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.aprovar', 'aprovar pedido de reabertura')) {
+            return;
+        }
+
         $this->orcamento->update([
             'status'                => 'Em revisão/atualização',
             'reabertura_solicitada' => false,
@@ -550,6 +563,10 @@ class OrcamentoAprovacaoEditor extends Component
 
     public function negarReabertura(): void
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.aprovar', 'negar pedido de reabertura')) {
+            return;
+        }
+
         $this->orcamento->update(['reabertura_solicitada' => false]);
 
         OrcamentoAvaliacao::create([

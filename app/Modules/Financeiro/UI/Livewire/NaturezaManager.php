@@ -7,6 +7,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Modules\Financeiro\Domain\Models\Natureza;
 use App\Modules\Financeiro\Services\ProtheusOrcamentoService;
 
@@ -14,7 +15,7 @@ use App\Modules\Financeiro\Services\ProtheusOrcamentoService;
 #[Title('Naturezas Financeiras - Financeiro')]
 class NaturezaManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public string $filtroCodigo = '';
     public string $filtroDescricao = '';
@@ -30,8 +31,7 @@ class NaturezaManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('financeiro.natureza.listar'), 403, 'O módulo de naturezas financeiras está temporariamente desativado no sistema.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('financeiro.natureza.listar'), 403, 'Sem permissão.');
+        $this->autorizarTela('financeiro.natureza.listar', 'naturezas financeiras');
 
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
@@ -58,7 +58,9 @@ class NaturezaManager extends Component
 
     public function sincronizarProtheus()
     {
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('financeiro.natureza.sincronizar') && !auth()->user()->can('financeiro.natureza.listar'), 403, 'Sem permissão.');
+        if (!$this->autorizarAcao('financeiro.natureza.sincronizar', 'sincronizar naturezas com o Protheus')) {
+            return;
+        }
 
         $resultado = ProtheusOrcamentoService::sincronizarNaturezas();
         if ($resultado['sucesso']) {

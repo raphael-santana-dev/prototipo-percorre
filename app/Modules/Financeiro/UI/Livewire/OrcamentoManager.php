@@ -7,6 +7,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Modules\Financeiro\Domain\Models\Orcamento;
 use App\Modules\Financeiro\Services\ProtheusOrcamentoService;
 
@@ -14,7 +15,7 @@ use App\Modules\Financeiro\Services\ProtheusOrcamentoService;
 #[Title('Orçamentos - Financeiro')]
 class OrcamentoManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public $filtroAno = '';
     public $filtroFilial = '';
@@ -30,7 +31,7 @@ class OrcamentoManager extends Component
 
     public function mount()
     {
-       
+        $this->autorizarTela('financeiro.orcamento.listar', 'orçamentos financeiros');
 
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')], 
@@ -59,13 +60,9 @@ class OrcamentoManager extends Component
 
     public function integrarAoProtheus(int $id): void
     {
-        abort_if(
-            !auth()->user()->hasRole('dev')
-            && !auth()->user()->can('financeiro.orcamentos.editar')
-            && !auth()->user()->can('financeiro.orcamentos.integrar'),
-            403,
-            'Sem permissão.'
-        );
+        if (!$this->autorizarAcao('financeiro.orcamento.sincronizar', 'integrar orçamento ao Protheus')) {
+            return;
+        }
 
         $orcamento = Orcamento::with(['centroCusto', 'itens.natureza', 'itens.avaliacoes'])->findOrFail($id);
 
@@ -90,6 +87,13 @@ class OrcamentoManager extends Component
 
     public function sincronizarCadastrosProtheus()
     {
+        if (
+            !$this->autorizarAcao('financeiro.centro_custo.sincronizar', 'sincronizar centros de custo')
+            || !$this->autorizarAcao('financeiro.natureza.sincronizar', 'sincronizar naturezas')
+        ) {
+            return;
+        }
+
         $resultado = ProtheusOrcamentoService::sincronizarCadastrosBase();
         if ($resultado['sucesso']) {
             $this->dispatch('sucesso', msg: $resultado['mensagem']);
@@ -100,13 +104,9 @@ class OrcamentoManager extends Component
 
     public function resetarStatusOrcamento(int $id): void
     {
-        abort_if(
-            !auth()->user()->hasRole('dev')
-            && !auth()->user()->can('financeiro.orcamentos.editar')
-            && !auth()->user()->can('financeiro.orcamentos.integrar'),
-            403,
-            'Sem permissão para resetar o status do orçamento.'
-        );
+        if (!$this->autorizarAcao('financeiro.orcamento.editar', 'resetar status do orçamento')) {
+            return;
+        }
 
         $orcamento = Orcamento::with('itens')->findOrFail($id);
 
@@ -122,6 +122,10 @@ class OrcamentoManager extends Component
 
     public function sincronizarProtheus()
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.sincronizar', 'importar orçamentos do Protheus')) {
+            return;
+        }
+
         $resultado = ProtheusOrcamentoService::sincronizar();
         if ($resultado['sucesso']) {
             $this->dispatch('sucesso', msg: $resultado['mensagem']); 
@@ -132,11 +136,24 @@ class OrcamentoManager extends Component
 
     public function editarOrcamento($id)
     {
+        $u = auth()->user();
+        $podeEditar = feature('financeiro.orcamento.editar') && ($u->hasRole('dev') || $u->can('financeiro.orcamento.editar'));
+        $podeVisualizar = feature('financeiro.orcamento.visualizar') && ($u->hasRole('dev') || $u->can('financeiro.orcamento.visualizar'));
+
+        if (!$podeEditar && !$podeVisualizar) {
+            $this->autorizarAcao('financeiro.orcamento.visualizar', 'abrir orçamento');
+            return null;
+        }
+
         return redirect()->route('financeiro.orcamentos.editor', $id);
     }
 
     public function verJsonConsolidado($id)
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.visualizar', 'visualizar JSON consolidado do orçamento')) {
+            return;
+        }
+
         $orcamento = Orcamento::with(['centroCusto', 'itens.natureza'])->findOrFail($id);
 
         if (!in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado - Aprovado', 'Finalizado – Integrado ao Protheus', 'Finalizado - Integrado ao Protheus', 'Aprovado', 'Aprovado com ressalvas'])) {

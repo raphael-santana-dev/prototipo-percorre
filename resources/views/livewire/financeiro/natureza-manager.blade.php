@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -8,7 +14,7 @@
         :breadcrumbs="$breadcrumbs">
 
         <x-slot name="actions">
-            @if(auth()->user()->hasAnyRole(['dev', 'admin']) || auth()->user()->can('financeiro.natureza.sincronizar'))
+            @if($pode('financeiro.natureza.sincronizar'))
                 <button type="button" wire:click="sincronizarProtheus" wire:loading.attr="disabled" class="px-4 py-2 bg-white border border-gray-300 text-gray-700 text-xs font-medium rounded-lg shadow-2xs hover:bg-gray-50 transition flex items-center gap-2">
                     <i class="ph-bold ph-arrows-clockwise" wire:loading.class="animate-spin" wire:target="sincronizarProtheus"></i>
                     <span>Sincronizar Protheus</span>
