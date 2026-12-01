@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full max-w-5xl mx-auto relative font-sans">
 
     @if($encerrado)
@@ -8,7 +14,7 @@
                     A edição das configurações e dos campos está bloqueada. As respostas permanecem disponíveis para consulta e exportação.
                 </p>
             </div>
-            @if($formId && feature('formulario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.editar')))
+            @if($formId && $pode('instituicao.formularios.bloquear'))
                 <button type="button" wire:click="toggleEncerrado" class="px-3 py-1.5 bg-white dark:bg-gray-800 hover:bg-gray-50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-xs font-semibold rounded-md shrink-0 transition">
                     Reabrir edição
                 </button>
@@ -23,7 +29,7 @@
         
         <x-slot name="actions">
             <div class="flex flex-wrap items-center gap-2">
-                @if($formId && feature('formulario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.editar')))
+                @if($formId && $pode('instituicao.formularios.bloquear'))
                     <button type="button" wire:click="toggleEncerrado" class="px-3 py-2 text-xs font-medium border rounded-md transition bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-700 hover:bg-gray-50">
                         {{ $encerrado ? 'Reabrir formulário' : 'Encerrar edição' }}
                     </button>
@@ -78,8 +84,8 @@
                 </div>
                 
                 <div class="pt-2">
-                    <label for="status" class="inline-flex items-center gap-2 cursor-pointer select-none">
-                        <input type="checkbox" wire:model="status" id="status" class="w-4 h-4 border-gray-300 rounded text-purpura-600 focus:ring-purpura-500 dark:bg-gray-900 dark:border-gray-600">
+                    <label for="status" class="inline-flex items-center gap-2 select-none {{ $formId && !$pode('instituicao.formularios.status') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer' }}">
+                        <input type="checkbox" wire:model="status" id="status" @disabled($formId && !$pode('instituicao.formularios.status')) class="w-4 h-4 border-gray-300 rounded text-purpura-600 focus:ring-purpura-500 dark:bg-gray-900 dark:border-gray-600">
                         <span class="text-xs font-medium text-gray-800 dark:text-gray-200">
                             Formulário ativo (disponível para receber respostas)
                         </span>
@@ -244,7 +250,7 @@
             </div>
 
             {{-- RODAPÉ DE AÇÕES --}}
-            @if(!$encerrado)
+            @if(!$encerrado && ($formId ? $pode('instituicao.formularios.editar') : $pode('instituicao.formularios.criar')))
                 <div class="px-5 py-4 bg-gray-50 dark:bg-gray-900 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 rounded-b-lg">
                     <a href="{{ route('formularios.index') }}" wire:navigate class="px-4 py-2 text-center text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-md hover:bg-gray-50 transition">
                         Cancelar

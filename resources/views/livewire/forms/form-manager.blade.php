@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
 
     <x-page-header 
@@ -8,7 +14,7 @@
         :metricas="$metricas ?? null">
 
         <x-slot name="actions">
-            @if(feature('formulario.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.criar')))
+            @if($pode('instituicao.formularios.criar'))
                 <a href="{{ route('formularios.create') }}" class="flex items-center gap-2 px-4 py-2 text-white transition-colors rounded-lg shadow-sm bg-purpura-600 hover:bg-purpura-700 font-bold text-sm">
                     <i class="ph-bold ph-plus text-base"></i> Novo Formulário
                 </a>
@@ -30,9 +36,13 @@
                     #{{ $form->id }}
                 </td>
                 <td class="px-4 py-2.5 whitespace-nowrap">
-                    <a href="{{ route('formularios.show', $form->id) }}" class="font-bold text-gray-900 hover:text-purpura-600 dark:text-white transition-colors block">
-                        {{ $form->titulo }}
-                    </a>
+                    @if($pode('instituicao.formularios.respostas'))
+                        <a href="{{ route('formularios.show', $form->id) }}" class="font-bold text-gray-900 hover:text-purpura-600 dark:text-white transition-colors block">
+                            {{ $form->titulo }}
+                        </a>
+                    @else
+                        <span class="font-bold text-gray-900 dark:text-white block">{{ $form->titulo }}</span>
+                    @endif
                     <div class="text-xs text-gray-500 dark:text-gray-400">{{ Str::limit($form->descricao ?? 'Sem descrição informada', 55) }}</div>
                 </td>
                 
@@ -52,7 +62,7 @@
 
                 <td class="px-4 py-2.5 whitespace-nowrap">
                     <div class="flex items-center gap-2">
-                        @if(feature('formulario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.editar')))
+                        @if($pode('instituicao.formularios.status'))
                             <x-toggle :status="$form->status" action="toggleStatus({{ $form->id }})" />
                             <span class="text-[10px] font-bold {{ $form->status ? 'text-emerald-600' : 'text-gray-400' }}">
                                 {{ $form->status ? 'ATIVO' : 'INATIVO' }}
@@ -67,7 +77,7 @@
                 </td>
 
                 <td class="px-4 py-2.5 whitespace-nowrap text-center">
-                    @if(feature('formulario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.editar')))
+                    @if($pode('instituicao.formularios.bloquear'))
                         <button type="button"
                                 wire:click="toggleEncerrado({{ $form->id }})"
                                 class="px-2.5 py-1 rounded border text-[10px] font-bold uppercase transition-colors inline-flex items-center gap-1 {{ $form->encerrado ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100 dark:bg-amber-900/30 dark:border-amber-700 dark:text-amber-300' : 'bg-white text-gray-500 border-gray-200 hover:text-gray-800 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400' }}"
@@ -91,9 +101,15 @@
                 </td>
 
                 <td class="px-4 py-2.5 whitespace-nowrap">
-                    <a href="{{ route('formularios.show', $form->id) }}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-purpura-50 text-purpura-700 hover:bg-purpura-100 border border-purpura-200 transition">
-                        <i class="ph-bold ph-files"></i> {{ $form->total_respostas }} {{ $form->total_respostas == 1 ? 'resposta' : 'respostas' }}
-                    </a>
+                    @if($pode('instituicao.formularios.respostas'))
+                        <a href="{{ route('formularios.show', $form->id) }}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-purpura-50 text-purpura-700 hover:bg-purpura-100 border border-purpura-200 transition">
+                            <i class="ph-bold ph-files"></i> {{ $form->total_respostas }} {{ $form->total_respostas == 1 ? 'resposta' : 'respostas' }}
+                        </a>
+                    @else
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-100 text-gray-600 border border-gray-200">
+                            <i class="ph-bold ph-files"></i> {{ $form->total_respostas }} {{ $form->total_respostas == 1 ? 'resposta' : 'respostas' }}
+                        </span>
+                    @endif
                 </td>
 
                 <td class="px-4 py-2.5 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
@@ -114,19 +130,25 @@
                 
                 <td class="px-4 py-2.5 whitespace-nowrap text-right">
                     <div class="flex items-center justify-end gap-1">
-                        <a href="{{ route('formularios.show', $form->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ver Respostas e Detalhes">
-                            <i class="text-lg ph-bold ph-eye"></i>
-                        </a>
+                        @if($pode('instituicao.formularios.respostas'))
+                            <a href="{{ route('formularios.show', $form->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ver Respostas e Detalhes">
+                                <i class="text-lg ph-bold ph-eye"></i>
+                            </a>
+                        @endif
 
-                        <button wire:click="duplicar({{ $form->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-600" title="Duplicar Formulário">
-                            <i class="text-lg ph-bold ph-copy"></i>
-                        </button>
+                        @if($pode('instituicao.formularios.duplicar'))
+                            <button wire:click="duplicar({{ $form->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-600" title="Duplicar Formulário">
+                                <i class="text-lg ph-bold ph-copy"></i>
+                            </button>
+                        @endif
 
                         @if($form->tipo === 'aprendizagem')
-                            <a href="{{ route('aprendizagem.index') }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Gerenciar no Ciclo de Aprendizagem">
-                                <i class="text-lg ph-bold ph-tree-structure"></i>
-                            </a>
-                        @else
+                            @if($pode('educacional.aprendizagem.acessar'))
+                                <a href="{{ route('aprendizagem.index') }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Gerenciar no Ciclo de Aprendizagem">
+                                    <i class="text-lg ph-bold ph-tree-structure"></i>
+                                </a>
+                            @endif
+                        @elseif($pode('instituicao.formularios.incorporar'))
                             <a href="{{ route('formularios.publico', ['id' => $form->id, 'slug' => $form->slug]) }}" target="_blank" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-gray-600" title="Abrir Link Público">
                                 <i class="text-lg ph-bold ph-arrow-square-out"></i>
                             </a>
@@ -145,17 +167,19 @@
                             </button>
                         @endif
 
-                        @if(feature('formulario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.editar')))
+                        @if($pode('instituicao.formularios.construir'))
                             <a href="{{ route('construtor.campos', ['tipo' => 'formulario', 'id' => $form->id]) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Construtor de Campos">
                                 <i class="text-lg ph-bold ph-list-dashes"></i>
                             </a>
-                            
+                        @endif
+
+                        @if($pode('instituicao.formularios.editar'))
                             <a href="{{ route('formularios.edit', $form->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-gray-600" title="Editar Configurações e Regras de Acesso">
                                 <i class="text-lg ph-bold ph-pencil-simple"></i>
                             </a>
                         @endif
                         
-                        @if(!$form->encerrado && feature('formulario.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.excluir')))
+                        @if(!$form->encerrado && $pode('instituicao.formularios.excluir'))
                             <button wire:click="excluir({{ $form->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir Formulário" onclick="confirm('Atenção: Ao excluir o formulário, todas as respostas vinculadas a ele também serão deletadas. Deseja continuar?') || event.stopImmediatePropagation()">
                                 <i class="text-lg ph-bold ph-trash"></i>
                             </button>
@@ -175,9 +199,13 @@
             @foreach ($registros as $form)
                 <div class="flex flex-col p-4 bg-white border border-gray-200 shadow-xs rounded-xl dark:bg-gray-800 dark:border-gray-700 hover:shadow-md transition-shadow">
                     <div class="flex items-center justify-between mb-2">
-                        <a href="{{ route('formularios.show', $form->id) }}" class="text-sm font-bold text-gray-900 hover:text-purpura-600 dark:text-white truncate pr-2">
-                            {{ $form->titulo }}
-                        </a>
+                        @if($pode('instituicao.formularios.respostas'))
+                            <a href="{{ route('formularios.show', $form->id) }}" class="text-sm font-bold text-gray-900 hover:text-purpura-600 dark:text-white truncate pr-2">
+                                {{ $form->titulo }}
+                            </a>
+                        @else
+                            <span class="text-sm font-bold text-gray-900 dark:text-white truncate pr-2">{{ $form->titulo }}</span>
+                        @endif
                         <span class="px-2 py-0.5 text-[10px] font-mono font-bold text-gray-500 bg-gray-100 rounded border border-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600">#{{ $form->id }}</span>
                     </div>
                     <div class="text-xs text-gray-500 dark:text-gray-400 mb-4 line-clamp-2 min-h-[32px]">
@@ -185,14 +213,20 @@
                     </div>
                     <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700">
                         <div class="flex items-center gap-2">
-                            <x-toggle :status="$form->status" action="toggleStatus({{ $form->id }})" />
+                            @if($pode('instituicao.formularios.status'))
+                                <x-toggle :status="$form->status" action="toggleStatus({{ $form->id }})" />
+                            @else
+                                <span class="w-2 h-2 rounded-full {{ $form->status ? 'bg-emerald-500' : 'bg-gray-400' }}"></span>
+                            @endif
                             <span class="text-[10px] font-bold {{ $form->status ? 'text-emerald-600' : 'text-gray-400' }}">
                                 {{ $form->total_respostas }} resp.
                             </span>
                         </div>
                         <div class="flex items-center gap-1">
-                            <a href="{{ route('formularios.show', $form->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ver Respostas"><i class="text-lg ph-bold ph-eye"></i></a>
-                            @if(feature('formulario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.editar')))
+                            @if($pode('instituicao.formularios.respostas'))
+                                <a href="{{ route('formularios.show', $form->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ver Respostas"><i class="text-lg ph-bold ph-eye"></i></a>
+                            @endif
+                            @if($pode('instituicao.formularios.construir'))
                                 <a href="{{ route('construtor.campos', ['tipo' => 'formulario', 'id' => $form->id]) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Construtor"><i class="text-lg ph-bold ph-list-dashes"></i></a>
                             @endif
                         </div>

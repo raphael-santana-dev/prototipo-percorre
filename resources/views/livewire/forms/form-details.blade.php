@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="font-sans relative transition-all duration-300"
      x-data="{ modoExpandido: false, navbarOculta: false }"
      x-init="
@@ -61,31 +67,35 @@
                 @endif
 
                 {{-- DROPDOWN EXPORTAR --}}
-                <div x-data="{ openExport: false }" class="relative inline-block text-left">
-                    <button @click="openExport = !openExport" @click.away="openExport = false" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800">
-                        <i class="text-base ph-bold ph-export text-purpura-600"></i>
-                        <span>Exportar {{ count($selecionadas) > 0 ? '(' . count($selecionadas) . ')' : '' }}</span>
-                        <i class="ph-bold ph-caret-down text-xs"></i>
-                    </button>
-                    <div x-show="openExport" x-cloak class="absolute right-0 w-56 mt-2 origin-top-right bg-white border border-gray-200 divide-y divide-gray-100 rounded-xl shadow-xl z-50 dark:bg-gray-800 dark:border-gray-700">
-                        <div class="py-1">
-                            <button wire:click="solicitarExportacao('xlsx')" @click="openExport = false" class="flex items-center w-full px-4 py-2.5 text-xs text-emerald-700 hover:bg-emerald-50 font-bold text-left gap-2 dark:text-emerald-400 dark:hover:bg-gray-700">
-                                <i class="ph-fill ph-file-xls text-lg"></i>
-                                <span>Planilha Excel (.xlsx) — {{ count($selecionadas) > 0 ? count($selecionadas) . ' Selecionadas' : 'Todas Filtradas' }}</span>
-                            </button>
-                            <button wire:click="solicitarExportacao('csv')" @click="openExport = false" class="flex items-center w-full px-4 py-2.5 text-xs text-blue-700 hover:bg-blue-50 font-bold text-left gap-2 dark:text-blue-400 dark:hover:bg-gray-700">
-                                <i class="ph-fill ph-file-csv text-lg"></i>
-                                <span>Arquivo CSV (.csv) — {{ count($selecionadas) > 0 ? count($selecionadas) . ' Selecionadas' : 'Todas Filtradas' }}</span>
-                            </button>
+                @if($pode('instituicao.formularios.exportar'))
+                    <div x-data="{ openExport: false }" class="relative inline-block text-left">
+                        <button @click="openExport = !openExport" @click.away="openExport = false" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800">
+                            <i class="text-base ph-bold ph-export text-purpura-600"></i>
+                            <span>Exportar {{ count($selecionadas) > 0 ? '(' . count($selecionadas) . ')' : '' }}</span>
+                            <i class="ph-bold ph-caret-down text-xs"></i>
+                        </button>
+                        <div x-show="openExport" x-cloak class="absolute right-0 w-56 mt-2 origin-top-right bg-white border border-gray-200 divide-y divide-gray-100 rounded-xl shadow-xl z-50 dark:bg-gray-800 dark:border-gray-700">
+                            <div class="py-1">
+                                <button wire:click="solicitarExportacao('xlsx')" @click="openExport = false" class="flex items-center w-full px-4 py-2.5 text-xs text-emerald-700 hover:bg-emerald-50 font-bold text-left gap-2 dark:text-emerald-400 dark:hover:bg-gray-700">
+                                    <i class="ph-fill ph-file-xls text-lg"></i>
+                                    <span>Planilha Excel (.xlsx) — {{ count($selecionadas) > 0 ? count($selecionadas) . ' Selecionadas' : 'Todas Filtradas' }}</span>
+                                </button>
+                                <button wire:click="solicitarExportacao('csv')" @click="openExport = false" class="flex items-center w-full px-4 py-2.5 text-xs text-blue-700 hover:bg-blue-50 font-bold text-left gap-2 dark:text-blue-400 dark:hover:bg-gray-700">
+                                    <i class="ph-fill ph-file-csv text-lg"></i>
+                                    <span>Arquivo CSV (.csv) — {{ count($selecionadas) > 0 ? count($selecionadas) . ' Selecionadas' : 'Todas Filtradas' }}</span>
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
+                @endif
 
-                <a href="{{ route('formularios.publico', ['id' => $formulario->id, 'slug' => $formulario->slug]) }}" target="_blank" class="btn btn--secondary btn--medium bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100">
-                    <i class="ph-bold ph-arrow-square-out"></i> Link Público
-                </a>
+                @if($pode('instituicao.formularios.incorporar'))
+                    <a href="{{ route('formularios.publico', ['id' => $formulario->id, 'slug' => $formulario->slug]) }}" target="_blank" class="btn btn--secondary btn--medium bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100">
+                        <i class="ph-bold ph-arrow-square-out"></i> Link Público
+                    </a>
+                @endif
                 
-                @if(feature('formulario.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('formulario.editar')))
+                @if($pode('instituicao.formularios.construir'))
                     <a href="{{ route('construtor.campos', ['tipo' => 'formulario', 'id' => $formulario->id]) }}" class="btn {{ $formulario->encerrado ? 'btn--secondary bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100' : 'btn--primary bg-purpura-600 hover:bg-purpura-700 border-none' }} btn--medium">
                         <i class="ph-bold {{ $formulario->encerrado ? 'ph-eye' : 'ph-pencil-simple' }}"></i>
                         {{ $formulario->encerrado ? 'Ver Campos (Encerrado)' : 'Editar Campos' }}
@@ -241,7 +251,7 @@
         </div>
 
         {{-- BARRA ESCURA QUANDO HÁ ITENS SELECIONADOS --}}
-        @if(count($selecionadas) > 0)
+        @if(count($selecionadas) > 0 && $pode('instituicao.formularios.exportar'))
             <div class="bg-gray-900 text-white px-4 py-2.5 rounded-lg flex flex-wrap items-center justify-between gap-3">
                 <span class="text-xs font-bold">{{ count($selecionadas) }} resposta(s) selecionada(s)</span>
                 <div class="flex items-center gap-2">
@@ -381,19 +391,23 @@
                     {{-- COLUNA DE AÇÕES (FICHA PDF + DETALHES COMPLETOS) --}}
                     <td class="px-4 py-3 whitespace-nowrap text-right">
                         <div class="inline-flex items-center justify-end gap-1.5">
-                            <button type="button"
-                                    wire:click="baixarFichaRespostaPdf({{ $resp->id }})"
-                                    wire:loading.attr="disabled"
-                                    title="Baixar Ficha de Respostas (PDF)"
-                                    class="inline-flex items-center justify-center w-8 h-8 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition cursor-pointer">
-                                <i class="ph-bold ph-file-pdf text-base"></i>
-                            </button>
+                            @if($pode('instituicao.formularios.exportar'))
+                                <button type="button"
+                                        wire:click="baixarFichaRespostaPdf({{ $resp->id }})"
+                                        wire:loading.attr="disabled"
+                                        title="Baixar Ficha de Respostas (PDF)"
+                                        class="inline-flex items-center justify-center w-8 h-8 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition cursor-pointer">
+                                    <i class="ph-bold ph-file-pdf text-base"></i>
+                                </button>
+                            @endif
 
-                            <a href="{{ route('formularios.respostas.show', $resp->id) }}"
-                               title="Visualizar Detalhes da Resposta"
-                               class="inline-flex items-center justify-center w-8 h-8 text-purpura-700 bg-purpura-50 border border-purpura-200 rounded-lg hover:bg-purpura-100 transition">
-                                <i class="ph-bold ph-eye text-base"></i>
-                            </a>
+                            @if($pode('instituicao.formularios.respostas'))
+                                <a href="{{ route('formularios.respostas.show', $resp->id) }}"
+                                   title="Visualizar Detalhes da Resposta"
+                                   class="inline-flex items-center justify-center w-8 h-8 text-purpura-700 bg-purpura-50 border border-purpura-200 rounded-lg hover:bg-purpura-100 transition">
+                                    <i class="ph-bold ph-eye text-base"></i>
+                                </a>
+                            @endif
                         </div>
                     </td>
                 </tr>
