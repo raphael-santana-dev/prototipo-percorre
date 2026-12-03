@@ -311,12 +311,44 @@ class EsteiraForm extends Component
         $this->turnos_ids   = [];
     }
 
+    public function setCanalEtapa(int $index, string $novoCanal): void
+    {
+        if (!isset($this->etapas[$index]) || !in_array($novoCanal, ['email', 'whatsapp', 'ambos'], true)) {
+            return;
+        }
+
+        $this->etapas[$index]['canal_disparo'] = $novoCanal;
+        $tplId = $this->etapas[$index]['template_id'] ?? '';
+
+        if (!empty($tplId)) {
+            $tpl = EmailTemplate::find($tplId);
+            $canalTpl = $tpl->canal ?? 'email';
+            $compativel = match ($novoCanal) {
+                'email'    => in_array($canalTpl, ['email', 'ambos'], true),
+                'whatsapp' => in_array($canalTpl, ['whatsapp', 'ambos'], true),
+                'ambos'    => $canalTpl === 'ambos',
+                default    => false,
+            };
+
+            if (!$compativel) {
+                $this->etapas[$index]['template_id']   = '';
+                $this->etapas[$index]['variaveis_map'] = [];
+
+                if (isset($this->etapas[$index + 1])) {
+                    $this->etapas[$index + 1]['filtro_link_alvo']   = '';
+                    $this->etapas[$index + 1]['filtro_link_texto']  = '';
+                    $this->etapas[$index + 1]['filtro_link_custom'] = '';
+                }
+            }
+        }
+    }
+
     public function adicionarEtapa(): void
     {
         $num = count($this->etapas) + 1;
         $this->etapas[] = [
             'id'                          => null,
-            'nome'                        => "Etapa {$num} - " . ($num === 1 ? '1º Disparo' : 'Follow-up / Lembrete'),
+            'nome'                        => $num === 1 ? '1ª Mensagem (Boas-vindas / Aviso)' : "{$num}ª Mensagem (Lembrete)",
             'template_id'                 => '',
             'canal_disparo'               => 'email',
             'tipo_acao'                   => 'enviar_email',
