@@ -11,11 +11,15 @@ use App\Modules\Comunicacao\Domain\Models\EsteiraComunicacao;
 use App\Modules\Comunicacao\Domain\Models\EsteiraEtapa;
 use App\Modules\Comunicacao\Domain\Models\EsteiraDisparo;
 use App\Modules\Comunicacao\Domain\Models\Comunicado;
+use App\Modules\Comunicacao\Domain\Models\ComunicacaoLog;
+use App\Modules\Comunicacao\Domain\Models\ComunicacaoLogEvento;
 use App\Modules\Comunicacao\Jobs\DispararAutomacaoJob;
+use App\Models\SuriMensagem;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
 
 class EsteiraComunicacaoService
@@ -38,7 +42,7 @@ class EsteiraComunicacaoService
                 continue;
             }
 
-            $etapas = $esteira->etapas;
+            $etapas = $esteira->etapas->sortBy('ordem')->values();
             if ($etapas->isEmpty()) {
                 continue;
             }
@@ -126,8 +130,9 @@ class EsteiraComunicacaoService
                             }
                         }
 
-                        // Verifica Filtro de Engajamento da Etapa Anterior (Abertura / Clique)
-                        if (!self::atendeFiltroEngajamentoAnterior($etapa, $disparoAnterior)) {
+                        // Verifica Filtro de Engajamento da Etapa Anterior (Abertura / Clique / Link Específico)
+                        $avaliacaoEng = self::avaliarEngajamentoAnterior($etapa, $etapaAnterior, $disparoAnterior);
+                        if (!$avaliacaoEng['atende']) {
                             EsteiraDisparo::create([
                                 'esteira_id'         => $esteira->id,
                                 'etapa_id'           => $etapa->id,
@@ -136,7 +141,7 @@ class EsteiraComunicacaoService
                                 'entidade_tipo'      => $item['entidade_tipo'],
                                 'entidade_id'        => $entidadeId,
                                 'status'             => 'ignorado_engajamento',
-                                'motivo_status'      => "Filtro de engajamento '{$etapa->filtro_engajamento_anterior}' não aplicável.",
+                                'motivo_status'      => $avaliacaoEng['motivo'],
                                 'enviado_em'         => $agora,
                             ]);
                             continue;
@@ -441,34 +446,160 @@ class EsteiraComunicacaoService
     }
 
     /**
-     * Verifica se o comportamento do usuário no e-mail da etapa anterior permite o envio da etapa atual.
+     * Avalia se o engajamento do destinatário na etapa anterior (abertura, leitura WhatsApp ou clique geral/em link específico)
+     * satisfaz o filtro configurado na etapa atual.
      */
-    private static function atendeFiltroEngajamentoAnterior(EsteiraEtapa $etapaAtual, EsteiraDisparo $disparoAnterior): bool
-    {
+    private static function avaliarEngajamentoAnterior(
+        EsteiraEtapa $etapaAtual,
+        EsteiraEtapa $etapaAnterior,
+        EsteiraDisparo $disparoAnterior
+    ): array {
         $filtro = $etapaAtual->filtro_engajamento_anterior ?: 'todos';
         if ($filtro === 'todos') {
-            return true;
+            return ['atende' => true, 'motivo' => ''];
         }
 
-        // Localiza o log em Comunicados para checar aberturas_count e cliques_count
-        $comunicado = $disparoAnterior->comunicado_id
-            ? Comunicado::find($disparoAnterior->comunicado_id)
-            : Comunicado::where('template_id', $disparoAnterior->etapa->template_id ?? 0)
-                ->where('destinatarios', 'ilike', '%' . $disparoAnterior->destinatario_email . '%')
+        $condEtapa        = is_array($etapaAtual->condicoes_etapa) ? $etapaAtual->condicoes_etapa : [];
+        $filtroLinkAlvo   = trim((string) ($condEtapa['filtro_link_alvo'] ?? ''));
+        $filtroLinkTexto  = trim((string) ($condEtapa['filtro_link_texto'] ?? ''));
+        $filtroLinkCustom = trim((string) ($condEtapa['filtro_link_custom'] ?? ''));
+        $alvoLink         = $filtroLinkAlvo === '__custom__' ? $filtroLinkCustom : $filtroLinkAlvo;
+
+        // 1. Localiza o Comunicado e os ComunicacaoLogs exatos da etapa anterior
+        $comunicado = null;
+        $logs       = collect();
+
+        if ($disparoAnterior->comunicado_id) {
+            $comunicado = Comunicado::find($disparoAnterior->comunicado_id);
+            $logs       = ComunicacaoLog::where('comunicado_id', $disparoAnterior->comunicado_id)->get();
+        } else {
+            // Fallback seguro para disparos antigos sem comunicado_id vinculado
+            $emailLower  = strtolower(trim((string) $disparoAnterior->destinatario_email));
+            $gatilhoAnt  = "esteira.{$disparoAnterior->esteira_id}.etapa.{$etapaAnterior->ordem}";
+            $janelaInicio = $disparoAnterior->enviado_em
+                ? $disparoAnterior->enviado_em->copy()->subMinutes(5)
+                : null;
+
+            $logEncontrado = ComunicacaoLog::query()
+                ->whereRaw('LOWER(destinatario) = ?', [$emailLower])
+                ->where(function ($q) use ($gatilhoAnt, $etapaAnterior) {
+                    $q->where('gatilho', $gatilhoAnt)
+                      ->orWhere('template_id', $etapaAnterior->template_id);
+                })
+                ->when($janelaInicio, fn($q) => $q->where('created_at', '>=', $janelaInicio))
                 ->latest('id')
                 ->first();
 
-        if (!$comunicado) {
-            return in_array($filtro, ['nao_abriu', 'nao_clicou'], true);
+            if ($logEncontrado) {
+                $logs = collect([$logEncontrado]);
+                if ($logEncontrado->comunicado_id) {
+                    $comunicado = Comunicado::find($logEncontrado->comunicado_id);
+                    $logs       = ComunicacaoLog::where('comunicado_id', $logEncontrado->comunicado_id)->get();
+                    $disparoAnterior->update(['comunicado_id' => $logEncontrado->comunicado_id]);
+                }
+            } else {
+                $comunicado = Comunicado::where('template_id', $etapaAnterior->template_id)
+                    ->where('destinatarios', 'ilike', '%' . $emailLower . '%')
+                    ->when($janelaInicio, fn($q) => $q->where('created_at', '>=', $janelaInicio))
+                    ->latest('id')
+                    ->first();
+
+                if ($comunicado) {
+                    $logs = ComunicacaoLog::where('comunicado_id', $comunicado->id)->get();
+                    $disparoAnterior->update(['comunicado_id' => $comunicado->id]);
+                }
+            }
         }
 
-        return match ($filtro) {
-            'nao_abriu'  => (int) $comunicado->aberturas_count === 0,
-            'abriu'      => (int) $comunicado->aberturas_count > 0,
-            'nao_clicou' => (int) $comunicado->cliques_count === 0,
-            'clicou'     => (int) $comunicado->cliques_count > 0,
+        // Sem registro de envio/rastreamento localizado: assume que não abriu e não clicou
+        if (!$comunicado && $logs->isEmpty()) {
+            $atende = in_array($filtro, ['nao_abriu', 'nao_clicou'], true);
+            return [
+                'atende' => $atende,
+                'motivo' => $atende ? '' : "Sem abertura/clique registrado na Etapa #{$etapaAnterior->ordem} para o filtro '{$filtro}'.",
+            ];
+        }
+
+        // 2. Carrega eventos individuais de abertura e clique (comunicacao_log_eventos)
+        $logIds = $logs->pluck('id')->filter()->values()->toArray();
+        $eventos = collect();
+
+        if (Schema::hasTable('comunicacao_log_eventos') && ($comunicado || !empty($logIds))) {
+            $eventos = ComunicacaoLogEvento::query()
+                ->where(function ($q) use ($comunicado, $logIds) {
+                    if ($comunicado) {
+                        $q->where('comunicado_id', $comunicado->id);
+                    }
+                    if (!empty($logIds)) {
+                        $comunicado
+                            ? $q->orWhereIn('comunicacao_log_id', $logIds)
+                            : $q->whereIn('comunicacao_log_id', $logIds);
+                    }
+                })
+                ->get();
+        }
+
+        // 3. Avalia abertura (E-mail + confirmação de leitura WhatsApp Suri quando existir)
+        $abriuEmail = ($comunicado && ((int) $comunicado->aberturas_count > 0 || $comunicado->aberto_em !== null))
+            || $logs->contains(fn($l) => (int) $l->aberturas_count > 0 || $l->aberto_em !== null)
+            || $eventos->contains(fn($ev) => in_array($ev->tipo, ['abertura', 'clique'], true));
+
+        $leuWhatsapp = false;
+        if (!$abriuEmail && Schema::hasTable('suri_mensagens') && Schema::hasColumn('comunicacao_logs', 'suri_message_id')) {
+            $suriIds = $logs->pluck('suri_message_id')->filter()->values()->toArray();
+            if (!empty($suriIds)) {
+                $leuWhatsapp = SuriMensagem::whereIn('external_id', $suriIds)
+                    ->where(function ($q) {
+                        $q->where('status', 'read')->orWhereNotNull('read_at');
+                    })
+                    ->exists();
+            }
+        }
+
+        $abriu = $abriuEmail || $leuWhatsapp;
+
+        // 4. Avalia clique (geral ou em link específico)
+        $eventosClique = $eventos->where('tipo', 'clique');
+
+        if ($alvoLink !== '') {
+            $clicou = $eventosClique->contains(function ($ev) use ($alvoLink, $filtroLinkTexto) {
+                return EmailTrackingService::eventoCorrespondeAoLink(
+                    $alvoLink,
+                    $ev->url_destino,
+                    $ev->texto_link,
+                    $filtroLinkTexto
+                );
+            });
+        } else {
+            $clicou = ($comunicado && ((int) $comunicado->cliques_count > 0 || $comunicado->clicado_em !== null))
+                || $logs->contains(fn($l) => (int) $l->cliques_count > 0 || $l->clicado_em !== null)
+                || $eventosClique->isNotEmpty();
+        }
+
+        $atende = match ($filtro) {
+            'nao_abriu'  => !$abriu,
+            'abriu'      => $abriu,
+            'nao_clicou' => !$clicou,
+            'clicou'     => $clicou,
             default      => true,
         };
+
+        $detalheAlvo = ($alvoLink !== '' && in_array($filtro, ['clicou', 'nao_clicou'], true))
+            ? " no link '{$alvoLink}'"
+            : '';
+
+        $motivo = match ($filtro) {
+            'nao_abriu'  => "Ignorado: destinatário já abriu a Etapa #{$etapaAnterior->ordem}.",
+            'abriu'      => "Ignorado: destinatário ainda não abriu a Etapa #{$etapaAnterior->ordem}.",
+            'nao_clicou' => "Ignorado: destinatário já clicou{$detalheAlvo} na Etapa #{$etapaAnterior->ordem}.",
+            'clicou'     => "Ignorado: destinatário não clicou{$detalheAlvo} na Etapa #{$etapaAnterior->ordem}.",
+            default      => "Filtro de engajamento '{$filtro}' não atendido.",
+        };
+
+        return [
+            'atende' => $atende,
+            'motivo' => $atende ? '' : $motivo,
+        ];
     }
 
     /**
@@ -523,6 +654,21 @@ class EsteiraComunicacaoService
             }
         }
 
+        // Registra o disparo antes do dispatch para que o Job grave o comunicado_id de volta neste registro
+        $disparo = EsteiraDisparo::create([
+            'esteira_id'         => $esteira->id,
+            'etapa_id'           => $etapa->id,
+            'destinatario_email' => $email,
+            'destinatario_nome'  => $item['nome'] ?? null,
+            'entidade_tipo'      => $item['entidade_tipo'],
+            'entidade_id'        => $entidadeId,
+            'status'             => 'enviado',
+            'motivo_status'      => "Etapa #{$etapa->ordem} ({$etapa->nome}) enviada com sucesso.",
+            'enviado_em'         => now(),
+        ]);
+
+        $contextoEnvio['esteira_disparo_id'] = $disparo->id;
+
         // Cria um identificador único de gatilho para a auditoria do job
         $eventoGatilho = "esteira.{$esteira->id}.etapa.{$etapa->ordem}";
 
@@ -537,19 +683,6 @@ class EsteiraComunicacaoService
             $eventoGatilho,
             $canalEtapa
         );
-
-        // Registra o disparo na tabela da esteira para controle de cadência e exibição na tela de Detalhes
-        EsteiraDisparo::create([
-            'esteira_id'         => $esteira->id,
-            'etapa_id'           => $etapa->id,
-            'destinatario_email' => $email,
-            'destinatario_nome'  => $item['nome'] ?? null,
-            'entidade_tipo'      => $item['entidade_tipo'],
-            'entidade_id'        => $entidadeId,
-            'status'             => 'enviado',
-            'motivo_status'      => "Etapa #{$etapa->ordem} ({$etapa->nome}) enviada com sucesso.",
-            'enviado_em'         => now(),
-        ]);
     }
 
     /**
@@ -725,21 +858,27 @@ class EsteiraComunicacaoService
             }
         }
 
-        $eventoGatilho = "esteira.{$esteira->id}.etapa.{$etapa->ordem}.reenvio";
-
-        DispararAutomacaoJob::dispatch(
-            $etapa->template,
-            $disparo->destinatario_email,
-            $inscricao,
-            $contextoEnvio,
-            $eventoGatilho
-        );
+        $contextoEnvio['esteira_disparo_id'] = $disparo->id;
+        $contextoEnvio['variaveis_mapeadas'] = $etapa->condicoes_etapa['variaveis_map'] ?? [];
 
         $disparo->update([
             'status'        => 'enviado',
             'motivo_status' => 'Reenviado / disparado manualmente por ' . (auth()->user()->name ?? 'Administrador') . ' em ' . now()->format('d/m/Y H:i'),
             'enviado_em'    => now(),
         ]);
+
+        $eventoGatilho = "esteira.{$esteira->id}.etapa.{$etapa->ordem}.reenvio";
+        $canalEtapa    = $etapa->canal_disparo ?? ($etapa->template->canal ?? 'email');
+
+        DispararAutomacaoJob::dispatch(
+            $etapa->template,
+            $disparo->destinatario_email,
+            $inscricao,
+            $contextoEnvio,
+            $eventoGatilho,
+            $canalEtapa,
+            true
+        );
 
         return true;
     }

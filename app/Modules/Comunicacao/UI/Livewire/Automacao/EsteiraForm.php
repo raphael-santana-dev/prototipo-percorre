@@ -9,6 +9,7 @@ use App\Modules\Comunicacao\Domain\Models\EsteiraEtapa;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Comunicacao\Services\EsteiraComunicacaoService;
 use App\Modules\Comunicacao\Services\EmailParserService;
+use App\Modules\Comunicacao\Services\EmailTrackingService;
 use App\Models\Ciclo;
 use App\Models\Formulario;
 use App\Models\StatusInscricao;
@@ -107,6 +108,9 @@ class EsteiraForm extends Component
                     'atraso_valor'                => $et->atraso_valor ?? 7,
                     'atraso_unidade'              => $et->atraso_unidade ?? 'dias',
                     'filtro_engajamento_anterior' => $et->filtro_engajamento_anterior ?? 'todos',
+                    'filtro_link_alvo'            => (string) ($condEtapa['filtro_link_alvo'] ?? ''),
+                    'filtro_link_texto'           => (string) ($condEtapa['filtro_link_texto'] ?? ''),
+                    'filtro_link_custom'          => (string) ($condEtapa['filtro_link_custom'] ?? ''),
                     'variaveis_map'               => $condEtapa['variaveis_map'] ?? $this->extrairMapaPadraoDoTemplate($et->template),
                 ];
             }
@@ -144,13 +148,66 @@ class EsteiraForm extends Component
         return $mapa;
     }
 
+    public function obterLinksDaEtapaAnterior(int $index): array
+    {
+        if ($index <= 0 || !isset($this->etapas[$index - 1])) {
+            return [];
+        }
+
+        $tplIdAnterior = $this->etapas[$index - 1]['template_id'] ?? null;
+        if (empty($tplIdAnterior)) {
+            return [];
+        }
+
+        return EmailTrackingService::extrairLinksDoTemplate(EmailTemplate::find($tplIdAnterior));
+    }
+
     public function updatedEtapas($value, $key): void
     {
-        // Quando o usuário troca o template_id de uma etapa (ex: etapas.0.template_id), carrega as variáveis dele
+        // 1. Quando troca o template de uma etapa, atualiza variáveis e limpa filtro de link da etapa seguinte
         if (preg_match('/^(\d+)\.template_id$/', (string) $key, $m)) {
             $idx = (int) $m[1];
             $tpl = $value ? EmailTemplate::find($value) : null;
             $this->etapas[$idx]['variaveis_map'] = $this->extrairMapaPadraoDoTemplate($tpl);
+
+            if (isset($this->etapas[$idx + 1])) {
+                $this->etapas[$idx + 1]['filtro_link_alvo']   = '';
+                $this->etapas[$idx + 1]['filtro_link_texto']  = '';
+                $this->etapas[$idx + 1]['filtro_link_custom'] = '';
+            }
+            return;
+        }
+
+        // 2. Quando troca o tipo de engajamento, limpa o link se não for filtro de clique
+        if (preg_match('/^(\d+)\.filtro_engajamento_anterior$/', (string) $key, $m)) {
+            $idx = (int) $m[1];
+            if (!in_array((string) $value, ['clicou', 'nao_clicou'], true)) {
+                $this->etapas[$idx]['filtro_link_alvo']   = '';
+                $this->etapas[$idx]['filtro_link_texto']  = '';
+                $this->etapas[$idx]['filtro_link_custom'] = '';
+            }
+            return;
+        }
+
+        // 3. Quando escolhe um link específico da etapa anterior, grava o texto do botão/link para matching de URLs dinâmicas
+        if (preg_match('/^(\d+)\.filtro_link_alvo$/', (string) $key, $m)) {
+            $idx = (int) $m[1];
+            $valorAlvo = (string) $value;
+
+            if ($valorAlvo !== '__custom__') {
+                $this->etapas[$idx]['filtro_link_custom'] = '';
+            }
+
+            $textoEncontrado = '';
+            if ($valorAlvo !== '' && $valorAlvo !== '__custom__') {
+                foreach ($this->obterLinksDaEtapaAnterior($idx) as $lk) {
+                    if ($lk['chave'] === $valorAlvo) {
+                        $textoEncontrado = $lk['texto'];
+                        break;
+                    }
+                }
+            }
+            $this->etapas[$idx]['filtro_link_texto'] = $textoEncontrado;
         }
     }
 
@@ -268,6 +325,9 @@ class EsteiraForm extends Component
             'atraso_valor'                => 7,
             'atraso_unidade'              => 'dias',
             'filtro_engajamento_anterior' => $num === 1 ? 'todos' : 'nao_clicou',
+            'filtro_link_alvo'            => '',
+            'filtro_link_texto'           => '',
+            'filtro_link_custom'          => '',
             'variaveis_map'               => [],
         ];
     }
@@ -408,6 +468,16 @@ class EsteiraForm extends Component
                 return;
             }
 
+            if (
+                $idx > 0
+                && in_array($et['filtro_engajamento_anterior'] ?? 'todos', ['clicou', 'nao_clicou'], true)
+                && ($et['filtro_link_alvo'] ?? '') === '__custom__'
+                && trim((string) ($et['filtro_link_custom'] ?? '')) === ''
+            ) {
+                $this->addError("etapas.{$idx}.filtro_link_custom", 'Informe a URL ou trecho do link específico para filtrar.');
+                return;
+            }
+
             $numEtapa = $idx + 1;
             $canalEtapa = $et['canal_disparo'] ?? 'email';
             $tpl = EmailTemplate::find($et['template_id']);
@@ -488,7 +558,16 @@ class EsteiraForm extends Component
                     'atraso_unidade'              => $et['atraso_unidade'] ?? 'dias',
                     'filtro_engajamento_anterior' => $idx === 0 ? 'todos' : ($et['filtro_engajamento_anterior'] ?? 'todos'),
                     'condicoes_etapa'             => [
-                        'variaveis_map' => $et['variaveis_map'] ?? [],
+                        'variaveis_map'      => $et['variaveis_map'] ?? [],
+                        'filtro_link_alvo'   => ($idx > 0 && in_array($et['filtro_engajamento_anterior'] ?? 'todos', ['clicou', 'nao_clicou'], true))
+                            ? trim((string) ($et['filtro_link_alvo'] ?? ''))
+                            : '',
+                        'filtro_link_texto'  => ($idx > 0 && in_array($et['filtro_engajamento_anterior'] ?? 'todos', ['clicou', 'nao_clicou'], true))
+                            ? trim((string) ($et['filtro_link_texto'] ?? ''))
+                            : '',
+                        'filtro_link_custom' => ($idx > 0 && in_array($et['filtro_engajamento_anterior'] ?? 'todos', ['clicou', 'nao_clicou'], true) && ($et['filtro_link_alvo'] ?? '') === '__custom__')
+                            ? trim((string) ($et['filtro_link_custom'] ?? ''))
+                            : '',
                     ],
                 ];
 

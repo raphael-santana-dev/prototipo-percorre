@@ -110,6 +110,11 @@ class DispararAutomacaoJob implements ShouldQueue
             'status'           => 'enviando',
         ]);
 
+        if (!empty($this->dadosExtras['esteira_disparo_id']) && class_exists(\App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::class)) {
+            \App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::where('id', (int) $this->dadosExtras['esteira_disparo_id'])
+                ->update(['comunicado_id' => $comunicado->id]);
+        }
+
         $houveSucessoAlgumCanal = false;
         $houveErroAlgumCanal    = false;
 

@@ -304,15 +304,56 @@
                                 @endif
 
                                 @if($index > 0)
-                                    <div>
-                                        <label class="block text-[11px] font-medium text-gray-500 mb-1">Filtro de Engajamento da Etapa #{{ $index }}</label>
-                                        <select wire:model="etapas.{{ $index }}.filtro_engajamento_anterior" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-1.5 px-2.5">
-                                            <option value="todos">Todos que receberam a Etapa #{{ $index }}</option>
-                                            <option value="nao_abriu">Apenas quem NÃO ABRIU a Etapa #{{ $index }}</option>
-                                            <option value="nao_clicou">Apenas quem NÃO CLICOU na Etapa #{{ $index }}</option>
-                                            <option value="abriu">Apenas quem ABRIU a Etapa #{{ $index }}</option>
-                                            <option value="clicou">Apenas quem CLICOU na Etapa #{{ $index }}</option>
-                                        </select>
+                                    @php
+                                        $filtroEngAtual = $etapa['filtro_engajamento_anterior'] ?? 'todos';
+                                        $usaFiltroClique = in_array($filtroEngAtual, ['clicou', 'nao_clicou'], true);
+                                        $linksEtapaAnterior = $usaFiltroClique ? $this->obterLinksDaEtapaAnterior($index) : [];
+                                        $canalEtapaAnterior = $etapas[$index - 1]['canal_disparo'] ?? 'email';
+                                    @endphp
+                                    <div class="space-y-2">
+                                        <div>
+                                            <label class="block text-[11px] font-medium text-gray-500 mb-1">Filtro de Engajamento da Etapa #{{ $index }}</label>
+                                            <select wire:model.live="etapas.{{ $index }}.filtro_engajamento_anterior" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-1.5 px-2.5">
+                                                <option value="todos">Todos que receberam a Etapa #{{ $index }}</option>
+                                                <option value="nao_abriu">Apenas quem NÃO ABRIU a Etapa #{{ $index }}</option>
+                                                <option value="nao_clicou">Apenas quem NÃO CLICOU na Etapa #{{ $index }}</option>
+                                                <option value="abriu">Apenas quem ABRIU a Etapa #{{ $index }}</option>
+                                                <option value="clicou">Apenas quem CLICOU na Etapa #{{ $index }}</option>
+                                            </select>
+                                        </div>
+
+                                        @if($usaFiltroClique)
+                                            <div>
+                                                <label class="block text-[11px] font-medium text-gray-500 mb-1">
+                                                    Link específico da Etapa #{{ $index }} (Opcional)
+                                                </label>
+                                                <select wire:model.live="etapas.{{ $index }}.filtro_link_alvo" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-1.5 px-2.5">
+                                                    <option value="">Qualquer link do e-mail da Etapa #{{ $index }}</option>
+                                                    @foreach($linksEtapaAnterior as $linkOpt)
+                                                        <option value="{{ $linkOpt['chave'] }}">{{ $linkOpt['label'] }}</option>
+                                                    @endforeach
+                                                    <option value="__custom__">Outro link / trecho personalizado...</option>
+                                                </select>
+
+                                                @if(($etapa['filtro_link_alvo'] ?? '') === '__custom__')
+                                                    <input type="text"
+                                                           wire:model="etapas.{{ $index }}.filtro_link_custom"
+                                                           placeholder="Ex: https://... ou texto do botão/trecho da URL"
+                                                           class="mt-1.5 w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-1.5 px-2.5">
+                                                    @error("etapas.{$index}.filtro_link_custom")
+                                                        <span class="text-[11px] text-red-600 block mt-1">{{ $message }}</span>
+                                                    @enderror
+                                                @elseif(empty($etapas[$index - 1]['template_id']))
+                                                    <p class="text-[10px] text-amber-600 mt-1">
+                                                        Selecione primeiro o template da Etapa #{{ $index }} para listar os links disponíveis.
+                                                    </p>
+                                                @elseif($canalEtapaAnterior === 'whatsapp')
+                                                    <p class="text-[10px] text-amber-600 mt-1">
+                                                        Atenção: o rastreamento de cliques em links aplica-se aos envios de E-mail (a Etapa #{{ $index }} está configurada apenas para WhatsApp).
+                                                    </p>
+                                                @endif
+                                            </div>
+                                        @endif
                                     </div>
                                 @endif
                             </div>
