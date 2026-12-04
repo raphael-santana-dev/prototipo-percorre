@@ -717,7 +717,11 @@
                 <form wire:submit.prevent="salvarVariavelGlobal" class="p-4 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-3">
                     <div class="flex items-center justify-between">
                         <span class="text-xs font-semibold text-gray-800 dark:text-gray-200">
-                            {{ $globalVarEditandoKey ? 'Editar variável: {{' . $globalVarEditandoKey . '}}' : 'Nova variável global' }}
+                            @if($globalVarEditandoKey)
+                                Editar variável: &#123;&#123;{{ $globalVarEditandoKey }}&#125;&#125;
+                            @else
+                                Nova variável global
+                            @endif
                         </span>
                         @if($globalVarEditandoKey)
                             <button type="button" wire:click="abrirModalVariavelGlobal" class="text-[11px] text-gray-500 hover:text-gray-900 underline">
@@ -780,6 +784,7 @@
 
                     <div class="divide-y divide-gray-200 dark:divide-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg max-h-60 overflow-y-auto custom-scrollbar">
                         @forelse($variaveisGlobais as $gKey => $gInfo)
+                            @php $tagGlobal = '{{' . $gKey . '}}'; @endphp
                             <div class="p-3 bg-white dark:bg-gray-800 flex items-center justify-between gap-3 text-xs">
                                 <div class="min-w-0 flex-1">
                                     <div class="flex items-center gap-2">
@@ -795,7 +800,7 @@
 
                                 <div class="flex items-center gap-1.5 shrink-0">
                                     <button type="button"
-                                            @click="window.dispatchEvent(new CustomEvent('inserir-variavel-quill', { detail: '{{ '{{' . $gKey . '}}' }}' })); $wire.set('modalVariavelGlobalAberto', false); $dispatch('sucesso', {msg: 'Variável inserida!'})"
+                                            @click="window.dispatchEvent(new CustomEvent('inserir-variavel-quill', { detail: '{{ $tagGlobal }}' })); $wire.set('modalVariavelGlobalAberto', false); $dispatch('sucesso', {msg: 'Variável inserida!'})"
                                             class="px-2 py-1 text-[11px] font-medium bg-gray-900 text-white rounded hover:bg-black transition">
                                         Inserir
                                     </button>
