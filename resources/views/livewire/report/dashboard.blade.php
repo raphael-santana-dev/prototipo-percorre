@@ -27,6 +27,62 @@
                     </button>
                 @endif
 
+                {{-- MENU DE EXPORTAÇÃO (PDF / EXCEL / CSV) --}}
+                <div x-data="{ openExport: false }" class="relative inline-block text-left">
+                    <button type="button"
+                            @click="openExport = !openExport"
+                            @click.away="openExport = false"
+                            wire:loading.attr="disabled"
+                            wire:target="exportarPdf, exportarExcel, exportarCsv"
+                            class="px-4 py-2 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 font-bold text-sm rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition flex items-center gap-2 disabled:opacity-60">
+                        <i class="ph-bold ph-export text-purpura-600" wire:loading.remove wire:target="exportarPdf, exportarExcel, exportarCsv"></i>
+                        <i class="ph-bold ph-spinner animate-spin text-purpura-600" wire:loading wire:target="exportarPdf, exportarExcel, exportarCsv"></i>
+                        <span wire:loading.remove wire:target="exportarPdf, exportarExcel, exportarCsv">Exportar</span>
+                        <span wire:loading wire:target="exportarPdf, exportarExcel, exportarCsv">Gerando...</span>
+                        <i class="ph-bold ph-caret-down text-xs text-gray-400"></i>
+                    </button>
+
+                    <div x-show="openExport"
+                         x-cloak
+                         x-transition
+                         class="absolute right-0 w-64 mt-2 origin-top-right bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700 rounded-xl shadow-xl z-50 overflow-hidden">
+                        <div class="py-1">
+                            <button type="button"
+                                    wire:click="exportarPdf"
+                                    @click="openExport = false"
+                                    class="flex items-start w-full px-4 py-2.5 text-left gap-2.5 hover:bg-gray-50 dark:hover:bg-gray-700 transition">
+                                <i class="ph-fill ph-file-pdf text-lg text-red-500 mt-0.5 shrink-0"></i>
+                                <div>
+                                    <span class="block text-xs font-bold text-gray-800 dark:text-gray-100">Relatório Gerencial (PDF)</span>
+                                    <span class="block text-[10px] text-gray-500 dark:text-gray-400">KPIs, intervalos e tabelas filtradas</span>
+                                </div>
+                            </button>
+
+                            <button type="button"
+                                    wire:click="exportarExcel"
+                                    @click="openExport = false"
+                                    class="flex items-start w-full px-4 py-2.5 text-left gap-2.5 hover:bg-gray-50 dark:hover:bg-gray-700 transition">
+                                <i class="ph-fill ph-file-xls text-lg text-emerald-600 mt-0.5 shrink-0"></i>
+                                <div>
+                                    <span class="block text-xs font-bold text-gray-800 dark:text-gray-100">Planilha Completa (Excel)</span>
+                                    <span class="block text-[10px] text-gray-500 dark:text-gray-400">Aba de indicadores + base filtrada</span>
+                                </div>
+                            </button>
+
+                            <button type="button"
+                                    wire:click="exportarCsv"
+                                    @click="openExport = false"
+                                    class="flex items-start w-full px-4 py-2.5 text-left gap-2.5 hover:bg-gray-50 dark:hover:bg-gray-700 transition">
+                                <i class="ph-fill ph-file-csv text-lg text-purpura-600 mt-0.5 shrink-0"></i>
+                                <div>
+                                    <span class="block text-xs font-bold text-gray-800 dark:text-gray-100">Base Filtrada (CSV)</span>
+                                    <span class="block text-[10px] text-gray-500 dark:text-gray-400">Apenas inscritos com campos dinâmicos</span>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
                 <button wire:click="atualizarManualmente"
                         wire:loading.attr="disabled"
                         class="px-4 py-2 bg-purpura-100 text-purpura-700 font-bold text-sm rounded-lg hover:bg-purpura-200 transition flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait">

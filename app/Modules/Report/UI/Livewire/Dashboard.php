@@ -636,6 +636,360 @@ class Dashboard extends Component
         }
     }
 
+    private function extrairParesGrafico(array $config): array
+    {
+        $labels  = $config['labels'] ?? [];
+        $series  = $config['series'] ?? [];
+        $valores = (isset($series[0]) && is_array($series[0]) && array_key_exists('data', $series[0]))
+            ? ($series[0]['data'] ?? [])
+            : $series;
+
+        $linhas = [];
+        foreach ($labels as $i => $lbl) {
+            $linhas[] = [
+                'label' => (string) $lbl,
+                'total' => (int) ($valores[$i] ?? 0),
+            ];
+        }
+
+        return $linhas;
+    }
+
+    private function montarPayloadExportacaoIndicadores(): array
+    {
+        if ($this->carregando || $this->calcularHashFiltros() !== $this->filtrosHash) {
+            $this->carregarDados();
+        }
+
+        $cicloAtual = !empty($this->filtroCiclo) ? Ciclo::find($this->filtroCiclo) : null;
+
+        $filtrosAplicados = [];
+        foreach ($this->obterChipsAtivos($this->esquemaFiltros) as $chip) {
+            if (is_array($chip)) {
+                $lbl = trim((string) ($chip['label'] ?? $chip['key'] ?? ''));
+                $val = $chip['display'] ?? $chip['value_label'] ?? $chip['value'] ?? '';
+                if (is_array($val)) {
+                    $val = implode(', ', $val);
+                }
+                $valStr = trim((string) $val);
+                if ($lbl !== '' || $valStr !== '') {
+                    $filtrosAplicados[] = $lbl !== '' ? "{$lbl}: {$valStr}" : $valStr;
+                }
+            } elseif (is_string($chip) && trim($chip) !== '') {
+                $filtrosAplicados[] = trim($chip);
+            }
+        }
+
+        $dinamicos = [];
+        foreach ($this->graficosDinamicos as $gDin) {
+            $cfg = $gDin['config'] ?? [];
+            $dinamicos[] = [
+                'titulo' => (string) ($cfg['title'] ?? 'Campo Dinâmico'),
+                'linhas' => $this->extrairParesGrafico($cfg),
+            ];
+        }
+
+        return [
+            'cicloNome'            => $cicloAtual?->nome ?? 'Ciclo',
+            'geradoEm'             => now()->format('d/m/Y H:i'),
+            'usuarioNome'          => auth()->user()?->name ?? 'Sistema',
+            'filtrosAplicados'     => $filtrosAplicados,
+            'kpis'                 => $this->resumoKpis,
+            'metricasPorIntervalo' => $this->metricasPorIntervalo,
+            'tabelas'              => [
+                'Status da Inscrição'          => $this->extrairParesGrafico($this->graficoInscricoes),
+                'Distribuição por Curso'       => $this->extrairParesGrafico($this->graficoCursos),
+                'Distribuição por Unidade'     => $this->extrairParesGrafico($this->graficoUnidades),
+                'Faixa Etária'                 => $this->extrairParesGrafico($this->graficoIdades),
+                'Pessoas com Deficiência (PcD)' => $this->extrairParesGrafico($this->graficoPCD),
+            ],
+            'evolucaoDiaria' => $this->extrairParesGrafico($this->graficoInscricoesDia),
+            'dinamicos'      => $dinamicos,
+        ];
+    }
+
+    private function obterCamposDinamicosExportacao()
+    {
+        if (empty($this->filtroCiclo)) {
+            return collect();
+        }
+
+        return CampoFormulario::where('ciclo_id', $this->filtroCiclo)
+            ->whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link'])
+            ->orderBy('etapa')
+            ->orderBy('ordem')
+            ->get(['name', 'label']);
+    }
+
+    private function formatarLinhaInscricaoExportacao(Inscricao $insc, $camposDinamicos): array
+    {
+        $etapaStr = match ((int) $insc->etapa_atual) {
+            99      => 'Finalizado',
+            100     => 'Em Espera',
+            default => 'Passo ' . $insc->etapa_atual,
+        };
+
+        $dataSubmissao = $insc->data_inscricao
+            ? Carbon::parse($insc->data_inscricao)->format('d/m/Y H:i')
+            : ($insc->created_at ? $insc->created_at->format('d/m/Y H:i') : '');
+
+        $linha = [
+            $insc->id,
+            (string) ($insc->nome ?? ''),
+            (string) ($insc->cpf ?? ''),
+            (string) ($insc->email ?? ''),
+            (string) ($insc->celular ?? ''),
+            $insc->data_nascimento ? Carbon::parse($insc->data_nascimento)->format('d/m/Y') : '',
+            (string) ($insc->unidade->nome ?? ''),
+            (string) ($insc->curso->nome ?? ''),
+            (string) ($insc->turno->nome ?? ''),
+            (string) ($insc->statusInscricao->nome ?? ''),
+            $etapaStr,
+            (string) ($insc->origem ?? ''),
+            (string) ($insc->possui_deficiencia ?? ''),
+            (int) ($insc->pontuacao_total ?? 0),
+            $insc->posicao_ranking_geral ? (int) $insc->posicao_ranking_geral : '',
+            $dataSubmissao,
+        ];
+
+        $din = is_string($insc->dados_dinamicos)
+            ? (json_decode($insc->dados_dinamicos, true) ?: [])
+            : ($insc->dados_dinamicos ?? []);
+
+        foreach ($camposDinamicos as $campo) {
+            $val = $din[$campo->name] ?? '';
+            if (is_array($val)) {
+                $val = implode(', ', array_filter($val, 'is_scalar'));
+            }
+            $linha[] = (string) $val;
+        }
+
+        return $linha;
+    }
+
+    public function exportarPdf()
+    {
+        if (!$this->filtroCiclo) {
+            $this->dispatch('erro', msg: 'Selecione um ciclo antes de exportar.');
+            return null;
+        }
+
+        if (!class_exists(\Barryvdh\DomPDF\Facade\Pdf::class)) {
+            $this->dispatch('erro', msg: 'Biblioteca DomPDF não encontrada. Instale barryvdh/laravel-dompdf.');
+            return null;
+        }
+
+        $payload  = $this->montarPayloadExportacaoIndicadores();
+        $slug     = Str::slug($payload['cicloNome']);
+        $fileName = "relatorio-dashboard-{$slug}-" . now()->format('Ymd-His') . '.pdf';
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.dashboard-pdf', $payload)
+            ->setPaper('a4', 'portrait');
+
+        return response()->streamDownload(function () use ($pdf) {
+            echo $pdf->output();
+        }, $fileName, ['Content-Type' => 'application/pdf']);
+    }
+
+    public function exportarCsv()
+    {
+        if (!$this->filtroCiclo) {
+            $this->dispatch('erro', msg: 'Selecione um ciclo antes de exportar.');
+            return null;
+        }
+
+        $cicloAtual      = Ciclo::find($this->filtroCiclo);
+        $slug            = Str::slug($cicloAtual?->nome ?? 'ciclo');
+        $fileName        = "base-filtrada-{$slug}-" . now()->format('Ymd-His') . '.csv';
+        $camposDinamicos = $this->obterCamposDinamicosExportacao();
+
+        $cabecalho = [
+            'ID', 'Nome', 'CPF', 'E-mail', 'Celular', 'Data Nascimento',
+            'Unidade', 'Curso', 'Turno', 'Status', 'Etapa', 'Origem',
+            'PcD', 'Pontuação', 'Ranking Geral', 'Data Inscrição',
+        ];
+        foreach ($camposDinamicos as $campo) {
+            $cabecalho[] = trim(strip_tags((string) $campo->label)) ?: $campo->name;
+        }
+
+        $query = $this->montarQueryInscricoesFiltradas()
+            ->with(['unidade:id,nome', 'curso:id,nome', 'turno:id,nome', 'statusInscricao:id,nome'])
+            ->orderByDesc('inscricoes.id');
+
+        return response()->streamDownload(function () use ($query, $cabecalho, $camposDinamicos) {
+            $handle = fopen('php://output', 'w');
+            fwrite($handle, "\xEF\xBB\xBF");
+            fputcsv($handle, $cabecalho, ';');
+
+            foreach ($query->cursor() as $insc) {
+                fputcsv($handle, $this->formatarLinhaInscricaoExportacao($insc, $camposDinamicos), ';');
+            }
+
+            fclose($handle);
+        }, $fileName, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function exportarExcel()
+    {
+        if (!$this->filtroCiclo) {
+            $this->dispatch('erro', msg: 'Selecione um ciclo antes de exportar.');
+            return null;
+        }
+
+        if (!class_exists(\PhpOffice\PhpSpreadsheet\Spreadsheet::class)) {
+            return $this->exportarCsv();
+        }
+
+        $payload         = $this->montarPayloadExportacaoIndicadores();
+        $camposDinamicos = $this->obterCamposDinamicosExportacao();
+        $slug            = Str::slug($payload['cicloNome']);
+        $fileName        = "dashboard-completo-{$slug}-" . now()->format('Ymd-His') . '.xlsx';
+
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+
+        // =====================================================================
+        // ABA 1: INDICADORES GERENCIAIS
+        // =====================================================================
+        $sheetInd = $spreadsheet->getActiveSheet();
+        $sheetInd->setTitle('Indicadores');
+
+        $row = 1;
+        $sheetInd->setCellValue("A{$row}", 'Relatório de Indicadores — ' . $payload['cicloNome']);
+        $sheetInd->getStyle("A{$row}")->getFont()->setBold(true)->setSize(13);
+        $row++;
+
+        $sheetInd->setCellValue("A{$row}", 'Gerado em:');
+        $sheetInd->setCellValue("B{$row}", $payload['geradoEm'] . ' por ' . $payload['usuarioNome']);
+        $row++;
+
+        $sheetInd->setCellValue("A{$row}", 'Filtros ativos:');
+        $sheetInd->setCellValue("B{$row}", !empty($payload['filtrosAplicados']) ? implode(' | ', $payload['filtrosAplicados']) : 'Nenhum filtro adicional');
+        $row += 2;
+
+        // Bloco de KPIs
+        $sheetInd->setCellValue("A{$row}", 'Indicador');
+        $sheetInd->setCellValue("B{$row}", 'Valor');
+        $sheetInd->getStyle("A{$row}:B{$row}")->getFont()->setBold(true);
+        $row++;
+
+        $kpisLinhas = [
+            'Total de Inscritos (Filtrados)' => $payload['kpis']['total_inscricoes'] ?? 0,
+            'Formulários Concluídos'         => $payload['kpis']['total_finalizados'] ?? 0,
+            'Vagas Ofertadas'                => $payload['kpis']['total_vagas'] ?? 0,
+            'Candidatos por Vaga'            => $payload['kpis']['candidatos_por_vaga'] ?? 0,
+        ];
+        foreach ($kpisLinhas as $kLabel => $kValor) {
+            $sheetInd->setCellValue("A{$row}", $kLabel);
+            $sheetInd->setCellValue("B{$row}", $kValor);
+            $row++;
+        }
+        $row++;
+
+        // Intervalos de Datas para Métricas
+        if (!empty($payload['metricasPorIntervalo'])) {
+            $sheetInd->setCellValue("A{$row}", 'Inscritos por Intervalo de Datas');
+            $sheetInd->getStyle("A{$row}")->getFont()->setBold(true);
+            $row++;
+
+            $sheetInd->fromArray(['Intervalo', 'De', 'Até', 'Inscritos', '%'], null, "A{$row}");
+            $sheetInd->getStyle("A{$row}:E{$row}")->getFont()->setBold(true);
+            $row++;
+
+            foreach ($payload['metricasPorIntervalo'] as $int) {
+                $sheetInd->fromArray([
+                    $int['nome'],
+                    $int['data_inicio'],
+                    $int['data_fim'],
+                    $int['total'],
+                    $int['percentual'] . '%',
+                ], null, "A{$row}");
+                $row++;
+            }
+            $row++;
+        }
+
+        // Tabelas de Distribuição (Nativas + Dinâmicas)
+        $totalBase = max(1, (int) ($payload['kpis']['total_inscricoes'] ?? 0));
+        $escreverTabela = function (string $titulo, array $linhas) use ($sheetInd, &$row, $totalBase) {
+            if (empty($linhas)) {
+                return;
+            }
+            $sheetInd->setCellValue("A{$row}", $titulo);
+            $sheetInd->getStyle("A{$row}")->getFont()->setBold(true);
+            $row++;
+
+            $sheetInd->fromArray(['Categoria', 'Quantidade', '%'], null, "A{$row}");
+            $sheetInd->getStyle("A{$row}:C{$row}")->getFont()->setBold(true);
+            $row++;
+
+            foreach ($linhas as $item) {
+                $pct = round(($item['total'] / $totalBase) * 100, 1) . '%';
+                $sheetInd->fromArray([$item['label'], $item['total'], $pct], null, "A{$row}");
+                $row++;
+            }
+            $row++;
+        };
+
+        foreach ($payload['tabelas'] as $tituloTab => $linhasTab) {
+            $escreverTabela($tituloTab, $linhasTab);
+        }
+        foreach ($payload['dinamicos'] as $dinTab) {
+            $escreverTabela($dinTab['titulo'], $dinTab['linhas']);
+        }
+
+        foreach (['A', 'B', 'C', 'D', 'E'] as $colLetra) {
+            $sheetInd->getColumnDimension($colLetra)->setAutoSize(true);
+        }
+
+        // =====================================================================
+        // ABA 2: BASE FILTRADA DE INSCRIÇÕES
+        // =====================================================================
+        $sheetBase = $spreadsheet->createSheet();
+        $sheetBase->setTitle('Base Filtrada');
+
+        $cabecalho = [
+            'ID', 'Nome', 'CPF', 'E-mail', 'Celular', 'Data Nascimento',
+            'Unidade', 'Curso', 'Turno', 'Status', 'Etapa', 'Origem',
+            'PcD', 'Pontuação', 'Ranking Geral', 'Data Inscrição',
+        ];
+        foreach ($camposDinamicos as $campo) {
+            $cabecalho[] = trim(strip_tags((string) $campo->label)) ?: $campo->name;
+        }
+
+        $sheetBase->fromArray($cabecalho, null, 'A1');
+        $ultimaCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($cabecalho));
+        $sheetBase->getStyle("A1:{$ultimaCol}1")->getFont()->setBold(true);
+        $sheetBase->freezePane('A2');
+
+        $queryBase = $this->montarQueryInscricoesFiltradas()
+            ->with(['unidade:id,nome', 'curso:id,nome', 'turno:id,nome', 'statusInscricao:id,nome'])
+            ->orderByDesc('inscricoes.id');
+
+        $rowBase = 2;
+        foreach ($queryBase->cursor() as $insc) {
+            $sheetBase->fromArray(
+                $this->formatarLinhaInscricaoExportacao($insc, $camposDinamicos),
+                null,
+                "A{$rowBase}"
+            );
+            $rowBase++;
+        }
+
+        for ($c = 1; $c <= count($cabecalho); $c++) {
+            $colStr = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($c);
+            $sheetBase->getColumnDimension($colStr)->setAutoSize(true);
+        }
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
     public function render()
     {
         // Garante recarga automática quando qualquer método interno do trait ComFiltroAvancado altera $filtrosAvancados
