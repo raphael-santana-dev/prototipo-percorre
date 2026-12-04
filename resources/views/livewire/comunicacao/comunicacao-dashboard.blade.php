@@ -68,11 +68,17 @@
             <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
                 {{ number_format($kpis['total_disparos'], 0, ',', '.') }}
             </div>
-            <div class="flex items-center gap-2 mt-2 text-xs text-gray-500 dark:text-gray-400">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-2 text-xs text-gray-500 dark:text-gray-400">
                 <span><strong class="text-gray-700 dark:text-gray-200">{{ $kpis['emails_enviados'] }}</strong> e-mails</span>
                 <span>·</span>
                 <span><strong class="text-gray-700 dark:text-gray-200">{{ $kpis['whatsapp_enviados'] }}</strong> WhatsApp</span>
             </div>
+            @if(($kpis['whatsapp_enviados'] ?? 0) > 0)
+                <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                    WhatsApp entregues/lidos: <strong class="text-emerald-600 dark:text-emerald-400">{{ $kpis['whatsapp_entregues_lidos'] ?? 0 }}</strong> ({{ $kpis['taxa_whatsapp_entrega'] ?? 0 }}%)
+                    · <strong class="text-gray-700 dark:text-gray-200">{{ $kpis['whatsapp_lidos'] ?? 0 }}</strong> lidos
+                </p>
+            @endif
         </div>
 
         {{-- Card 2: E-mails Abertos --}}

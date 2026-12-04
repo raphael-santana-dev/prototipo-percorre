@@ -61,8 +61,8 @@ class EmailTrackingController extends Controller
      */
     public function click(Request $request, string $token)
     {
-        $urlDestino = base64_decode((string) $request->query('url', ''), true) ?: config('app.url');
-        $textoLink  = base64_decode((string) $request->query('label', ''), true) ?: 'Botão / Link';
+        $urlDestino = EmailTrackingService::base64UrlDecode((string) $request->query('url', '')) ?: config('app.url');
+        $textoLink  = EmailTrackingService::base64UrlDecode((string) $request->query('label', '')) ?: 'Botão / Link';
 
         if (!preg_match('/^https?:\/\//i', $urlDestino)) {
             $urlDestino = url($urlDestino);

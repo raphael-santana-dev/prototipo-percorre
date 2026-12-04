@@ -184,7 +184,10 @@
                                 <span class="text-[10px] font-bold text-gray-500 uppercase tracking-widest">Seleção Rápida:</span>
                                 <button wire:click="selecionarTop(10)" class="text-purpura-600 font-bold hover:underline">Top 10</button> &middot;
                                 <button wire:click="selecionarTop(50)" class="text-purpura-600 font-bold hover:underline">Top 50</button> &middot;
-                                <button wire:click="selecionarTop(100)" class="text-purpura-600 font-bold hover:underline">Top 100</button>
+                                <button wire:click="selecionarTop(100)" class="text-purpura-600 font-bold hover:underline">Top 100</button> &middot;
+                                <button type="button" wire:click="abrirModalSelecaoAvancada" class="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-bold hover:underline">
+                                    <i class="ph-bold ph-faders"></i> Seleção Inteligente
+                                </button>
                                 @if(count($selecionadas) > 0)
                                     <button wire:click="desmarcarTodas" class="text-gray-400 font-bold hover:text-red-500 hover:underline ml-2">Desmarcar Todos ({{ count($selecionadas) }})</button>
                                 @endif

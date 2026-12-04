@@ -162,11 +162,11 @@
     @if($showModal)
         <x-modal
             title="{{ $isEditMode ? 'Editar Curso' : 'Novo Curso' }}"
-            subtitle="Defina o nome do curso e os turnos habilitados em cada unidade."
-            max-width="3xl"
+            subtitle="Configure informações, resumo, aplicação, dica do curso e vincule turnos e professores por unidade."
+            max-width="5xl"
             close-method="$set('showModal', false)">
 
-            <form wire:submit="save" class="space-y-6">
+            <form wire:submit="save" class="space-y-5">
                 <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
                     <div class="md:col-span-8">
                         <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Nome do Curso <span class="text-red-500">*</span></label>
@@ -183,26 +183,62 @@
                     </div>
                 </div>
 
-                <!-- Matriz Contextual: 1. Unidades -> 2. Turnos do Curso naquela Unidade -->
+                {{-- RESUMO, APLICAÇÃO E DICA DO CURSO --}}
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Resumo do Curso <span class="text-gray-400 font-normal">(opcional)</span>
+                        </label>
+                        <textarea wire:model="resumo"
+                                  rows="3"
+                                  placeholder="Descreva os objetivos, conteúdo principal e perfil do curso..."
+                                  class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white"></textarea>
+                        @error('resumo') <span class="text-xs text-red-600 mt-1 block">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Aplicação do Curso <span class="text-gray-400 font-normal">(opcional)</span>
+                        </label>
+                        <textarea wire:model="aplicacao"
+                                  rows="3"
+                                  placeholder="Onde o conhecimento é aplicado, área de atuação, público ou mercado..."
+                                  class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white"></textarea>
+                        @error('aplicacao') <span class="text-xs text-red-600 mt-1 block">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Dica do Curso <span class="text-gray-400 font-normal">(opcional)</span>
+                        </label>
+                        <textarea wire:model="dica_curso"
+                                  rows="3"
+                                  placeholder="Dica prática, orientação ou destaque para candidatos e alunos..."
+                                  class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white"></textarea>
+                        @error('dica_curso') <span class="text-xs text-red-600 mt-1 block">{{ $message }}</span> @enderror
+                    </div>
+                </div>
+
+                {{-- MATRIZ CONTEXTUAL: 1. UNIDADES -> 2. TURNOS -> 3. PROFESSORES --}}
                 <div class="space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h4 class="text-xs font-semibold text-gray-900 dark:text-white">
-                                Estrutura de Oferta (Unidade → Turnos)
+                                Oferta e Corpo Docente (Unidade → Turno → Professor)
                             </h4>
                             <p class="text-xs text-gray-500">
-                                Clique em uma unidade à esquerda e marque os turnos em que este curso ocorre naquela unidade.
+                                Selecione a unidade, marque os turnos e clique em um turno para vincular o(s) professor(es) (sincroniza automaticamente com o escopo de acesso do usuário).
                             </p>
                         </div>
                         <span class="px-2.5 py-0.5 rounded text-xs font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600">
-                            {{ count($unidadesSelecionadas) }} unidade(s) • {{ count($turnosSelecionados) }} turno(s)
+                            {{ count($unidadesSelecionadas) }} unidade(s) • {{ count($turnosSelecionados) }} turno(s) • {{ count($professoresSelecionados) }} prof.
                         </span>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-2 h-[280px] border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-white dark:bg-gray-900">
+                    <div class="grid grid-cols-1 md:grid-cols-3 h-[310px] border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-white dark:bg-gray-900 divide-y md:divide-y-0 md:divide-x divide-gray-200 dark:divide-gray-700">
                         
-                        <!-- COLUNA 1: UNIDADES -->
-                        <div class="flex flex-col border-b md:border-b-0 md:border-r border-gray-200 dark:border-gray-700 overflow-hidden">
+                        {{-- COLUNA 1: UNIDADES --}}
+                        <div class="flex flex-col overflow-hidden">
                             <div class="p-2.5 bg-gray-50 dark:bg-gray-800/80 border-b border-gray-200 dark:border-gray-700 text-[11px] font-medium uppercase text-gray-500 pl-3">
                                 1. Unidades Ofertantes
                             </div>
@@ -226,7 +262,7 @@
                                             </span>
                                         </label>
 
-                                        <div class="flex items-center gap-2 shrink-0">
+                                        <div class="flex items-center gap-1.5 shrink-0">
                                             @if($qtdTurnosUni > 0)
                                                 <span class="px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                                                     {{ $qtdTurnosUni }}
@@ -241,10 +277,11 @@
                             </div>
                         </div>
 
-                        <!-- COLUNA 2: TURNOS DO CURSO NA UNIDADE SELECIONADA -->
+                        {{-- COLUNA 2: TURNOS DO CURSO NA UNIDADE SELECIONADA --}}
                         <div class="flex flex-col bg-gray-50/40 dark:bg-gray-900/50 overflow-hidden">
                             @php
                                 $unidadeFocada = isset($activeUnidadeId) && $activeUnidadeId ? $unidadesDisponiveis->firstWhere('id', $activeUnidadeId) : null;
+                                $turnoFocado   = isset($activeTurnoId) && $activeTurnoId ? $turnosDisponiveis->firstWhere('id', $activeTurnoId) : null;
                             @endphp
                             <div class="p-2.5 bg-gray-50 dark:bg-gray-800/80 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
                                 <span class="text-[11px] font-medium uppercase text-gray-500 truncate pl-1">
@@ -255,7 +292,7 @@
                                             wire:click="replicarTurnosParaUnidadesMarcadas"
                                             class="text-[11px] font-medium text-purpura-600 hover:underline shrink-0 pr-1"
                                             title="Copia os turnos marcados nesta unidade para todas as outras unidades selecionadas">
-                                        Replicar p/ todas
+                                        Replicar
                                     </button>
                                 @endif
                             </div>
@@ -264,30 +301,96 @@
                                 @if($unidadeFocada)
                                     @forelse($turnosDisponiveis as $turno)
                                         @php
-                                            $chaveCombo = "{$unidadeFocada->id}-{$turno->id}";
+                                            $chaveCombo     = "{$unidadeFocada->id}-{$turno->id}";
                                             $isTurnoMarcado = in_array($chaveCombo, $turnosSelecionados, true);
+                                            $isTurnoAtivo   = $turnoFocado && (int) $turnoFocado->id === (int) $turno->id;
+                                            $qtdProfTurno   = $this->contarProfessoresNoTurno((int) $unidadeFocada->id, (int) $turno->id);
                                         @endphp
-                                        <label wire:key="curso-modal-turno-{{ $chaveCombo }}"
-                                               class="flex items-center justify-between p-2 rounded border cursor-pointer transition {{ $isTurnoMarcado ? 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600' : 'border-transparent hover:bg-white dark:hover:bg-gray-800' }}">
-                                            <div class="flex items-center gap-2">
+                                        <div wire:key="curso-modal-turno-{{ $chaveCombo }}"
+                                             wire:click="setActiveTurno({{ $turno->id }})"
+                                             class="flex items-center justify-between p-2 rounded border cursor-pointer transition {{ $isTurnoAtivo ? 'bg-white dark:bg-gray-800 border-purpura-400 dark:border-purpura-600 font-semibold' : ($isTurnoMarcado ? 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600' : 'border-transparent hover:bg-white dark:hover:bg-gray-800') }}">
+                                            <label class="flex items-center gap-2 cursor-pointer flex-1 min-w-0" wire:click.stop>
                                                 <input type="checkbox"
                                                        wire:model.live="turnosSelecionados"
                                                        value="{{ $chaveCombo }}"
+                                                       wire:change="setActiveTurno({{ $turno->id }})"
                                                        class="w-4 h-4 rounded border-gray-300 text-purpura-600">
-                                                <span class="text-xs font-medium text-gray-800 dark:text-gray-200">{{ $turno->nome }}</span>
+                                                <div class="min-w-0">
+                                                    <span class="text-xs font-medium text-gray-800 dark:text-gray-200 block truncate">{{ $turno->nome }}</span>
+                                                    @if($turno->horario_inicio && $turno->horario_fim)
+                                                        <span class="text-[10px] font-mono text-gray-400 block">
+                                                            {{ \Carbon\Carbon::parse($turno->horario_inicio)->format('H:i') }} - {{ \Carbon\Carbon::parse($turno->horario_fim)->format('H:i') }}
+                                                        </span>
+                                                    @endif
+                                                </div>
+                                            </label>
+
+                                            <div class="flex items-center gap-1.5 shrink-0">
+                                                @if($qtdProfTurno > 0)
+                                                    <span class="px-1.5 py-0.5 text-[10px] font-medium rounded bg-purpura-50 text-purpura-700 border border-purpura-200" title="{{ $qtdProfTurno }} professor(es) vinculado(s)">
+                                                        {{ $qtdProfTurno }} prof.
+                                                    </span>
+                                                @endif
+                                                <i class="ph ph-caret-right text-xs text-gray-400"></i>
                                             </div>
-                                            @if($turno->horario_inicio && $turno->horario_fim)
-                                                <span class="text-[10px] font-mono text-gray-400">
-                                                    {{ \Carbon\Carbon::parse($turno->horario_inicio)->format('H:i') }} - {{ \Carbon\Carbon::parse($turno->horario_fim)->format('H:i') }}
-                                                </span>
-                                            @endif
-                                        </label>
+                                        </div>
                                     @empty
                                         <div class="p-6 text-center text-xs text-gray-400">Nenhum turno cadastrado.</div>
                                     @endforelse
                                 @else
                                     <div class="h-full flex items-center justify-center text-gray-400 p-6 text-center text-xs">
                                         Selecione uma unidade à esquerda para habilitar os turnos.
+                                    </div>
+                                @endif
+                            </div>
+                        </div>
+
+                        {{-- COLUNA 3: PROFESSORES DA RELAÇÃO UNIDADE + CURSO + TURNO --}}
+                        <div class="flex flex-col bg-white dark:bg-gray-900 overflow-hidden">
+                            <div class="p-2 bg-gray-50 dark:bg-gray-800/80 border-b border-gray-200 dark:border-gray-700 space-y-1.5">
+                                <div class="text-[11px] font-medium uppercase text-gray-500 truncate px-1">
+                                    3. Professores {{ ($unidadeFocada && $turnoFocado) ? '— ' . $turnoFocado->nome : '' }}
+                                </div>
+                                @if($unidadeFocada && $turnoFocado)
+                                    <input type="text"
+                                           wire:model.live.debounce.250ms="buscaProfessorModal"
+                                           placeholder="Buscar usuário/professor..."
+                                           class="w-full text-xs py-1 px-2.5 rounded border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white">
+                                @endif
+                            </div>
+
+                            <div class="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
+                                @if($unidadeFocada && $turnoFocado)
+                                    @forelse($professoresDisponiveis as $prof)
+                                        @php
+                                            $chaveProf = "{$unidadeFocada->id}-{$turnoFocado->id}-{$prof->id}";
+                                            $isProfMarcado = in_array($chaveProf, $professoresSelecionados, true);
+                                            $roleProf = $prof->roles->first()?->name;
+                                        @endphp
+                                        <label wire:key="curso-modal-prof-{{ $chaveProf }}"
+                                               class="flex items-start gap-2 p-2 rounded border cursor-pointer transition {{ $isProfMarcado ? 'bg-purpura-50/40 dark:bg-purpura-950/30 border-purpura-300 dark:border-purpura-700' : 'border-transparent hover:bg-gray-50 dark:hover:bg-gray-800' }}">
+                                            <input type="checkbox"
+                                                   wire:model.live="professoresSelecionados"
+                                                   value="{{ $chaveProf }}"
+                                                   class="mt-0.5 w-4 h-4 rounded border-gray-300 text-purpura-600 shrink-0">
+                                            <div class="min-w-0 flex-1">
+                                                <div class="flex items-center justify-between gap-1">
+                                                    <span class="text-xs font-medium text-gray-800 dark:text-gray-200 truncate">{{ $prof->name }}</span>
+                                                    @if($roleProf)
+                                                        <span class="px-1.5 py-0.2 text-[9px] font-semibold uppercase rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 shrink-0">
+                                                            {{ $roleProf }}
+                                                        </span>
+                                                    @endif
+                                                </div>
+                                                <span class="text-[10px] text-gray-400 block truncate">{{ $prof->email }}</span>
+                                            </div>
+                                        </label>
+                                    @empty
+                                        <div class="p-6 text-center text-xs text-gray-400">Nenhum usuário encontrado.</div>
+                                    @endforelse
+                                @else
+                                    <div class="h-full flex items-center justify-center text-gray-400 p-6 text-center text-xs">
+                                        Clique em um turno na coluna central para vincular o(s) professor(es) desta turma.
                                     </div>
                                 @endif
                             </div>

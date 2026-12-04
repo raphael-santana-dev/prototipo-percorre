@@ -111,34 +111,21 @@
                 <td class="px-4 py-3">
                     <div class="flex flex-wrap items-center gap-1.5">
                         @foreach($esteira->etapas as $et)
+                            @php
+                                $resumoAg = \App\Modules\Comunicacao\Services\EsteiraComunicacaoService::formatarResumoAgendamento($et);
+                            @endphp
                             @if($pode('comunicacao.esteira_disparo.visualizar'))
                                 <button type="button"
                                         wire:click="previewTemplate({{ $et->template_id }})"
                                         class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-gray-400 transition"
                                         title="{{ $et->nome }} ({{ $et->template->nome ?? 'Sem template' }})">
                                     <span class="font-mono text-[10px] text-gray-400">#{{ $et->ordem }}</span>
-                                    @if($et->tipo_agendamento === 'data_fixa' && $et->data_disparo)
-                                        <span>{{ $et->data_disparo->format('d/m H:i') }}</span>
-                                    @elseif($et->tipo_agendamento === 'apos_inscricao')
-                                        <span>+{{ $et->atraso_valor }} {{ $et->atraso_unidade }} (inscrição)</span>
-                                    @elseif($et->tipo_agendamento === 'apos_etapa_anterior')
-                                        <span>+{{ $et->atraso_valor }} {{ $et->atraso_unidade }}</span>
-                                    @else
-                                        <span>Imediato</span>
-                                    @endif
+                                    <span>{{ $resumoAg }}</span>
                                 </button>
                             @else
                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
                                     <span class="font-mono text-[10px] text-gray-400">#{{ $et->ordem }}</span>
-                                    @if($et->tipo_agendamento === 'data_fixa' && $et->data_disparo)
-                                        <span>{{ $et->data_disparo->format('d/m H:i') }}</span>
-                                    @elseif($et->tipo_agendamento === 'apos_inscricao')
-                                        <span>+{{ $et->atraso_valor }} {{ $et->atraso_unidade }} (inscrição)</span>
-                                    @elseif($et->tipo_agendamento === 'apos_etapa_anterior')
-                                        <span>+{{ $et->atraso_valor }} {{ $et->atraso_unidade }}</span>
-                                    @else
-                                        <span>Imediato</span>
-                                    @endif
+                                    <span>{{ $resumoAg }}</span>
                                 </span>
                             @endif
                             @if(!$loop->last)

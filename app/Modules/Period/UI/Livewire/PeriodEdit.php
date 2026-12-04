@@ -31,6 +31,7 @@ class PeriodEdit extends Component
     public $status_documentacao_id = '';
     public $data_inicio_matricula = '';
     public $data_fim_matricula = '';
+    public array $datasMetricas = [];
 
     public string $tipo_ciclo = 'regular';
     public ?string $slug_projeto = null;
@@ -73,6 +74,19 @@ class PeriodEdit extends Component
         $this->status_documentacao_id = $ciclo->status_documentacao_id ? (string) $ciclo->status_documentacao_id : '';
         $this->data_inicio_matricula = $ciclo->data_inicio_matricula ? \Carbon\Carbon::parse($ciclo->data_inicio_matricula)->format('Y-m-d\TH:i') : '';
         $this->data_fim_matricula = $ciclo->data_fim_matricula ? \Carbon\Carbon::parse($ciclo->data_fim_matricula)->format('Y-m-d\TH:i') : '';
+
+        $datasMetricasRaw = is_string($ciclo->datas_metricas)
+            ? (json_decode($ciclo->datas_metricas, true) ?: [])
+            : (is_array($ciclo->datas_metricas) ? $ciclo->datas_metricas : []);
+
+        foreach ($datasMetricasRaw as $dm) {
+            $this->datasMetricas[] = [
+                'id'          => $dm['id'] ?? (string) Str::uuid(),
+                'nome'        => (string) ($dm['nome'] ?? ''),
+                'data_inicio' => !empty($dm['data_inicio']) ? \Carbon\Carbon::parse($dm['data_inicio'])->format('Y-m-d\TH:i') : '',
+                'data_fim'    => !empty($dm['data_fim']) ? \Carbon\Carbon::parse($dm['data_fim'])->format('Y-m-d\TH:i') : '',
+            ];
+        }
         
         $this->unidadesSelecionadas = $ciclo->unidades->pluck('id')->map(fn($v) => (string) $v)->toArray();
 
@@ -172,6 +186,22 @@ class PeriodEdit extends Component
         }));
 
         $this->sincronizarCombinacoesVagas();
+    }
+
+    public function adicionarDataMetrica(): void
+    {
+        $this->datasMetricas[] = [
+            'id'          => (string) Str::uuid(),
+            'nome'        => '',
+            'data_inicio' => '',
+            'data_fim'    => '',
+        ];
+    }
+
+    public function removerDataMetrica(int $index): void
+    {
+        unset($this->datasMetricas[$index]);
+        $this->datasMetricas = array_values($this->datasMetricas);
     }
 
     /**
@@ -415,12 +445,12 @@ class PeriodEdit extends Component
             $this->slug_projeto = null;
         }
 
-        $this->validate([
+        $rules = [
             'nome'         => 'nullable|string|max:255',
             'ano'          => 'required|integer',
             'semestre'     => 'required|integer',
             'data_inicio'  => 'required|date',
-            'data_fim'     => 'required|date',
+            'data_fim'     => 'required|date|after:data_inicio',
             'tipo_ciclo'   => 'required|in:regular,customizado',
             'slug_projeto' => [
                 'nullable',
@@ -428,13 +458,28 @@ class PeriodEdit extends Component
                 'regex:/^[a-z0-9\-]+$/',
                 Rule::unique('ciclos', 'slug_projeto')->ignore($this->cicloId),
             ],
-            'documentosExigidos.*.nome' => 'required|string|max:255'
-        ], [
+            'documentosExigidos.*.nome' => 'required|string|max:255',
+        ];
+
+        $messages = [
             'documentosExigidos.*.nome.required' => 'O nome do documento é obrigatório.',
             'slug_projeto.required_if'           => 'Para ciclos customizados, informe o slug da URL.',
             'slug_projeto.unique'                => 'Este slug de projeto já está em uso por outro ciclo.',
             'slug_projeto.regex'                 => 'O slug deve conter apenas letras minúsculas, números e hífens.',
-        ]);
+        ];
+
+        foreach ($this->datasMetricas as $idx => $dm) {
+            $rules["datasMetricas.{$idx}.nome"]        = 'required|string|max:150';
+            $rules["datasMetricas.{$idx}.data_inicio"] = 'required|date|after_or_equal:data_inicio';
+            $rules["datasMetricas.{$idx}.data_fim"]    = "nullable|date|after_or_equal:datasMetricas.{$idx}.data_inicio";
+
+            $messages["datasMetricas.{$idx}.nome.required"]              = 'Informe a descrição deste intervalo.';
+            $messages["datasMetricas.{$idx}.data_inicio.required"]       = 'A data inicial (De) é obrigatória.';
+            $messages["datasMetricas.{$idx}.data_inicio.after_or_equal"] = 'A data inicial (De) não pode ser anterior à abertura do ciclo.';
+            $messages["datasMetricas.{$idx}.data_fim.after_or_equal"]    = 'A data final (Até) deve ser igual ou posterior à data inicial (De).';
+        }
+
+        $this->validate($rules, $messages);
 
         $cicloSalvo = Ciclo::findOrFail($this->cicloId);
         $podeAlterarStatus = feature('inscricao.ciclo.status')
@@ -468,6 +513,19 @@ class PeriodEdit extends Component
         }
         if (\Illuminate\Support\Facades\Schema::hasColumn('ciclos', 'status_acesso_estudante_id')) {
             $dadosUpdateCiclo['status_acesso_estudante_id'] = !empty($this->status_acesso_estudante_id) ? (int) $this->status_acesso_estudante_id : null;
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('ciclos', 'datas_metricas')) {
+            $dadosUpdateCiclo['datas_metricas'] = collect($this->datasMetricas)
+                ->map(fn($item) => [
+                    'id'          => $item['id'] ?? (string) Str::uuid(),
+                    'nome'        => trim((string) ($item['nome'] ?? '')),
+                    'data_inicio' => $item['data_inicio'] ?: null,
+                    'data_fim'    => !empty($item['data_fim']) ? $item['data_fim'] : null,
+                ])
+                ->filter(fn($item) => $item['nome'] !== '' && !empty($item['data_inicio']))
+                ->values()
+                ->toArray();
         }
 
         $cicloSalvo->update($dadosUpdateCiclo);

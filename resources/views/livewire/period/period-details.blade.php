@@ -158,6 +158,36 @@
             </div>
         @endif
 
+        @if(!empty($metricasPorIntervalo))
+            <div class="p-6 border-b border-gray-100 dark:border-gray-700">
+                <h3 class="font-extrabold text-gray-900 dark:text-white mb-4 text-xs uppercase tracking-wider flex items-center gap-2">
+                    <i class="ph-bold ph-calendar-dots text-purpura-600"></i> Inscritos por Intervalo de Datas
+                </h3>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    @foreach($metricasPorIntervalo as $itemMetrica)
+                        <div class="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/40 flex flex-col justify-between gap-2">
+                            <div class="flex items-start justify-between gap-2">
+                                <span class="text-xs font-bold text-gray-900 dark:text-white">{{ $itemMetrica['nome'] }}</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purpura-50 text-purpura-700 border border-purpura-200 dark:bg-purpura-950/40 dark:text-purpura-300 dark:border-purpura-800 shrink-0">
+                                    {{ $itemMetrica['percentual'] }}%
+                                </span>
+                            </div>
+                            <div class="text-[11px] text-gray-500 dark:text-gray-400 font-mono">
+                                {{ $itemMetrica['data_inicio'] }} → {{ $itemMetrica['data_fim'] }}
+                            </div>
+                            <div class="pt-1 flex items-baseline gap-1.5">
+                                <span class="text-2xl font-black text-gray-900 dark:text-white">{{ number_format($itemMetrica['total'], 0, ',', '.') }}</span>
+                                <span class="text-xs text-gray-500">{{ $itemMetrica['total'] === 1 ? 'inscrito' : 'inscritos' }}</span>
+                            </div>
+                            <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 overflow-hidden">
+                                <div class="bg-purpura-600 h-1.5 rounded-full transition-all" style="width: {{ min($itemMetrica['percentual'], 100) }}%"></div>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        @endif
+
         <div class="p-6 border-b border-gray-100 dark:border-gray-700">
             <h3 class="font-extrabold text-gray-900 dark:text-white mb-4 text-xs uppercase tracking-wider flex items-center gap-2">
                 <i class="ph-bold ph-tree-structure text-purpura-600"></i> Estrutura Acadêmica Vinculada

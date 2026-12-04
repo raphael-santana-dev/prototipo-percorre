@@ -173,6 +173,74 @@
                         @error('data_fim_matricula') <span class="text-xs text-red-500 font-bold">{{ $message }}</span> @enderror
                     </div>
                 </div>
+
+                {{-- DATAS ADICIONAIS PARA MÉTRICAS --}}
+                <div class="p-4 rounded-xl bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h4 class="text-xs font-bold text-gray-900 dark:text-white flex items-center gap-1.5">
+                                <i class="ph-bold ph-calendar-plus text-purpura-600"></i> Datas para Métricas (Opcional)
+                            </h4>
+                            <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                                Cadastre intervalos para acompanhar quantos inscritos preencheram o formulário em cada janela. Pode ultrapassar o encerramento do ciclo, mas nunca ser anterior à abertura.
+                            </p>
+                        </div>
+                        @if(!$encerrado && $pode('inscricao.ciclo.editar'))
+                            <button type="button" wire:click="adicionarDataMetrica" class="btn btn--secondary btn--small shrink-0">
+                                <i class="ph-bold ph-plus"></i> Nova data
+                            </button>
+                        @endif
+                    </div>
+
+                    @if(count($datasMetricas) > 0)
+                        <div class="space-y-2.5 pt-1">
+                            @foreach($datasMetricas as $dmIndex => $dm)
+                                <div wire:key="pe-dm-{{ $dm['id'] ?? $dmIndex }}" class="p-3 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                                    <div class="md:col-span-5">
+                                        <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                            Descrição do intervalo <span class="text-red-500">*</span>
+                                        </label>
+                                        <input type="text"
+                                               wire:model="datasMetricas.{{ $dmIndex }}.nome"
+                                               placeholder="Ex: 1ª Onda / Campanha Redes Sociais"
+                                               class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-white text-xs">
+                                        @error("datasMetricas.{$dmIndex}.nome") <span class="text-[10px] text-red-500 font-bold mt-1 block">{{ $message }}</span> @enderror
+                                    </div>
+
+                                    <div class="md:col-span-3">
+                                        <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                            De <span class="text-red-500">*</span>
+                                        </label>
+                                        <input type="datetime-local"
+                                               wire:model="datasMetricas.{{ $dmIndex }}.data_inicio"
+                                               @if($data_inicio) min="{{ $data_inicio }}" @endif
+                                               class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-white text-xs">
+                                        @error("datasMetricas.{$dmIndex}.data_inicio") <span class="text-[10px] text-red-500 font-bold mt-1 block">{{ $message }}</span> @enderror
+                                    </div>
+
+                                    <div class="md:col-span-3">
+                                        <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                            Até <span class="text-gray-400 font-normal normal-case">(opcional)</span>
+                                        </label>
+                                        <input type="datetime-local"
+                                               wire:model="datasMetricas.{{ $dmIndex }}.data_fim"
+                                               @if(!empty($dm['data_inicio']) || $data_inicio) min="{{ $dm['data_inicio'] ?: $data_inicio }}" @endif
+                                               class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-white text-xs">
+                                        @error("datasMetricas.{$dmIndex}.data_fim") <span class="text-[10px] text-red-500 font-bold mt-1 block">{{ $message }}</span> @enderror
+                                    </div>
+
+                                    <div class="md:col-span-1 flex justify-end md:pt-5">
+                                        @if(!$encerrado && $pode('inscricao.ciclo.editar'))
+                                            <button type="button" wire:click="removerDataMetrica({{ $dmIndex }})" class="p-2 bg-white dark:bg-gray-800 text-red-500 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-500 hover:text-white transition" title="Remover intervalo">
+                                                <i class="ph-bold ph-trash text-sm"></i>
+                                            </button>
+                                        @endif
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
                 
                 <div class="space-y-3 pt-4 border-t border-gray-100 dark:border-gray-700">
                     @if($pode('inscricao.ciclo.status'))

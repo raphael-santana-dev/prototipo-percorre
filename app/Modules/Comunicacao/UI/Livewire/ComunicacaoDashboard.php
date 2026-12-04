@@ -47,6 +47,8 @@ class ComunicacaoDashboard extends Component
         'taxa_cliques_sobre_links'=> 0,
         'whatsapp_enviados'       => 0,
         'whatsapp_entregues_lidos'=> 0,
+        'whatsapp_lidos'          => 0,
+        'taxa_whatsapp_entrega'   => 0,
         'esteiras_ativas'         => 0,
         'automacoes_ativas'       => 0,
     ];
@@ -217,9 +219,10 @@ class ComunicacaoDashboard extends Component
         $emailsComLinks        = 0;
         $emailsClicadosUnicos  = 0;
         $linksCliquesTotal     = 0;
-        $whatsappEnviados      = 0;
-        $whatsappEntreguesLidos= 0;
-        $errosTotal            = 0;
+        $whatsappEnviados       = 0;
+        $whatsappEntreguesLidos = 0;
+        $whatsappLidos          = 0;
+        $errosTotal             = 0;
 
         $contagemPorTemplate = [];
 
@@ -247,8 +250,18 @@ class ComunicacaoDashboard extends Component
 
                     if ($isWpp) {
                         $whatsappEnviados++;
-                        if (in_array($log->status, ['entregue', 'lido'], true) || (int) $log->aberturas_count > 0) {
+                        $wppLido = $log->status === 'lido'
+                            || (int) $log->aberturas_count > 0
+                            || $log->aberto_em !== null;
+                        $wppEntregueOuLido = $wppLido
+                            || $log->status === 'entregue'
+                            || !empty($log->entregue_em);
+
+                        if ($wppEntregueOuLido) {
                             $whatsappEntreguesLidos++;
+                        }
+                        if ($wppLido) {
+                            $whatsappLidos++;
                         }
                         if (isset($mapaDias[$diaKey])) {
                             $mapaDias[$diaKey]['whatsapp']++;
@@ -312,6 +325,10 @@ class ComunicacaoDashboard extends Component
 
                 if ($isWpp) {
                     $whatsappEnviados++;
+                    if ((int) $com->aberturas_count > 0 || $com->aberto_em !== null) {
+                        $whatsappEntreguesLidos++;
+                        $whatsappLidos++;
+                    }
                     if (isset($mapaDias[$diaKey])) {
                         $mapaDias[$diaKey]['whatsapp']++;
                     }
@@ -451,6 +468,8 @@ class ComunicacaoDashboard extends Component
                 'taxa_cliques_sobre_links' => $taxaCliquesSobreLinks,
                 'whatsapp_enviados'        => $whatsappEnviados,
                 'whatsapp_entregues_lidos' => $whatsappEntreguesLidos,
+                'whatsapp_lidos'           => $whatsappLidos,
+                'taxa_whatsapp_entrega'    => $whatsappEnviados > 0 ? round(($whatsappEntreguesLidos / $whatsappEnviados) * 100, 1) : 0,
                 'esteiras_ativas'          => collect($esteirasAtivasList)->where('status', true)->count(),
                 'automacoes_ativas'        => Schema::hasTable('automacoes') ? Automacao::where('status', true)->count() : 0,
             ],
