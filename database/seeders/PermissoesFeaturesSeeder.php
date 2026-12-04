@@ -65,7 +65,7 @@ class PermissoesFeaturesSeeder extends Seeder
             'comunicacao' => [
                 'dashboard'        => ['visualizar'],
                 'comunicados'      => ['listar', 'cadastrar', 'editar', 'excluir', 'detalhar', 'cancelar'],
-                'esteira_disparo'  => ['listar', 'visualizar', 'detalhar', 'excluir', 'reenviar', 'adiantar_processamento', 'pausar'],
+                'esteira_disparo'  => ['listar', 'visualizar', 'detalhar', 'excluir', 'reenviar', 'adiantar_processamento', 'pausar', 'criar, editar', 'status'],
                 'automacao'        => ['listar', 'status', 'detalhar', 'editar', 'criar', 'excluir'],
                 'templates'        => ['criar', 'editar', 'listar', 'excluir', 'status', 'visualizar', 'inspecionar'],
                 'laboratorio_suri' => ['acessar'],

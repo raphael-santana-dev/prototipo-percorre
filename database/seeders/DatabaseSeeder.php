@@ -38,9 +38,12 @@ class DatabaseSeeder extends Seeder
             ConteudoSeeder::class,
             // CentroCustoSeeder::class,
             // NaturezaSeeder::class,
+            PermissoesFeaturesSeeder::class,
             TarefasAclSeeder::class,
             FinanceiroPermissionsSeeder::class,
-            MenuPermissionsSeeder::class
+            MenuPermissionsSeeder::class,
+            VincularPermissoesDevSeeder::class,
+            AtivarNovasFeaturesSeeder::class,
         ]);
     }
 }

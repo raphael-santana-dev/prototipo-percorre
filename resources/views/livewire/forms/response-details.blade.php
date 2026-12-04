@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="p-4 sm:p-6 max-w-[1400px] mx-auto font-sans">
 
     <x-breadcrumb :items="[
@@ -21,13 +27,15 @@
                     Protocolo #{{ str_pad($resposta->id, 6, '0', STR_PAD_LEFT) }}
                 </span>
 
-                <button type="button"
-                        wire:click="baixarFichaRespostaPdf({{ $resposta->id }})"
-                        wire:loading.attr="disabled"
-                        class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none shadow-xs flex items-center gap-1.5">
-                    <i class="ph-bold ph-file-pdf text-sm"></i>
-                    <span>Ficha de Respostas (PDF)</span>
-                </button>
+                @if($pode('instituicao.formularios.exportar'))
+                    <button type="button"
+                            wire:click="baixarFichaRespostaPdf({{ $resposta->id }})"
+                            wire:loading.attr="disabled"
+                            class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none shadow-xs flex items-center gap-1.5">
+                        <i class="ph-bold ph-file-pdf text-sm"></i>
+                        <span>Ficha de Respostas (PDF)</span>
+                    </button>
+                @endif
             </div>
         </x-slot>
 
@@ -151,24 +159,26 @@
         </div>
 
         {{-- COLUNA LATERAL DIREITA: COMPROVANTE / FICHA PDF --}}
-        <div class="lg:col-span-1 space-y-4">
-            <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-5 space-y-4">
-                <div class="border-b border-gray-200 dark:border-gray-700 pb-3">
-                    <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Comprovante Oficial</h3>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Mesmo documento gerado ao final do preenchimento.</p>
+        @if($pode('instituicao.formularios.exportar'))
+            <div class="lg:col-span-1 space-y-4">
+                <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-5 space-y-4">
+                    <div class="border-b border-gray-200 dark:border-gray-700 pb-3">
+                        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Comprovante Oficial</h3>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Mesmo documento gerado ao final do preenchimento.</p>
+                    </div>
+
+                    <p class="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                        Exporte a ficha completa desta resposta em PDF (padrão A4 com protocolo, respostas e assinatura).
+                    </p>
+
+                    <button type="button"
+                            wire:click="baixarFichaRespostaPdf({{ $resposta->id }})"
+                            wire:loading.attr="disabled"
+                            class="w-full px-4 py-2 bg-purpura-600 hover:bg-purpura-700 text-white text-xs font-semibold rounded-md transition inline-flex items-center justify-center gap-1.5">
+                        <i class="ph ph-download-simple text-sm"></i> Baixar Ficha de Respostas (PDF)
+                    </button>
                 </div>
-
-                <p class="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
-                    Exporte a ficha completa desta resposta em PDF (padrão A4 com protocolo, respostas e assinatura).
-                </p>
-
-                <button type="button"
-                        wire:click="baixarFichaRespostaPdf({{ $resposta->id }})"
-                        wire:loading.attr="disabled"
-                        class="w-full px-4 py-2 bg-purpura-600 hover:bg-purpura-700 text-white text-xs font-semibold rounded-md transition inline-flex items-center justify-center gap-1.5">
-                    <i class="ph ph-download-simple text-sm"></i> Baixar Ficha de Respostas (PDF)
-                </button>
             </div>
-        </div>
+        @endif
     </div>
 </div>

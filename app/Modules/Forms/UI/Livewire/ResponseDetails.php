@@ -9,20 +9,35 @@ use App\Models\RespostaFormulario;
 use App\Models\Formulario;
 use App\Models\CampoFormulario;
 use App\Traits\WithFichaPdfDownload;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Ficha da Resposta')]
 class ResponseDetails extends Component
 {
-    use WithFichaPdfDownload;
+    use ValidaAcesso;
+    use WithFichaPdfDownload {
+        baixarFichaRespostaPdf as traitBaixarFichaRespostaPdf;
+    }
 
     public RespostaFormulario $resposta;
     public Formulario $formulario;
 
     public function mount($id)
     {
+        $this->autorizarTela('instituicao.formularios.respostas', 'ficha da resposta do formulário');
+
         $this->resposta = RespostaFormulario::findOrFail($id);
         $this->formulario = Formulario::findOrFail($this->resposta->formulario_id);
+    }
+
+    public function baixarFichaRespostaPdf(int $respostaId)
+    {
+        if (!$this->autorizarAcao('instituicao.formularios.exportar', 'baixar ficha de respostas em PDF')) {
+            return null;
+        }
+
+        return $this->traitBaixarFichaRespostaPdf($respostaId);
     }
 
     public function render()

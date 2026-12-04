@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -8,22 +14,28 @@
         :breadcrumbs="$breadcrumbs"
         :metricas="$metricas ?? null">
 
-        @if(feature('automacao.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('automacao.criar')))
-            <x-slot name="actions">
+        <x-slot name="actions">
+            @if($pode('comunicacao.templates.listar'))
                 <a href="{{ route('templates.index') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
                     Templates
                 </a>
+            @endif
+            @if($pode('comunicacao.esteira_disparo.listar'))
                 <a href="{{ route('esteiras.index') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
                     Esteiras de Disparo
                 </a>
+            @endif
+            @if($pode('comunicacao.esteira_disparo.criar'))
                 <a href="{{ route('esteiras.create') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
                     <i class="ph ph-plus"></i> Nova Esteira
                 </a>
+            @endif
+            @if($pode('comunicacao.automacao.criar'))
                 <a href="{{ route('automacoes.create') }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                     <i class="ph ph-plus"></i> Nova Automação
                 </a>
-            </x-slot>
-        @endif
+            @endif
+        </x-slot>
 
     </x-page-header>
 
@@ -97,10 +109,14 @@
                     @if($regra->template)
                         @php $canalTpl = $regra->canal_disparo ?? ($regra->template->canal ?? 'email'); @endphp
                         <div class="flex items-center gap-2">
-                            <button type="button" wire:click="previewTemplate({{ $regra->template_id }})" class="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 hover:text-purpura-600 transition max-w-xs">
-                                <i class="ph ph-eye text-gray-400 shrink-0"></i>
-                                <span class="truncate underline decoration-gray-300 underline-offset-2">{{ $regra->template->nome }}</span>
-                            </button>
+                            @if($pode('comunicacao.automacao.detalhar'))
+                                <button type="button" wire:click="previewTemplate({{ $regra->template_id }})" class="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 hover:text-purpura-600 transition max-w-xs">
+                                    <i class="ph ph-eye text-gray-400 shrink-0"></i>
+                                    <span class="truncate underline decoration-gray-300 underline-offset-2">{{ $regra->template->nome }}</span>
+                                </button>
+                            @else
+                                <span class="text-xs font-medium text-gray-700 dark:text-gray-200 truncate max-w-xs">{{ $regra->template->nome }}</span>
+                            @endif
 
                             <span class="px-1.5 py-0.5 text-[10px] font-medium uppercase rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
                                 {{ $canalTpl === 'whatsapp' ? 'WPP' : ($canalTpl === 'ambos' ? 'Ambos' : 'E-mail') }}
@@ -114,7 +130,7 @@
                 </td>
 
                 <td class="px-4 py-3 whitespace-nowrap text-center">
-                    @if(feature('automacao.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('automacao.editar')))
+                    @if($pode('comunicacao.automacao.status'))
                         <div class="inline-flex items-center gap-2">
                             <x-toggle :status="$regra->status" action="toggleStatus({{ $regra->id }})" />
                             <span class="text-[11px] font-medium {{ $regra->status ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
@@ -130,17 +146,17 @@
 
                 <td class="px-4 py-3 text-right whitespace-nowrap">
                     <div class="flex items-center justify-end gap-1">
-                        @if(feature('automacao.visualizar') && (auth()->user()->hasRole('dev') || auth()->user()->can('automacao.visualizar')))
+                        @if($pode('comunicacao.automacao.detalhar'))
                             <a href="{{ route('automacoes.show', $regra->id) }}" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Histórico de Disparos">
                                 <i class="text-base ph ph-chart-line-up"></i>
                             </a>
                         @endif
-                        @if(feature('automacao.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('automacao.editar')))
+                        @if($pode('comunicacao.automacao.editar'))
                             <a href="{{ route('automacoes.edit', $regra->id) }}" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Editar Regra">
                                 <i class="text-base ph ph-pencil-simple"></i>
                             </a>
                         @endif
-                        @if(feature('automacao.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('automacao.excluir')))
+                        @if($pode('comunicacao.automacao.excluir'))
                             <button wire:click="excluir({{ $regra->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir Regra" onclick="confirm('Excluir esta regra de automação permanentemente?') || event.stopImmediatePropagation()">
                                 <i class="text-base ph ph-trash"></i>
                             </button>

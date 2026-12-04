@@ -9,11 +9,14 @@ use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Comunicacao\Services\EmailParserService;
 use App\Models\StatusInscricao;
 use App\Helpers\BreadcrumbHelper;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Schema;
 
 class AutomacaoForm extends Component
 {
+    use ValidaAcesso;
+
     public ?int $automacaoId = null;
     public $nome = '';
     public $evento_gatilho = '';
@@ -75,6 +78,11 @@ class AutomacaoForm extends Component
 
     public function mount($id = null)
     {
+        $this->autorizarTela(
+            $id ? 'comunicacao.automacao.editar' : 'comunicacao.automacao.criar',
+            $id ? 'edição de automação' : 'criação de automação'
+        );
+
         $this->eventosDisponiveis['inscricao.primeiro_contato'] = 'Inscrição: 1º Contato Manual (Botão na Listagem de Inscrições)';
         $this->eventosDisponiveis['inscricao.continuidade']     = 'Inscrição: Mensagem de Continuidade / Retomada (Botão na Listagem)';
         $this->eventosDisponiveis['inscricao.criada']           = 'Inscrição: Novo Cadastro Manual (Link de Retomada)';
@@ -260,6 +268,11 @@ class AutomacaoForm extends Component
 
     public function salvar()
     {
+        $chave = $this->automacaoId ? 'comunicacao.automacao.editar' : 'comunicacao.automacao.criar';
+        if (!$this->autorizarAcao($chave, $this->automacaoId ? 'atualizar regra de automação' : 'criar regra de automação')) {
+            return null;
+        }
+
         $regras = [
             'nome'           => 'required|string|min:3|max:255',
             'evento_gatilho' => 'required|string',
@@ -310,13 +323,22 @@ class AutomacaoForm extends Component
             $template->update(['configuracoes_suri' => $cfgSuri]);
         }
 
+        $statusFinal = (bool) $this->status;
+        if ($this->automacaoId) {
+            $podeStatus = feature('comunicacao.automacao.status')
+                && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicacao.automacao.status'));
+            if (!$podeStatus) {
+                $statusFinal = (bool) Automacao::findOrFail($this->automacaoId)->status;
+            }
+        }
+
         $dados = [
             'nome'           => $this->nome,
             'evento_gatilho' => $this->evento_gatilho,
             'canal_disparo'  => $this->canal_disparo,
             'template_id'    => $this->template_id,
             'tipo_acao'      => $this->tipo_acao,
-            'status'         => (bool) $this->status,
+            'status'         => $statusFinal,
         ];
 
         if (Schema::hasColumn('automacoes', 'parametro_dias')) {

@@ -10,12 +10,13 @@ use App\Modules\ACL\Domain\Models\Permission;
 use App\Helpers\BreadcrumbHelper;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Permissões da Role - Administrativo')]
 class RolePermissionManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public int $roleId;
     public string $roleName;
@@ -29,8 +30,7 @@ class RolePermissionManager extends Component
 
     public function mount(int $roleId)
     {
-        //abort_if(!feature('acl.role.permissoes'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('acl.role.permissoes'), 403);
+        $this->autorizarTela('administracao.perfis.editar', 'permissões do perfil de acesso');
 
         $role = Role::findOrFail($roleId);
         $this->roleId = $role->id;
@@ -72,8 +72,9 @@ class RolePermissionManager extends Component
 
     public function updatedSelectedPermissions()
     {
-        //abort_if(!feature('acl.role.permissoes'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('acl.role.permissoes'), 403);
+        if (!$this->autorizarAcao('administracao.perfis.editar', 'alterar permissões do perfil')) {
+            return;
+        }
 
         $role = Role::findOrFail($this->roleId);
         $role->syncPermissions($this->selectedPermissions);

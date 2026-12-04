@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative" x-data="{ abaAtiva: @entangle('abaAtiva') }">
     
     <x-page-header 
@@ -119,9 +125,11 @@
                         </span>
                     </td>
                     <td class="px-4 py-2.5 text-right whitespace-nowrap">
-                        <button wire:click="abrirDossie({{ $inscricao->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Abrir">
-                            <i class="text-xl ph-bold ph-folder-open"></i>
-                        </button>
+                        @if($pode('inscricao.inscritos.validar_docs'))
+                            <button wire:click="abrirDossie({{ $inscricao->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Abrir">
+                                <i class="text-xl ph-bold ph-folder-open"></i>
+                            </button>
+                        @endif
                     </td>
                 </tr>
             @empty
@@ -133,7 +141,9 @@
                     <div class="flex flex-col p-4 bg-white border border-gray-100 shadow-sm rounded-xl hover:shadow-md transition-shadow">
                         <div class="flex justify-between mb-2">
                             <span class="text-xs font-medium text-gray-500">#{{ $inscricao->id }}</span>
-                            <button wire:click="abrirDossie({{ $inscricao->id }})" class="text-purpura-600 hover:text-purpura-800"><i class="text-xl ph-bold ph-folder-open"></i></button>
+                            @if($pode('inscricao.inscritos.validar_docs'))
+                                <button wire:click="abrirDossie({{ $inscricao->id }})" class="text-purpura-600 hover:text-purpura-800"><i class="text-xl ph-bold ph-folder-open"></i></button>
+                            @endif
                         </div>
                         <h4 class="text-sm font-bold text-gray-900 truncate">{{ $inscricao->nome }}</h4>
                         <p class="text-xs text-gray-500 truncate mb-3"><i class="ph-fill ph-graduation-cap"></i> {{ $inscricao->curso->nome ?? 'N/A' }}</p>
@@ -178,9 +188,11 @@
                         </span>
                     </td>
                     <td class="px-4 py-2.5 text-right whitespace-nowrap">
-                        <button wire:click="abrirDossie({{ $doc->inscricao_id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-indigo-500 hover:bg-indigo-50 dark:hover:bg-gray-600" title="Analisar Documento">
-                            <i class="text-xl ph-bold ph-folder-open"></i>
-                        </button>
+                        @if($pode('inscricao.inscritos.validar_docs'))
+                            <button wire:click="abrirDossie({{ $doc->inscricao_id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-indigo-500 hover:bg-indigo-50 dark:hover:bg-gray-600" title="Analisar Documento">
+                                <i class="text-xl ph-bold ph-folder-open"></i>
+                            </button>
+                        @endif
                     </td>
                 </tr>
             @empty
@@ -203,9 +215,11 @@
                             </h3>
                             <p class="text-xs text-gray-500 font-medium mt-0.5">{{ $inscricaoSelecionada->nome }} • CPF: {{ $inscricaoSelecionada->cpf }}</p>
                         </div>
-                        <button type="button" wire:click="showContactInfo({{ $inscricaoSelecionada->id }})" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg transition" title="Ver Contatos do Aluno">
-                            <i class="ph-bold ph-address-book text-xl"></i>
-                        </button>
+                        @if($pode('inscricao.inscritos.visualizar'))
+                            <button type="button" wire:click="showContactInfo({{ $inscricaoSelecionada->id }})" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg transition" title="Ver Contatos do Aluno">
+                                <i class="ph-bold ph-address-book text-xl"></i>
+                            </button>
+                        @endif
                     </div>
                     <button wire:click="$set('modalDossieAberto', false)" class="text-gray-400 hover:text-red-500 transition"><i class="ph-bold ph-x text-2xl"></i></button>
                 </div>
@@ -275,7 +289,7 @@
                                         </div>
                                     @endif
 
-                                    @if(!in_array($status, ['valido_ia', 'aprovado_manual', 'reprovado_manual']))
+                                    @if(!in_array($status, ['valido_ia', 'aprovado_manual', 'reprovado_manual']) && $pode('inscricao.inscritos.validar_docs'))
                                         <div x-data="{ subAcao: '' }" class="w-full mt-3 border-t border-gray-100 pt-3">
                                             
                                             <div class="flex gap-2" x-show="subAcao === ''">

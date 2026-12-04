@@ -9,16 +9,22 @@ use App\Modules\Comunicacao\Domain\Models\EsteiraEtapa;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Comunicacao\Services\EsteiraComunicacaoService;
 use App\Modules\Comunicacao\Services\EmailParserService;
+use App\Modules\Comunicacao\Services\EmailTrackingService;
 use App\Models\Ciclo;
 use App\Models\Formulario;
+use App\Models\FormularioFase;
 use App\Models\StatusInscricao;
 use App\Models\Curso;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Models\CampoFormulario;
+use App\Traits\ValidaAcesso;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class EsteiraForm extends Component
 {
+    use ValidaAcesso;
+
     public ?int $esteiraId = null;
     public string $nome = '';
     public string $descricao = '';
@@ -54,6 +60,11 @@ class EsteiraForm extends Component
 
     public function mount($id = null)
     {
+        $this->autorizarTela(
+            $id ? 'comunicacao.esteira_disparo.editar' : 'comunicacao.esteira_disparo.criar',
+            $id ? 'edição de esteira de disparo' : 'criação de esteira de disparo'
+        );
+
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
             ['label' => 'Esteiras de Disparo', 'url' => route('esteiras.index')],
@@ -61,30 +72,30 @@ class EsteiraForm extends Component
         ];
 
         if ($id) {
-            $esteira = EsteiraComunicacao::with('etapas.template')->findOrFail($id);
-            $this->esteiraId = $esteira->id;
-            $this->nome = $esteira->nome;
-            $this->descricao = $esteira->descricao ?? '';
-            $this->status = (bool) $esteira->status;
-            $this->publico_alvo = $esteira->publico_alvo;
-            $this->ciclo_id = $esteira->ciclo_id ?? '';
+            $esteira = EsteiraComunicacao::with(['etapas' => fn($q) => $q->orderBy('ordem'), 'etapas.template'])->findOrFail($id);
+            $this->esteiraId     = $esteira->id;
+            $this->nome          = $esteira->nome;
+            $this->descricao     = $esteira->descricao ?? '';
+            $this->status        = (bool) $esteira->status;
+            $this->publico_alvo  = $esteira->publico_alvo;
+            $this->ciclo_id      = $esteira->ciclo_id ?? '';
             $this->formulario_id = $esteira->formulario_id ?? '';
 
             $cond = is_array($esteira->condicoes) ? $esteira->condicoes : [];
-            $this->status_ids = array_values(array_map('strval', $cond['status_ids'] ?? []));
-            $this->unidades_ids = array_values(array_map('strval', $cond['unidades_ids'] ?? []));
-            $this->cursos_ids = array_values(array_map('strval', $cond['cursos_ids'] ?? []));
-            $this->turnos_ids = array_values(array_map('strval', $cond['turnos_ids'] ?? []));
+            $this->status_ids              = array_values(array_map('strval', $cond['status_ids'] ?? []));
+            $this->unidades_ids            = array_values(array_map('strval', $cond['unidades_ids'] ?? []));
+            $this->cursos_ids              = array_values(array_map('strval', $cond['cursos_ids'] ?? []));
+            $this->turnos_ids              = array_values(array_map('strval', $cond['turnos_ids'] ?? []));
             $this->progresso_preenchimento = $cond['progresso_preenchimento'] ?? 'todos';
-            $this->regras_dinamicas = $cond['regras_dinamicas'] ?? [];
-            $this->emails_manuais_texto = implode("\n", $cond['emails_manuais'] ?? []);
+            $this->regras_dinamicas        = $cond['regras_dinamicas'] ?? [];
+            $this->emails_manuais_texto    = implode("\n", $cond['emails_manuais'] ?? []);
 
             $saida = is_array($esteira->condicao_saida) ? $esteira->condicao_saida : [];
             $this->sair_ao_concluir_formulario = (bool) ($saida['sair_ao_concluir_formulario'] ?? false);
-            $this->status_saida_ids = array_values(array_map('strval', $saida['status_saida_ids'] ?? []));
+            $this->status_saida_ids            = array_values(array_map('strval', $saida['status_saida_ids'] ?? []));
 
             $this->revalidar_condicoes_no_envio = (bool) $esteira->revalidar_condicoes_no_envio;
-            $this->apenas_horario_comercial = (bool) $esteira->apenas_horario_comercial;
+            $this->apenas_horario_comercial     = (bool) $esteira->apenas_horario_comercial;
 
             foreach ($esteira->etapas as $et) {
                 $condEtapa = is_array($et->condicoes_etapa) ? $et->condicoes_etapa : [];
@@ -98,7 +109,11 @@ class EsteiraForm extends Component
                     'data_disparo'                => $et->data_disparo ? $et->data_disparo->format('Y-m-d\TH:i') : '',
                     'atraso_valor'                => $et->atraso_valor ?? 7,
                     'atraso_unidade'              => $et->atraso_unidade ?? 'dias',
+                    'fase_referencia'             => (string) ($condEtapa['fase_referencia'] ?? ''),
                     'filtro_engajamento_anterior' => $et->filtro_engajamento_anterior ?? 'todos',
+                    'filtro_link_alvo'            => (string) ($condEtapa['filtro_link_alvo'] ?? ''),
+                    'filtro_link_texto'           => (string) ($condEtapa['filtro_link_texto'] ?? ''),
+                    'filtro_link_custom'          => (string) ($condEtapa['filtro_link_custom'] ?? ''),
                     'variaveis_map'               => $condEtapa['variaveis_map'] ?? $this->extrairMapaPadraoDoTemplate($et->template),
                 ];
             }
@@ -113,13 +128,133 @@ class EsteiraForm extends Component
 
     public function updatedPublicoAlvo(): void
     {
+        $tiposApenasInscricaoForm = ['apos_inscricao', 'inscricao_incompleta', 'apos_liberacao_fase', 'antes_inicio_fase'];
+
         if (!in_array($this->publico_alvo, ['inscricoes', 'formulario_publico'], true)) {
             foreach ($this->etapas as $idx => $et) {
-                if (($et['tipo_agendamento'] ?? '') === 'apos_inscricao') {
+                if (in_array($et['tipo_agendamento'] ?? '', $tiposApenasInscricaoForm, true)) {
                     $this->etapas[$idx]['tipo_agendamento'] = 'data_fixa';
+                    $this->etapas[$idx]['fase_referencia']  = '';
                 }
             }
         }
+    }
+
+    public function updatedCicloId(): void
+    {
+        foreach ($this->etapas as $idx => $et) {
+            $this->etapas[$idx]['fase_referencia'] = '';
+        }
+    }
+
+    public function updatedFormularioId(): void
+    {
+        foreach ($this->etapas as $idx => $et) {
+            $this->etapas[$idx]['fase_referencia'] = '';
+        }
+    }
+
+    #[Computed]
+    public function fasesEtapasReferencia(): array
+    {
+        $fasesForm  = [];
+        $etapasData = [];
+
+        if ($this->publico_alvo === 'formulario_publico' && !empty($this->formulario_id)) {
+            $fasesDb = FormularioFase::where('formulario_id', $this->formulario_id)
+                ->orderBy('data_liberacao')
+                ->get();
+
+            foreach ($fasesDb as $f) {
+                $dt = $f->data_liberacao ? $f->data_liberacao->format('d/m/Y H:i') : 'Sem data';
+                $fasesForm["fase:{$f->id}"] = "{$f->nome} (Libera em {$dt})";
+            }
+
+            return [
+                'fases_formulario' => $fasesForm,
+                'datas_ciclo'      => [],
+            ];
+        }
+
+        $ciclosRef = !empty($this->ciclo_id)
+            ? Ciclo::with(['fases' => fn($q) => $q->orderBy('data_liberacao')])->where('id', $this->ciclo_id)->get()
+            : Ciclo::with(['fases' => fn($q) => $q->orderBy('data_liberacao')])->where('status', true)->orderByDesc('id')->get();
+
+        $multiplos = $ciclosRef->count() > 1;
+
+        foreach ($ciclosRef as $ciclo) {
+            $prefixo = $multiplos ? "[{$ciclo->nome}] " : '';
+
+            foreach ($ciclo->fases as $f) {
+                $dt = $f->data_liberacao ? $f->data_liberacao->format('d/m/Y H:i') : 'Sem data';
+                $fasesForm["fase:{$f->id}"] = "{$prefixo}{$f->nome} (Libera em {$dt})";
+            }
+
+            $datasMetricas = is_string($ciclo->datas_metricas)
+                ? (json_decode($ciclo->datas_metricas, true) ?: [])
+                : (is_array($ciclo->datas_metricas) ? $ciclo->datas_metricas : []);
+
+            foreach ($datasMetricas as $idxDm => $dm) {
+                if (empty($dm['data_inicio'])) {
+                    continue;
+                }
+                $dmId   = (string) ($dm['id'] ?? $idxDm);
+                $dtIni  = Carbon::parse($dm['data_inicio'])->format('d/m/Y H:i');
+                $nomeDm = trim((string) ($dm['nome'] ?? 'Etapa ' . ($idxDm + 1)));
+                $etapasData["metrica:{$ciclo->id}:{$dmId}"] = "{$prefixo}{$nomeDm} (Início em {$dtIni})";
+            }
+        }
+
+        return [
+            'fases_formulario' => $fasesForm,
+            'datas_ciclo'      => $etapasData,
+        ];
+    }
+
+    public function setCanalEtapa(int $index, string $novoCanal): void
+    {
+        if (!isset($this->etapas[$index]) || !in_array($novoCanal, ['email', 'whatsapp', 'ambos'], true)) {
+            return;
+        }
+
+        $this->etapas[$index]['canal_disparo'] = $novoCanal;
+        $tplId = $this->etapas[$index]['template_id'] ?? '';
+
+        if (!empty($tplId)) {
+            $tpl = EmailTemplate::find($tplId);
+            $canalTpl = $tpl->canal ?? 'email';
+            $compativel = match ($novoCanal) {
+                'email'    => in_array($canalTpl, ['email', 'ambos'], true),
+                'whatsapp' => in_array($canalTpl, ['whatsapp', 'ambos'], true),
+                'ambos'    => $canalTpl === 'ambos',
+                default    => false,
+            };
+
+            if (!$compativel) {
+                $this->etapas[$index]['template_id']   = '';
+                $this->etapas[$index]['variaveis_map'] = [];
+
+                if (isset($this->etapas[$index + 1])) {
+                    $this->etapas[$index + 1]['filtro_link_alvo']   = '';
+                    $this->etapas[$index + 1]['filtro_link_texto']  = '';
+                    $this->etapas[$index + 1]['filtro_link_custom'] = '';
+                }
+            }
+        }
+    }
+
+    public function obterLinksDaEtapaAnterior(int $index): array
+    {
+        if ($index <= 0 || !isset($this->etapas[$index - 1])) {
+            return [];
+        }
+
+        $tplIdAnterior = $this->etapas[$index - 1]['template_id'] ?? null;
+        if (empty($tplIdAnterior)) {
+            return [];
+        }
+
+        return EmailTrackingService::extrairLinksDoTemplate(EmailTemplate::find($tplIdAnterior));
     }
 
     private function extrairMapaPadraoDoTemplate(?EmailTemplate $tpl): array
@@ -138,11 +273,73 @@ class EsteiraForm extends Component
 
     public function updatedEtapas($value, $key): void
     {
-        // Quando o usuário troca o template_id de uma etapa (ex: etapas.0.template_id), carrega as variáveis dele
+        // 1. Troca de template
         if (preg_match('/^(\d+)\.template_id$/', (string) $key, $m)) {
             $idx = (int) $m[1];
             $tpl = $value ? EmailTemplate::find($value) : null;
             $this->etapas[$idx]['variaveis_map'] = $this->extrairMapaPadraoDoTemplate($tpl);
+
+            if (isset($this->etapas[$idx + 1])) {
+                $this->etapas[$idx + 1]['filtro_link_alvo']   = '';
+                $this->etapas[$idx + 1]['filtro_link_texto']  = '';
+                $this->etapas[$idx + 1]['filtro_link_custom'] = '';
+            }
+            return;
+        }
+
+        // 2. Troca de tipo de agendamento
+        if (preg_match('/^(\d+)\.tipo_agendamento$/', (string) $key, $m)) {
+            $idx  = (int) $m[1];
+            $tipo = (string) $value;
+
+            if (in_array($tipo, ['inscricao_incompleta', 'apos_liberacao_fase'], true)) {
+                $this->etapas[$idx]['atraso_valor']   = $tipo === 'inscricao_incompleta' ? 24 : 0;
+                $this->etapas[$idx]['atraso_unidade'] = 'horas';
+            } elseif (in_array($tipo, ['antes_inicio_ciclo', 'apos_fim_ciclo', 'apos_fim_matricula', 'antes_inicio_fase'], true)) {
+                if (empty($this->etapas[$idx]['atraso_valor']) || (int) $this->etapas[$idx]['atraso_valor'] < 1) {
+                    $this->etapas[$idx]['atraso_valor'] = 1;
+                }
+                if (empty($this->etapas[$idx]['atraso_unidade'])) {
+                    $this->etapas[$idx]['atraso_unidade'] = 'dias';
+                }
+            }
+
+            if (!in_array($tipo, ['apos_liberacao_fase', 'antes_inicio_fase'], true)) {
+                $this->etapas[$idx]['fase_referencia'] = '';
+            }
+            return;
+        }
+
+        // 3. Troca de filtro de engajamento
+        if (preg_match('/^(\d+)\.filtro_engajamento_anterior$/', (string) $key, $m)) {
+            $idx = (int) $m[1];
+            if (!in_array((string) $value, ['clicou', 'nao_clicou'], true)) {
+                $this->etapas[$idx]['filtro_link_alvo']   = '';
+                $this->etapas[$idx]['filtro_link_texto']  = '';
+                $this->etapas[$idx]['filtro_link_custom'] = '';
+            }
+            return;
+        }
+
+        // 4. Troca do link específico monitorado
+        if (preg_match('/^(\d+)\.filtro_link_alvo$/', (string) $key, $m)) {
+            $idx       = (int) $m[1];
+            $valorAlvo = (string) $value;
+
+            if ($valorAlvo !== '__custom__') {
+                $this->etapas[$idx]['filtro_link_custom'] = '';
+            }
+
+            $textoEncontrado = '';
+            if ($valorAlvo !== '' && $valorAlvo !== '__custom__') {
+                foreach ($this->obterLinksDaEtapaAnterior($idx) as $lk) {
+                    if ($lk['chave'] === $valorAlvo) {
+                        $textoEncontrado = $lk['texto'];
+                        break;
+                    }
+                }
+            }
+            $this->etapas[$idx]['filtro_link_texto'] = $textoEncontrado;
         }
     }
 
@@ -251,7 +448,7 @@ class EsteiraForm extends Component
         $num = count($this->etapas) + 1;
         $this->etapas[] = [
             'id'                          => null,
-            'nome'                        => "Etapa {$num} - " . ($num === 1 ? '1º Disparo' : 'Follow-up / Lembrete'),
+            'nome'                        => $num === 1 ? '1ª Mensagem (Boas-vindas / Aviso)' : "{$num}ª Mensagem (Lembrete)",
             'template_id'                 => '',
             'canal_disparo'               => 'email',
             'tipo_acao'                   => 'enviar_email',
@@ -259,7 +456,11 @@ class EsteiraForm extends Component
             'data_disparo'                => now()->addHours(1)->format('Y-m-d\TH:i'),
             'atraso_valor'                => 7,
             'atraso_unidade'              => 'dias',
+            'fase_referencia'             => '',
             'filtro_engajamento_anterior' => $num === 1 ? 'todos' : 'nao_clicou',
+            'filtro_link_alvo'            => '',
+            'filtro_link_texto'           => '',
+            'filtro_link_custom'          => '',
             'variaveis_map'               => [],
         ];
     }
@@ -267,7 +468,7 @@ class EsteiraForm extends Component
     public function removerEtapa(int $index): void
     {
         if (count($this->etapas) <= 1) {
-            $this->dispatch('erro', msg: 'A esteira precisa ter pelo menos 1 etapa de disparo.');
+            $this->dispatch('erro', msg: 'A sequência precisa ter pelo menos 1 mensagem.');
             return;
         }
         unset($this->etapas[$index]);
@@ -327,6 +528,17 @@ class EsteiraForm extends Component
             ],
         ]);
 
+        $etapasMemoria = collect($this->etapas)->map(function (array $et, int $idx) {
+            $etapaObj = new EsteiraEtapa();
+            $etapaObj->ordem         = $idx + 1;
+            $etapaObj->canal_disparo = !empty($et['canal_disparo']) ? (string) $et['canal_disparo'] : 'email';
+            $etapaObj->template_id   = !empty($et['template_id']) ? (int) $et['template_id'] : null;
+
+            return $etapaObj;
+        });
+
+        $temp->setRelation('etapas', $etapasMemoria);
+
         return EsteiraComunicacaoService::contarPublicoElegivel($temp);
     }
 
@@ -347,6 +559,10 @@ class EsteiraForm extends Component
 
     public function previewTemplate(int $templateId): void
     {
+        if (!$this->autorizarAcao('comunicacao.esteira_disparo.visualizar', 'pré-visualizar template da etapa')) {
+            return;
+        }
+
         $template = EmailTemplate::find($templateId);
         if (!$template) {
             $this->dispatch('erro', msg: 'Template não encontrado.');
@@ -368,36 +584,75 @@ class EsteiraForm extends Component
 
     public function salvar()
     {
+        $chave = $this->esteiraId ? 'comunicacao.esteira_disparo.editar' : 'comunicacao.esteira_disparo.criar';
+        if (!$this->autorizarAcao($chave, $this->esteiraId ? 'atualizar esteira de disparo' : 'criar esteira de disparo')) {
+            return null;
+        }
+
         $this->validate([
             'nome'                      => 'required|string|min:3|max:255',
             'publico_alvo'              => 'required|in:inscricoes,formulario_publico,estudantes,usuarios,lista_manual',
             'etapas'                    => 'required|array|min:1',
             'etapas.*.nome'             => 'required|string|max:255',
             'etapas.*.template_id'      => 'required|exists:email_templates,id',
-            'etapas.*.tipo_agendamento' => 'required|in:data_fixa,apos_etapa_anterior,apos_inscricao,imediato',
+            'etapas.*.tipo_agendamento' => 'required|in:data_fixa,apos_etapa_anterior,apos_inscricao,imediato,inscricao_incompleta,apos_liberacao_fase,inicio_periodo_matricula,fim_periodo_matricula,antes_inicio_ciclo,apos_fim_ciclo,apos_fim_matricula,antes_inicio_fase',
         ], [
-            'nome.required'                 => 'Informe o nome da esteira de comunicação.',
-            'etapas.*.nome.required'        => 'Informe o título de cada etapa.',
-            'etapas.*.template_id.required' => 'Selecione o template em todas as etapas.',
+            'nome.required'                 => 'Informe o nome da sequência de comunicação.',
+            'etapas.*.nome.required'        => 'Informe o título de cada mensagem.',
+            'etapas.*.template_id.required' => 'Escolha um modelo em todas as mensagens.',
         ]);
 
+        $tiposAtrasoObrigatorio = [
+            'apos_etapa_anterior',
+            'apos_inscricao',
+            'antes_inicio_ciclo',
+            'apos_fim_ciclo',
+            'apos_fim_matricula',
+            'antes_inicio_fase',
+        ];
+
+        $tiposAtrasoOpcional = [
+            'inscricao_incompleta',
+            'apos_liberacao_fase',
+        ];
+
         foreach ($this->etapas as $idx => $et) {
-            if ($et['tipo_agendamento'] === 'data_fixa' && empty($et['data_disparo'])) {
-                $this->addError("etapas.{$idx}.data_disparo", 'Informe a data e hora do disparo desta etapa.');
+            $tipoAg = $et['tipo_agendamento'] ?? 'data_fixa';
+
+            if ($tipoAg === 'data_fixa' && empty($et['data_disparo'])) {
+                $this->addError("etapas.{$idx}.data_disparo", 'Informe a data e hora do envio desta mensagem.');
                 return;
             }
-            if (in_array($et['tipo_agendamento'], ['apos_etapa_anterior', 'apos_inscricao'], true) && (empty($et['atraso_valor']) || (int) $et['atraso_valor'] < 1)) {
-                $this->addError("etapas.{$idx}.atraso_valor", 'Informe um intervalo válido (mínimo 1).');
+            if (in_array($tipoAg, $tiposAtrasoObrigatorio, true) && (empty($et['atraso_valor']) || (int) $et['atraso_valor'] < 1)) {
+                $this->addError("etapas.{$idx}.atraso_valor", 'Informe um tempo válido (mínimo 1).');
+                return;
+            }
+            if (in_array($tipoAg, $tiposAtrasoOpcional, true) && ((int) ($et['atraso_valor'] ?? 0) < 0)) {
+                $this->addError("etapas.{$idx}.atraso_valor", 'O tempo não pode ser negativo (use 0 para envio imediato).');
+                return;
+            }
+            if ($tipoAg === 'antes_inicio_fase' && empty($et['fase_referencia'])) {
+                $this->addError("etapas.{$idx}.fase_referencia", 'Escolha qual fase ou etapa do ciclo será usada como referência.');
                 return;
             }
 
-            $numEtapa = $idx + 1;
+            if (
+                $idx > 0
+                && in_array($et['filtro_engajamento_anterior'] ?? 'todos', ['clicou', 'nao_clicou'], true)
+                && ($et['filtro_link_alvo'] ?? '') === '__custom__'
+                && trim((string) ($et['filtro_link_custom'] ?? '')) === ''
+            ) {
+                $this->addError("etapas.{$idx}.filtro_link_custom", 'Informe a URL ou o texto do botão para monitorar.');
+                return;
+            }
+
+            $numEtapa   = $idx + 1;
             $canalEtapa = $et['canal_disparo'] ?? 'email';
-            $tpl = EmailTemplate::find($et['template_id']);
+            $tpl        = EmailTemplate::find($et['template_id']);
 
             if ($tpl) {
                 if (!($tpl->status ?? true)) {
-                    $this->addError("etapas.{$idx}.template_id", "Etapa #{$numEtapa}: O template '{$tpl->nome}' está inativo.");
+                    $this->addError("etapas.{$idx}.template_id", "Mensagem #{$numEtapa}: O modelo '{$tpl->nome}' está inativo.");
                     return;
                 }
 
@@ -410,22 +665,33 @@ class EsteiraForm extends Component
                 };
 
                 if (!$compativel) {
-                    $this->addError("etapas.{$idx}.template_id", "Etapa #{$numEtapa}: O template '{$tpl->nome}' ({$canalTpl}) não é compatível com o disparo '{$canalEtapa}'.");
+                    $this->addError("etapas.{$idx}.template_id", "Mensagem #{$numEtapa}: O modelo '{$tpl->nome}' ({$canalTpl}) não é compatível com o canal '{$canalEtapa}'.");
                     return;
                 }
 
                 if (in_array($canalEtapa, ['whatsapp', 'ambos'], true) && empty($tpl->suri_template_id)) {
-                    $this->addError("etapas.{$idx}.template_id", "Etapa #{$numEtapa}: O template '{$tpl->nome}' não está sincronizado na Suri.");
+                    $this->addError("etapas.{$idx}.template_id", "Mensagem #{$numEtapa}: O modelo '{$tpl->nome}' ainda não está sincronizado na Suri.");
                     return;
                 }
             }
         }
 
-        DB::transaction(function () {
+        $statusFinal = (bool) $this->status;
+        if ($this->esteiraId) {
+            $podePausar = feature('comunicacao.esteira_disparo.pausar')
+                && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicacao.esteira_disparo.pausar'));
+            if (!$podePausar) {
+                $statusFinal = (bool) EsteiraComunicacao::findOrFail($this->esteiraId)->status;
+            }
+        }
+
+        $tiposComAtraso = array_merge($tiposAtrasoObrigatorio, $tiposAtrasoOpcional);
+
+        DB::transaction(function () use ($statusFinal, $tiposComAtraso) {
             $dadosEsteira = [
                 'nome'                         => $this->nome,
                 'descricao'                    => $this->descricao,
-                'status'                       => $this->status,
+                'status'                       => $statusFinal,
                 'publico_alvo'                 => $this->publico_alvo,
                 'ciclo_id'                     => $this->publico_alvo === 'inscricoes' ? ($this->ciclo_id ?: null) : null,
                 'formulario_id'                => $this->publico_alvo === 'formulario_publico' ? ($this->formulario_id ?: null) : null,
@@ -449,6 +715,12 @@ class EsteiraForm extends Component
 
             $idsMantidos = [];
             foreach ($this->etapas as $idx => $et) {
+                $tipoAgFinal = ($idx === 0 && $et['tipo_agendamento'] === 'apos_etapa_anterior')
+                    ? 'data_fixa'
+                    : $et['tipo_agendamento'];
+
+                $usaFiltroClique = $idx > 0 && in_array($et['filtro_engajamento_anterior'] ?? 'todos', ['clicou', 'nao_clicou'], true);
+
                 $dadosEtapa = [
                     'esteira_id'                  => $esteira->id,
                     'ordem'                       => $idx + 1,
@@ -456,13 +728,21 @@ class EsteiraForm extends Component
                     'template_id'                 => (int) $et['template_id'],
                     'canal_disparo'               => $et['canal_disparo'] ?? 'email',
                     'tipo_acao'                   => $et['tipo_acao'] ?? 'enviar_email',
-                    'tipo_agendamento'            => ($idx === 0 && $et['tipo_agendamento'] === 'apos_etapa_anterior') ? 'data_fixa' : $et['tipo_agendamento'],
-                    'data_disparo'                => $et['tipo_agendamento'] === 'data_fixa' ? $et['data_disparo'] : null,
-                    'atraso_valor'                => in_array($et['tipo_agendamento'], ['apos_etapa_anterior', 'apos_inscricao'], true) ? (int) $et['atraso_valor'] : null,
+                    'tipo_agendamento'            => $tipoAgFinal,
+                    'data_disparo'                => $tipoAgFinal === 'data_fixa' ? $et['data_disparo'] : null,
+                    'atraso_valor'                => in_array($tipoAgFinal, $tiposComAtraso, true) ? (int) ($et['atraso_valor'] ?? 0) : null,
                     'atraso_unidade'              => $et['atraso_unidade'] ?? 'dias',
                     'filtro_engajamento_anterior' => $idx === 0 ? 'todos' : ($et['filtro_engajamento_anterior'] ?? 'todos'),
                     'condicoes_etapa'             => [
-                        'variaveis_map' => $et['variaveis_map'] ?? [],
+                        'variaveis_map'      => $et['variaveis_map'] ?? [],
+                        'fase_referencia'    => in_array($tipoAgFinal, ['apos_liberacao_fase', 'antes_inicio_fase'], true)
+                            ? trim((string) ($et['fase_referencia'] ?? ''))
+                            : '',
+                        'filtro_link_alvo'   => $usaFiltroClique ? trim((string) ($et['filtro_link_alvo'] ?? '')) : '',
+                        'filtro_link_texto'  => $usaFiltroClique ? trim((string) ($et['filtro_link_texto'] ?? '')) : '',
+                        'filtro_link_custom' => ($usaFiltroClique && ($et['filtro_link_alvo'] ?? '') === '__custom__')
+                            ? trim((string) ($et['filtro_link_custom'] ?? ''))
+                            : '',
                     ],
                 ];
 
@@ -482,14 +762,14 @@ class EsteiraForm extends Component
             EsteiraEtapa::where('esteira_id', $esteira->id)->whereNotIn('id', $idsMantidos)->delete();
         });
 
-        $this->dispatch('sucesso', msg: 'Esteira de disparos configurada e agendada com sucesso!');
+        $this->dispatch('sucesso', msg: 'Sequência de mensagens configurada e agendada com sucesso!');
         return redirect()->route('esteiras.index');
     }
 
     public function render()
     {
         return view('livewire.comunicacao.automacao.esteira-form', [
-            'templates' => EmailTemplate::ativos()->orderBy('nome')->get(),
+            'templates'        => EmailTemplate::ativos()->orderBy('nome')->get(),
             'colunasBanco'     => EmailParserService::getColunasBancoDisponiveis(),
             'ciclos'           => Ciclo::orderBy('id', 'desc')->get(),
             'formularios'      => Formulario::orderBy('id', 'desc')->get(),
@@ -497,7 +777,7 @@ class EsteiraForm extends Component
             'unidadesDb'       => Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->get(),
             'cursosDb'         => Curso::with(['unidades', 'turnosVinculados'])->whereIn('status', ['Ativo', '1', true])->orderBy('nome')->get(),
         ])->layout('components.layouts.app', [
-            'title' => $this->esteiraId ? 'Editar Esteira de Disparos' : 'Nova Esteira de Disparos'
+            'title' => $this->esteiraId ? 'Editar Sequência de Mensagens' : 'Nova Sequência de Mensagens',
         ]);
     }
 }

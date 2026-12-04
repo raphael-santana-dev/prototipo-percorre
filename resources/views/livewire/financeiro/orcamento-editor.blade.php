@@ -92,6 +92,10 @@
     </style>
 
     @php
+        $u = auth()->user();
+        $isDev = $u?->hasRole('dev') ?? false;
+        $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+
         $mesesConfig = [
             'jan' => 'Janeiro', 'fev' => 'Fevereiro', 'mar' => 'Março', 'abr' => 'Abril',
             'mai' => 'Maio', 'jun' => 'Junho', 'jul' => 'Julho', 'ago' => 'Agosto',
@@ -154,7 +158,7 @@
                     <i class="ph-bold ph-paper-plane-tilt"></i> Submeter Aprovação
                 </button>
             @else
-                @if(in_array($orcamento->status, ['Finalizado – Aprovado', 'Aprovado'], true))
+                @if(in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado - Aprovado', 'Aprovado'], true) && $pode('financeiro.orcamento.sincronizar'))
                     <button type="button"
                             wire:click="integrarComProtheus"
                             onclick="confirm('Finalizar definitivamente este orçamento e integrá-lo à Tabela Intermediária do Protheus? Após esta ação o orçamento ficará bloqueado para alterações.') || event.stopImmediatePropagation()"
@@ -169,7 +173,7 @@
                     <span class="px-3 py-1.5 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded">
                         Reabertura Solicitada
                     </span>
-                @else
+                @elseif($pode('financeiro.orcamento.editar'))
                     <button type="button" wire:click="$set('modalReaberturaAberto', true)" class="px-3 py-1.5 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 rounded transition">
                         Solicitar Reabertura
                     </button>

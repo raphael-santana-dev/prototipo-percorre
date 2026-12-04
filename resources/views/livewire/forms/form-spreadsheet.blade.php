@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="font-sans flex flex-col transition-all duration-300 bg-gray-50 dark:bg-gray-900 w-full h-full overflow-hidden"
      x-data="{ navbarOculta: false }"
      x-init="
@@ -54,21 +60,23 @@
                 <span class="hidden sm:inline" x-text="navbarOculta ? 'Mostrar menus' : 'Ocultar menus'"></span>
             </button>
             
-            <div x-data="{ openExport: false }" class="relative inline-block text-left">
-                <button type="button" @click="openExport = !openExport" @click.away="openExport = false" class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-purpura-600 rounded-md hover:bg-purpura-700 transition">
-                    <i class="ph ph-export text-sm"></i> Exportar <i class="ph ph-caret-down text-[10px]"></i>
-                </button>
-                <div x-show="openExport" x-cloak class="absolute right-0 w-40 mt-1 origin-top-right bg-white border border-gray-200 divide-y divide-gray-100 rounded-md shadow-md z-50 dark:bg-gray-800 dark:border-gray-700">
-                    <div class="py-1">
-                        <button type="button" wire:click="solicitarExportacao('xlsx')" @click="openExport = false" class="flex items-center w-full px-3 py-2 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 text-left gap-2">
-                            <i class="ph ph-file-xls text-base text-gray-500"></i> Excel (.xlsx)
-                        </button>
-                        <button type="button" wire:click="solicitarExportacao('csv')" @click="openExport = false" class="flex items-center w-full px-3 py-2 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 text-left gap-2">
-                            <i class="ph ph-file-csv text-base text-gray-500"></i> CSV (.csv)
-                        </button>
+            @if($pode('instituicao.formularios.exportar'))
+                <div x-data="{ openExport: false }" class="relative inline-block text-left">
+                    <button type="button" @click="openExport = !openExport" @click.away="openExport = false" class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-purpura-600 rounded-md hover:bg-purpura-700 transition">
+                        <i class="ph ph-export text-sm"></i> Exportar <i class="ph ph-caret-down text-[10px]"></i>
+                    </button>
+                    <div x-show="openExport" x-cloak class="absolute right-0 w-40 mt-1 origin-top-right bg-white border border-gray-200 divide-y divide-gray-100 rounded-md shadow-md z-50 dark:bg-gray-800 dark:border-gray-700">
+                        <div class="py-1">
+                            <button type="button" wire:click="solicitarExportacao('xlsx')" @click="openExport = false" class="flex items-center w-full px-3 py-2 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 text-left gap-2">
+                                <i class="ph ph-file-xls text-base text-gray-500"></i> Excel (.xlsx)
+                            </button>
+                            <button type="button" wire:click="solicitarExportacao('csv')" @click="openExport = false" class="flex items-center w-full px-3 py-2 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 text-left gap-2">
+                                <i class="ph ph-file-csv text-base text-gray-500"></i> CSV (.csv)
+                            </button>
+                        </div>
                     </div>
                 </div>
-            </div>
+            @endif
         </div>
     </div>
 

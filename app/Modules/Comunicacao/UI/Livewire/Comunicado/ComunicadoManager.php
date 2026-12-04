@@ -5,13 +5,14 @@ namespace App\Modules\Comunicacao\UI\Livewire\Comunicado;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Helpers\BreadcrumbHelper;
 use App\Modules\Comunicacao\Domain\Models\Comunicado;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 
 class ComunicadoManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public array $breadcrumbs = [];
     public string $filtro_status = '';
@@ -34,8 +35,7 @@ class ComunicadoManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('comunicado.listar'), 403, 'Módulo desativado.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('comunicado.listar'), 403);
+        $this->autorizarTela('comunicacao.comunicados.listar', 'histórico de comunicados');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = false;
@@ -55,6 +55,10 @@ class ComunicadoManager extends Component
 
     public function showQuickView(int $id)
     {
+        if (!$this->autorizarAcao('comunicacao.comunicados.detalhar', 'visualizar detalhes do comunicado')) {
+            return;
+        }
+
         $comunicado = Comunicado::with('template')->findOrFail($id);
         $destinatarios = is_array($comunicado->destinatarios) ? $comunicado->destinatarios : [];
         $anexos = is_array($comunicado->anexos) ? $comunicado->anexos : [];
@@ -93,10 +97,13 @@ class ComunicadoManager extends Component
 
     public function excluir($id)
     {
-        //abort_if(!feature('comunicado.excluir'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('comunicado.excluir'), 403);
-        
         $comunicado = Comunicado::findOrFail($id);
+        $isCancelamento = $comunicado->status === 'pendente';
+        $chave = $isCancelamento ? 'comunicacao.comunicados.cancelar' : 'comunicacao.comunicados.excluir';
+
+        if (!$this->autorizarAcao($chave, $isCancelamento ? 'cancelar agendamento do comunicado' : 'excluir registro de comunicado')) {
+            return;
+        }
         
         if ($comunicado->status === 'enviando') {
             $this->dispatch('erro', msg: 'Não é possível excluir um comunicado que está sendo enviado neste momento.');

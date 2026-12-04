@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
 
     <x-page-header 
@@ -6,7 +12,7 @@
         badge="Sistema ACL"
         :breadcrumbs="$breadcrumbs ?? []">
 
-        @if(feature('acl.permissao.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.permissao.criar')))
+        @if($pode('administracao.permissoes.criar'))
             <x-slot name="actions">
                 <button wire:click="abrirModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none shadow-sm">
                     <i class="ph-bold ph-plus"></i> Nova Permissão
@@ -96,12 +102,12 @@
                 
                 <td class="px-4 py-2.5 text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-1">
-                        @if(feature('acl.permissao.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.permissao.editar')))
+                        @if($pode('administracao.permissoes.editar'))
                             <button wire:click="abrirModal({{ $permission->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-600" title="Editar">
                                 <i class="text-lg ph-bold ph-pencil-simple"></i>
                             </button>
                         @endif
-                        @if(feature('acl.permissao.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.permissao.excluir')))
+                        @if($pode('administracao.permissoes.excluir'))
                             <button wire:click="excluir({{ $permission->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir" onclick="confirm('Excluir esta permissão permanentemente?') || event.stopImmediatePropagation()">
                                 <i class="text-lg ph-bold ph-trash"></i>
                             </button>
@@ -129,10 +135,10 @@
 
                     <div class="flex items-center justify-end mt-auto pt-4 border-t border-gray-100 dark:border-gray-700 w-full">
                         <div class="flex items-center gap-1">
-                            @if(feature('acl.permissao.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.permissao.editar')))
+                            @if($pode('administracao.permissoes.editar'))
                                 <button wire:click="abrirModal({{ $permission->id }})" class="p-1.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-700 rounded-md transition"><i class="text-lg ph-bold ph-pencil-simple"></i></button>
                             @endif
-                            @if(feature('acl.permissao.excluir') && (auth()->user()->hasRole('dev') || auth()->user()->can('acl.permissao.excluir')))
+                            @if($pode('administracao.permissoes.excluir'))
                                 <button wire:click="excluir({{ $permission->id }})" class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-700 rounded-md transition" onclick="confirm('Excluir permissão?') || event.stopImmediatePropagation()"><i class="text-lg ph-bold ph-trash"></i></button>
                             @endif
                         </div>

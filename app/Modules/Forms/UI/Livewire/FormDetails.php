@@ -11,13 +11,17 @@ use App\Models\RespostaFormulario;
 use App\Models\CampoFormulario;
 use App\Traits\ComPadraoListagem;
 use App\Traits\WithFichaPdfDownload;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Str;
 
 #[Layout('components.layouts.app')]
 #[Title('Respostas do Formulário')]
 class FormDetails extends Component
 {
-    use WithPagination, ComPadraoListagem, WithFichaPdfDownload;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
+    use WithFichaPdfDownload {
+        baixarFichaRespostaPdf as traitBaixarFichaRespostaPdf;
+    }
 
     public Formulario $formulario;
 
@@ -34,9 +38,20 @@ class FormDetails extends Component
 
     public function mount($id)
     {
+        $this->autorizarTela('instituicao.formularios.respostas', 'respostas do formulário');
+
         $this->formulario = Formulario::findOrFail($id);
         $this->ordenacaoCampo = 'created_at';
         $this->ordenacaoDirecao = 'desc';
+    }
+
+    public function baixarFichaRespostaPdf(int $respostaId)
+    {
+        if (!$this->autorizarAcao('instituicao.formularios.exportar', 'baixar ficha de respostas em PDF')) {
+            return null;
+        }
+
+        return $this->traitBaixarFichaRespostaPdf($respostaId);
     }
 
     public function alternarVisualizacao(string $modo): void
@@ -85,6 +100,10 @@ class FormDetails extends Component
 
     public function excluirResposta(int $id): void
     {
+        if (!$this->autorizarAcao('instituicao.formularios.excluir', 'excluir resposta do formulário')) {
+            return;
+        }
+
         RespostaFormulario::where('formulario_id', $this->formulario->id)->where('id', $id)->delete();
         $this->selecionadas = array_values(array_diff($this->selecionadas, [(string) $id, (int) $id]));
         $this->dispatch('sucesso', msg: 'Resposta excluída com sucesso.');
@@ -92,6 +111,10 @@ class FormDetails extends Component
 
     public function solicitarExportacao($formato = 'csv')
     {
+        if (!$this->autorizarAcao('instituicao.formularios.exportar', 'exportar respostas do formulário')) {
+            return;
+        }
+
         if (!is_string($formato) || !in_array(strtolower($formato), ['csv', 'xlsx'], true)) {
             $formato = 'csv';
         }

@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -13,18 +19,24 @@
                 <i class="ph ph-arrow-left"></i> Voltar
             </a>
 
-            <button type="button" wire:click="processarEsteiraAgora" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                <i class="ph ph-arrows-clockwise"></i> Processar Fila Agora
-            </button>
+            @if($pode('comunicacao.esteira_disparo.adiantar_processamento'))
+                <button type="button" wire:click="processarEsteiraAgora" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
+                    <i class="ph ph-arrows-clockwise"></i> Processar Fila Agora
+                </button>
+            @endif
 
-            <button type="button" wire:click="alternarStatusEsteira" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                <i class="ph {{ $esteira->status ? 'ph-pause' : 'ph-play' }}"></i>
-                {{ $esteira->status ? 'Pausar Esteira' : 'Ativar Esteira' }}
-            </button>
+            @if($pode('comunicacao.esteira_disparo.pausar'))
+                <button type="button" wire:click="alternarStatusEsteira" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
+                    <i class="ph {{ $esteira->status ? 'ph-pause' : 'ph-play' }}"></i>
+                    {{ $esteira->status ? 'Pausar Esteira' : 'Ativar Esteira' }}
+                </button>
+            @endif
 
-            <a href="{{ route('esteiras.edit', $esteira->id) }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
-                <i class="ph ph-pencil-simple"></i> Editar Esteira
-            </a>
+            @if($pode('comunicacao.esteira_disparo.editar'))
+                <a href="{{ route('esteiras.edit', $esteira->id) }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
+                    <i class="ph ph-pencil-simple"></i> Editar Esteira
+                </a>
+            @endif
         </x-slot>
 
         <x-slot name="filters">
@@ -35,6 +47,9 @@
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-gray-100 text-gray-700 border border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700 font-medium">
                             <span class="font-mono text-[11px] text-gray-500">#{{ $et->ordem }}</span>
                             <span>{{ $et->nome }}</span>
+                            <span class="text-[10px] text-purpura-600 dark:text-purpura-400 font-semibold">
+                                ({{ \App\Modules\Comunicacao\Services\EsteiraComunicacaoService::formatarResumoAgendamento($et) }})
+                            </span>
                         </span>
                         @if(!$loop->last)
                             <span class="text-gray-300 dark:text-gray-600">→</span>
@@ -161,34 +176,40 @@
 
                             <td class="px-5 py-3 whitespace-nowrap text-right">
                                 <div class="inline-flex items-center justify-end gap-1.5">
-                                    <button type="button"
-                                            wire:click="reenviarEtapa({{ $disp->id }})"
-                                            wire:confirm="Deseja {{ $disp->status === 'enviado' ? 'reenviar' : 'forçar o envio imediato d' }}esta etapa para {{ $disp->destinatario_email }}?"
-                                            class="px-2.5 py-1 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 border border-gray-200 dark:border-gray-600 rounded transition">
-                                        {{ $disp->status === 'enviado' ? 'Reenviar' : 'Enviar Agora' }}
-                                    </button>
-
-                                    @if($disp->status === 'cancelado_manual')
+                                    @if($pode('comunicacao.esteira_disparo.reenviar'))
                                         <button type="button"
-                                                wire:click="reativarDestinatario({{ $disp->id }})"
-                                                wire:confirm="Reativar as etapas futuras para {{ $disp->destinatario_email }} nesta esteira?"
-                                                class="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-white hover:bg-emerald-50 border border-gray-200 rounded transition">
-                                            Reativar
-                                        </button>
-                                    @else
-                                        <button type="button"
-                                                wire:click="cancelarEtapasDestinatario({{ $disp->id }})"
-                                                wire:confirm="Cancelar todas as próximas etapas pendentes desta esteira para {{ $disp->destinatario_email }}?"
-                                                class="px-2.5 py-1 text-xs font-medium text-red-600 bg-white hover:bg-red-50 border border-gray-200 rounded transition">
-                                            Cancelar Fila
+                                                wire:click="reenviarEtapa({{ $disp->id }})"
+                                                wire:confirm="Deseja {{ $disp->status === 'enviado' ? 'reenviar' : 'forçar o envio imediato d' }}esta etapa para {{ $disp->destinatario_email }}?"
+                                                class="px-2.5 py-1 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 border border-gray-200 dark:border-gray-600 rounded transition">
+                                            {{ $disp->status === 'enviado' ? 'Reenviar' : 'Enviar Agora' }}
                                         </button>
                                     @endif
 
-                                    <button type="button"
-                                            wire:click="showQuickView({{ $disp->id }})"
-                                            class="px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded transition">
-                                        Detalhes
-                                    </button>
+                                    @if($pode('comunicacao.esteira_disparo.pausar'))
+                                        @if($disp->status === 'cancelado_manual')
+                                            <button type="button"
+                                                    wire:click="reativarDestinatario({{ $disp->id }})"
+                                                    wire:confirm="Reativar as etapas futuras para {{ $disp->destinatario_email }} nesta esteira?"
+                                                    class="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-white hover:bg-emerald-50 border border-gray-200 rounded transition">
+                                                Reativar
+                                            </button>
+                                        @else
+                                            <button type="button"
+                                                    wire:click="cancelarEtapasDestinatario({{ $disp->id }})"
+                                                    wire:confirm="Cancelar todas as próximas etapas pendentes desta esteira para {{ $disp->destinatario_email }}?"
+                                                    class="px-2.5 py-1 text-xs font-medium text-red-600 bg-white hover:bg-red-50 border border-gray-200 rounded transition">
+                                                Cancelar Fila
+                                            </button>
+                                        @endif
+                                    @endif
+
+                                    @if($pode('comunicacao.esteira_disparo.visualizar'))
+                                        <button type="button"
+                                                wire:click="showQuickView({{ $disp->id }})"
+                                                class="px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded transition">
+                                            Detalhes
+                                        </button>
+                                    @endif
                                 </div>
                             </td>
                         </tr>

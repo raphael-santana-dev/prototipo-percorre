@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
@@ -8,7 +14,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-2">
             
-            @if(feature('financeiro.centro_custo.sincronizar') && feature('financeiro.natureza.sincronizar') && (auth()->user()->hasRole('dev') || auth()->user()->can('financeiro.centro_custo.sincronizar') || auth()->user()->can('financeiro.natureza.sincronizar')))
+            @if($pode('financeiro.centro_custo.sincronizar') && $pode('financeiro.natureza.sincronizar'))
                 <button type="button" wire:click="sincronizarCadastrosProtheus" wire:loading.attr="disabled" class="px-4 py-2 bg-white border border-gray-300 text-gray-700 text-sm font-medium rounded-lg shadow-sm hover:bg-gray-50 transition flex items-center gap-2">
                     <i class="ph-bold ph-database" wire:loading.class="animate-spin" wire:target="sincronizarCadastrosProtheus"></i>
                     <span wire:loading.remove wire:target="sincronizarCadastrosProtheus">Sincronizar C. Custo e Naturezas</span>
@@ -16,8 +22,7 @@
                 </button>
             @endif
 
-
-            @if(feature('financeiro.orcamentos.sincronizar') && (auth()->user()->hasRole('dev') || auth()->user()->can('financeiro.orcamentos.sincronizar')))
+            @if($pode('financeiro.orcamento.sincronizar'))
                 <button type="button" wire:click="sincronizarProtheus" wire:loading.attr="disabled" class="px-4 py-2 bg-gray-900 border border-gray-900 text-white text-sm font-medium rounded-lg shadow-sm hover:bg-black transition flex items-center gap-2">
                     <i class="ph-bold ph-arrows-clockwise" wire:loading.class="animate-spin" wire:target="sincronizarProtheus"></i> 
                     <span wire:loading.remove wire:target="sincronizarProtheus">Importar Orçamentos</span>
@@ -88,44 +93,41 @@
                             <td class="px-4 py-3 font-semibold text-right text-gray-900">R$ {{ number_format($orcamento->valor_total, 2, ',', '.') }}</td>
                             <td class="px-4 py-3 text-right">
                                 <div class="inline-flex items-center justify-end gap-1">
-                                    @if(feature('financeiro.orcamentos.integrar') && (auth()->user()->hasRole('dev') || auth()->user()->can('financeiro.orcamentos.integrar')))
-                                        @if(in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado - Aprovado', 'Aprovado']))
-                                            <button type="button"
-                                                    wire:click="integrarAoProtheus({{ $orcamento->id }})"
-                                                    wire:loading.attr="disabled"
-                                                    onclick="confirm('Confirmar a integração definitiva deste orçamento com o Protheus via PUT?') || event.stopImmediatePropagation()"
-                                                    class="px-2.5 py-1 text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 rounded transition flex items-center gap-1"
-                                                    title="Finalizar e Integrar ao Protheus">
-                                                <i class="ph-bold ph-cloud-arrow-up"></i> Integrar
-                                            </button>
-                                        @endif
+                                    @if($pode('financeiro.orcamento.sincronizar') && in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado - Aprovado', 'Aprovado']))
+                                        <button type="button"
+                                                wire:click="integrarAoProtheus({{ $orcamento->id }})"
+                                                wire:loading.attr="disabled"
+                                                onclick="confirm('Confirmar a integração definitiva deste orçamento com o Protheus via PUT?') || event.stopImmediatePropagation()"
+                                                class="px-2.5 py-1 text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 rounded transition flex items-center gap-1"
+                                                title="Finalizar e Integrar ao Protheus">
+                                            <i class="ph-bold ph-cloud-arrow-up"></i> Integrar
+                                        </button>
                                     @endif
                                     
-                                    @if(feature('financeiro.orcamentos.resetar') && (auth()->user()->hasRole('dev') || auth()->user()->can('financeiro.orcamentos.resetar')))
-                                        @if($orcamento->status !== 'Importado')
-                                            <button type="button"
-                                                    wire:click="resetarStatusOrcamento({{ $orcamento->id }})"
-                                                    wire:loading.attr="disabled"
-                                                    wire:target="resetarStatusOrcamento({{ $orcamento->id }})"
-                                                    onclick="confirm('Deseja resetar o orçamento #{{ $orcamento->id }} (C.C. {{ $orcamento->ccusto }}) para o status inicial no Protheus e no sistema?') || event.stopImmediatePropagation()"
-                                                    class="px-2.5 py-1 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 rounded transition flex items-center gap-1"
-                                                    title="Retornar orçamento para o status inicial (Protheus)">
-                                                <i class="ph-bold ph-arrow-counter-clockwise" wire:loading.class="animate-spin" wire:target="resetarStatusOrcamento({{ $orcamento->id }})"></i>
-                                                <span>Reset</span>
-                                            </button>
-                                        @endif
+                                    @if($pode('financeiro.orcamento.editar') && $orcamento->status !== 'Importado')
+                                        <button type="button"
+                                                wire:click="resetarStatusOrcamento({{ $orcamento->id }})"
+                                                wire:loading.attr="disabled"
+                                                wire:target="resetarStatusOrcamento({{ $orcamento->id }})"
+                                                onclick="confirm('Deseja resetar o orçamento #{{ $orcamento->id }} (C.C. {{ $orcamento->ccusto }}) para o status inicial no Protheus e no sistema?') || event.stopImmediatePropagation()"
+                                                class="px-2.5 py-1 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 rounded transition flex items-center gap-1"
+                                                title="Retornar orçamento para o status inicial (Protheus)">
+                                            <i class="ph-bold ph-arrow-counter-clockwise" wire:loading.class="animate-spin" wire:target="resetarStatusOrcamento({{ $orcamento->id }})"></i>
+                                            <span>Reset</span>
+                                        </button>
                                     @endif
 
-
-                                    @if(in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado - Aprovado', 'Finalizado – Integrado ao Protheus', 'Finalizado - Integrado ao Protheus', 'Aprovado', 'Aprovado com ressalvas']))
+                                    @if($pode('financeiro.orcamento.visualizar') && in_array($orcamento->status, ['Finalizado – Aprovado', 'Finalizado - Aprovado', 'Finalizado – Integrado ao Protheus', 'Finalizado - Integrado ao Protheus', 'Aprovado', 'Aprovado com ressalvas']))
                                         <button type="button" wire:click="verJsonConsolidado({{ $orcamento->id }})" class="p-1.5 text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-md transition" title="Ver JSON Consolidado (Protheus)">
                                             <i class="text-lg ph-bold ph-brackets-curly"></i>
                                         </button>
                                     @endif
 
-                                    <button type="button" wire:click="editarOrcamento({{ $orcamento->id }})" class="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition" title="Abrir Orçamento">
-                                        <i class="text-lg ph ph-pencil-simple"></i>
-                                    </button>
+                                    @if($pode('financeiro.orcamento.editar') || $pode('financeiro.orcamento.visualizar'))
+                                        <button type="button" wire:click="editarOrcamento({{ $orcamento->id }})" class="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition" title="{{ $pode('financeiro.orcamento.editar') ? 'Abrir / Editar Orçamento' : 'Visualizar Orçamento' }}">
+                                            <i class="text-lg ph {{ $pode('financeiro.orcamento.editar') ? 'ph-pencil-simple' : 'ph-eye' }}"></i>
+                                        </button>
+                                    @endif
                                 </div>
                             </td>
                         </tr>

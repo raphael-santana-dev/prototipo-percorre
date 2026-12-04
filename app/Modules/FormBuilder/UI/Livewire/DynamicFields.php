@@ -12,7 +12,11 @@ use App\Models\Formulario;
 use App\Models\CampoFormulario;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\FormBuilder\Services\FormBuilderService;
+use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
+use App\Modules\Comunicacao\Services\EmailParserService;
 use App\Traits\WithEditingLock;
+use App\Traits\ValidaAcesso;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -20,6 +24,7 @@ class DynamicFields extends Component
 {
     use WithFileUploads;
     use WithEditingLock;
+    use ValidaAcesso;
 
     public $campoId = null;
     public $etapa = 1;
@@ -60,9 +65,46 @@ class DynamicFields extends Component
     public $link_file_upload;
     public bool $isCicloCustomizado = false;
     public bool $isEncerrado = false;
+    public string $permissaoConstruir = '';
+    public string $permissaoEncerrar = '';
+
+    private function podeAcessarChave(string $chave): bool
+    {
+        $u = auth()->user();
+        return feature($chave) && ($u && ($u->hasRole('dev') || $u->can($chave)));
+    }
+
+    private function resolverPermissoesContexto(): void
+    {
+        if ($this->contextoTipo === 'ciclo') {
+            $this->permissaoConstruir = 'inscricao.ciclo.construir';
+            $this->permissaoEncerrar  = 'inscricao.ciclo.encerrar';
+            return;
+        }
+
+        $form = Formulario::findOrFail($this->contextoId);
+
+        if ($form->tipo === 'aprendizagem') {
+            $this->permissaoConstruir = 'instituicao.formbuilder.construir_form_aprendizagem';
+            $this->permissaoEncerrar  = 'instituicao.formbuilder.editar_form_aprendizagem';
+            return;
+        }
+
+        $this->permissaoConstruir = $this->podeAcessarChave('instituicao.formularios.construir')
+            ? 'instituicao.formularios.construir'
+            : 'instituicao.formbuilder.construir_form_geral';
+
+        $this->permissaoEncerrar = $this->podeAcessarChave('instituicao.formularios.bloquear')
+            ? 'instituicao.formularios.bloquear'
+            : 'instituicao.formbuilder.editar_form_geral';
+    }
 
     public function toggleEncerradoContexto(): void
     {
+        if (!$this->autorizarAcao($this->permissaoEncerrar, 'encerrar ou reabrir edição do formulário')) {
+            return;
+        }
+
         $model = $this->contextoTipo === 'ciclo'
             ? Ciclo::findOrFail($this->contextoId)
             : Formulario::findOrFail($this->contextoId);
@@ -129,8 +171,12 @@ class DynamicFields extends Component
     }
 
     public function moverCamposFixosParaEtapa($novaEtapa): void
- {
-     if ($this->isLockedByOther || $this->contextoTipo !== 'ciclo') return;
+    {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'mover campos fixos do formulário')) {
+            return;
+        }
+
+        if ($this->isLockedByOther || $this->contextoTipo !== 'ciclo') return;
 
      $destino = max(1, (int) $novaEtapa);
      $this->formSettings['fixed_fields_etapa'] = $destino;
@@ -157,6 +203,10 @@ class DynamicFields extends Component
     {
         $this->contextoTipo     = $tipo;
         $this->contextoId       = (int) $id;
+
+        $this->resolverPermissoesContexto();
+        $this->autorizarTela($this->permissaoConstruir, 'construtor de formulários');
+
         $this->resourceLockType = $tipo;
         $this->resourceLockId   = $this->contextoId;
         $this->checkAndAcquireLock();
@@ -247,6 +297,7 @@ class DynamicFields extends Component
 
     public function moverCamposSelecionadosParaEtapa(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'mover campos entre páginas')) return;
         if ($this->isLockedByOther) return;
         $destino = (int) $this->etapaDestinoLote;
         if ($destino < 1 || empty($this->camposSelecionados)) {
@@ -265,6 +316,7 @@ class DynamicFields extends Component
 
     public function moverSelecionadosNaMesmaEtapa(string $posicao = 'topo'): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'reordenar campos')) return;
         if ($this->isLockedByOther || empty($this->camposSelecionados)) return;
         $this->service()->moverSelecionadosNaMesmaEtapa($this->getContextColumn(), $this->contextoId, $this->camposSelecionados, $posicao);
         $this->atualizarProximaOrdem();
@@ -273,6 +325,7 @@ class DynamicFields extends Component
 
     public function excluirCamposSelecionados(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir campos em lote')) return;
         if ($this->isLockedByOther || empty($this->camposSelecionados)) return;
         $qtd = count($this->camposSelecionados);
         $estavaEmEdicao = $this->campoId && in_array((string) $this->campoId, $this->camposSelecionados, true);
@@ -295,6 +348,8 @@ class DynamicFields extends Component
 
     public function adicionarEtapa(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'adicionar página ao formulário')) return;
+
         $proxNumero = $this->etapasDisponiveis->max('numero') + 1;
         Etapa::create([$this->getContextColumn() => $this->contextoId, 'numero' => $proxNumero, 'nome' => $proxNumero . 'º Fase']);
         $this->carregarEtapas();
@@ -303,6 +358,8 @@ class DynamicFields extends Component
 
     public function atualizarNomeEtapa($id, $novoNome): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'renomear página do formulário')) return;
+
         if (!empty(trim($novoNome))) {
             Etapa::where('id', $id)->update(['nome' => trim($novoNome)]);
             $this->carregarEtapas();
@@ -311,6 +368,8 @@ class DynamicFields extends Component
 
     public function excluirEtapa($id): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir página do formulário')) return;
+
         $etapa = Etapa::find($id);
         if (!$etapa) return;
 
@@ -336,6 +395,114 @@ class DynamicFields extends Component
         $this->dispatch('sucesso', msg: 'Página removida e numeração atualizada!');
     }
 
+    #[Computed]
+    public function colunasBancoFases(): array
+    {
+        return EmailParserService::getColunasBancoDisponiveis();
+    }
+
+    public function templateCompativelComCanalFase(string $canalTpl, string $canalDisparo): bool
+    {
+        return match ($canalDisparo) {
+            'email'    => in_array($canalTpl, ['email', 'ambos'], true),
+            'whatsapp' => in_array($canalTpl, ['whatsapp', 'ambos'], true),
+            'ambos'    => $canalTpl === 'ambos',
+            default    => false,
+        };
+    }
+
+    public function obterTemplatesCompativeisFase(string $canalDisparo): array
+    {
+        return array_values(array_filter($this->templatesDeEmail, function ($tpl) use ($canalDisparo) {
+            $canalTpl = is_array($tpl) ? ($tpl['canal'] ?? 'email') : 'email';
+            return $this->templateCompativelComCanalFase($canalTpl, $canalDisparo);
+        }));
+    }
+
+    public function setCanalFase(int $index, string $novoCanal): void
+    {
+        if (!isset($this->fasesConfig[$index]) || !in_array($novoCanal, ['email', 'whatsapp', 'ambos'], true)) {
+            return;
+        }
+
+        $this->fasesConfig[$index]['canal_disparo'] = $novoCanal;
+        $tplId = $this->fasesConfig[$index]['email_template_id'] ?? '';
+
+        if (!empty($tplId)) {
+            $tpl = EmailTemplate::find($tplId);
+            if ($tpl && !$this->templateCompativelComCanalFase($tpl->canal ?? 'email', $novoCanal)) {
+                $this->fasesConfig[$index]['email_template_id'] = '';
+                $this->fasesConfig[$index]['variaveis_map'] = [];
+            }
+        }
+    }
+
+    public function updatedFasesConfig($value, $key): void
+    {
+        if (preg_match('/^(\d+)\.email_template_id$/', (string) $key, $matches)) {
+            $this->carregarMapaVariaveisFase((int) $matches[1], $value);
+        }
+    }
+
+    public function carregarMapaVariaveisFase(int $index, $templateId): void
+    {
+        if (!isset($this->fasesConfig[$index])) {
+            return;
+        }
+
+        $this->fasesConfig[$index]['variaveis_map'] = [];
+        if (empty($templateId)) {
+            return;
+        }
+
+        $tpl = EmailTemplate::find($templateId);
+        if (!$tpl) {
+            return;
+        }
+
+        $vars = EmailParserService::extrairVariaveisDoCorpo($tpl->corpo);
+        $cfg  = is_array($tpl->configuracoes_suri)
+            ? $tpl->configuracoes_suri
+            : (json_decode($tpl->configuracoes_suri ?? '{}', true) ?: []);
+
+        $mapaSalvo = is_array($cfg['variable_map'] ?? null) ? $cfg['variable_map'] : [];
+        $mapaFase  = is_array($this->fasesConfig[$index]['variaveis_map'] ?? null) ? $this->fasesConfig[$index]['variaveis_map'] : [];
+
+        $mapaFinal = [];
+        foreach ($vars as $v) {
+            $mapaFinal[$v] = $mapaFase[$v] ?? $mapaSalvo[$v] ?? (is_numeric($v) ? 'nome' : strtolower($v));
+        }
+
+        $this->fasesConfig[$index]['variaveis_map'] = $mapaFinal;
+    }
+
+    public function abrirQuickViewTemplateFase(int $index): void
+    {
+        $tplId = $this->fasesConfig[$index]['email_template_id'] ?? null;
+        if (empty($tplId)) {
+            return;
+        }
+
+        $tpl = EmailTemplate::find($tplId);
+        if (!$tpl) {
+            return;
+        }
+
+        $canal = strtoupper($tpl->canal ?? 'email');
+        $suriInfo = $tpl->suri_template_id ? "<span class='font-mono text-xs text-emerald-600'>Suri ID: {$tpl->suri_template_id}</span>" : '';
+
+        $this->dispatch('load-quick-view', [
+            'title'    => 'Pré-visualização: ' . $tpl->nome,
+            'subtitle' => "Canal do Template: {$canal}",
+            'icon'     => 'ph-eye',
+            'maxWidth' => '2xl',
+            'data'     => [
+                'Assunto / Identificação' => "<div class='flex items-center justify-between'><span class='font-bold'>" . e($tpl->assunto ?: $tpl->nome) . "</span>{$suriInfo}</div>",
+                'Conteúdo da Mensagem'    => "<div class='p-4 bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 prose prose-sm max-w-none'>{$tpl->corpo}</div>",
+            ],
+        ]);
+    }
+
     public function abrirModalFases(): void
     {
         $this->carregarEtapas();
@@ -343,13 +510,30 @@ class DynamicFields extends Component
         $this->paginasDisponiveis = $dados['paginasDisponiveis'];
         $this->fasesConfig        = $dados['fasesConfig'];
         $this->templatesDeEmail   = $dados['templatesDeEmail'];
+
+        foreach ($this->fasesConfig as $idx => $faseItem) {
+            $this->fasesConfig[$idx]['canal_disparo'] = $faseItem['canal_disparo'] ?? 'email';
+            if (!empty($faseItem['email_template_id']) && empty($faseItem['variaveis_map'])) {
+                $this->carregarMapaVariaveisFase($idx, $faseItem['email_template_id']);
+            }
+        }
+
         $this->resetErrorBag();
         $this->modalFasesAberto   = true;
     }
 
     public function adicionarFase(): void
     {
-        $this->fasesConfig[] = ['id' => null, 'nome' => '', 'paginas' => [], 'data_liberacao' => '', 'data_encerramento' => '', 'email_template_id' => ''];
+        $this->fasesConfig[] = [
+            'id'                => null,
+            'nome'              => '',
+            'paginas'           => [],
+            'data_liberacao'    => '',
+            'data_encerramento' => '',
+            'canal_disparo'     => 'email',
+            'email_template_id' => '',
+            'variaveis_map'     => [],
+        ];
     }
 
     public function removerFase($index): void
@@ -362,22 +546,66 @@ class DynamicFields extends Component
 
     public function salvarFases(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'salvar fases do formulário')) return;
+
         if (!empty($this->fasesConfig)) {
             $this->validate([
-                'fasesConfig.*.nome'           => 'required|string|max:255',
-                'fasesConfig.*.data_liberacao' => 'required|date',
-                'fasesConfig.*.paginas'        => 'required|array|min:1',
+                'fasesConfig.*.nome'              => 'required|string|max:255',
+                'fasesConfig.*.data_liberacao'    => 'required|date',
+                'fasesConfig.*.paginas'           => 'required|array|min:1',
+                'fasesConfig.*.canal_disparo'     => 'nullable|in:email,whatsapp,ambos',
+                'fasesConfig.*.email_template_id' => 'nullable|exists:email_templates,id',
             ], [
                 'fasesConfig.*.nome.required'           => 'O nome da fase é obrigatório.',
                 'fasesConfig.*.data_liberacao.required' => 'Defina a data de liberação da fase.',
                 'fasesConfig.*.paginas.required'        => 'Selecione pelo menos uma página.',
                 'fasesConfig.*.paginas.min'             => 'Selecione pelo menos uma página.',
             ]);
+
+            foreach ($this->fasesConfig as $idx => $fase) {
+                if (empty($fase['email_template_id'])) {
+                    continue;
+                }
+
+                $canalDisparo = $fase['canal_disparo'] ?? 'email';
+                $template = EmailTemplate::find($fase['email_template_id']);
+
+                if (!$template || !($template->status ?? true)) {
+                    $this->addError("fasesConfig.{$idx}.email_template_id", 'O template selecionado está desativado e não pode ser utilizado.');
+                    return;
+                }
+
+                if (!$this->templateCompativelComCanalFase($template->canal ?? 'email', $canalDisparo)) {
+                    $this->addError(
+                        "fasesConfig.{$idx}.email_template_id",
+                        "O template '{$template->nome}' é do tipo [" . strtoupper($template->canal ?? 'email') . "] e não é compatível com [" . strtoupper($canalDisparo) . "]."
+                    );
+                    return;
+                }
+
+                if (in_array($canalDisparo, ['whatsapp', 'ambos'], true) && empty($template->suri_template_id)) {
+                    $this->addError(
+                        "fasesConfig.{$idx}.email_template_id",
+                        'O template selecionado ainda não possui ID sincronizado na Suri (suri_template_id). Sincronize-o antes de ativar o disparo via WhatsApp.'
+                    );
+                    return;
+                }
+
+                if (!empty($fase['variaveis_map']) && Schema::hasColumn('email_templates', 'configuracoes_suri')) {
+                    $cfgSuri = is_array($template->configuracoes_suri)
+                        ? $template->configuracoes_suri
+                        : (json_decode($template->configuracoes_suri ?? '{}', true) ?: []);
+
+                    $cfgSuri['variable_map'] = $fase['variaveis_map'];
+                    $template->update(['configuracoes_suri' => $cfgSuri]);
+                }
+            }
+
             $this->service()->salvarFasesTemporais($this->contextoTipo, $this->contextoId, $this->fasesConfig);
         }
 
         $this->modalFasesAberto = false;
-        $this->dispatch('sucesso', msg: 'Fases e bloqueios de data guardados com sucesso!');
+        $this->dispatch('sucesso', msg: 'Fases, canais de disparo e bloqueios de data guardados com sucesso!');
     }
 
     // =========================================================================
@@ -430,6 +658,8 @@ class DynamicFields extends Component
 
     public function salvarFormSettings(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'salvar aparência do formulário')) return;
+
         $tabelaFoco = $this->contextoTipo === 'ciclo' ? 'ciclos' : 'formularios';
         $this->slug = Str::slug($this->slug);
 
@@ -785,6 +1015,8 @@ class DynamicFields extends Component
 
     public function salvar(): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'salvar bloco do formulário')) return;
+
         if ($this->isEncerrado) {
             $this->dispatch('erro', msg: 'Este formulário/ciclo está marcado como Encerrado e permite apenas visualização.');
             return;
@@ -918,6 +1150,8 @@ class DynamicFields extends Component
 
     public function excluir($id): void
     {
+        if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir bloco do formulário')) return;
+
         $campo = CampoFormulario::findOrFail($id);
         $etapaExcluida = (int) $campo->etapa;
         $campo->delete();

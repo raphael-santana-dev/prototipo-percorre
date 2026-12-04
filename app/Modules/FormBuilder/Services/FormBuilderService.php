@@ -256,56 +256,88 @@ class FormBuilderService
 
         $paginasDisponiveis = array_values(array_filter(array_map('intval', $todasPaginas), fn($p) => $p > 0));
 
-        $fasesDb = FormularioFase::where($colunaFk, $contextoId)
+        $fasesConfig = FormularioFase::where($colunaFk, $contextoId)
             ->orderBy('data_liberacao', 'asc')
-            ->get();
+            ->get()
+            ->map(function ($f) {
+                $pags = is_string($f->paginas) ? json_decode($f->paginas, true) : ($f->paginas ?? []);
+                $varsMap = is_string($f->variaveis_map)
+                    ? (json_decode($f->variaveis_map, true) ?: [])
+                    : (is_array($f->variaveis_map) ? $f->variaveis_map : []);
 
-        $fasesConfig = [];
-        foreach ($fasesDb as $f) {
-            $pags = is_string($f->paginas) ? json_decode($f->paginas, true) : ($f->paginas ?? []);
-            $fasesConfig[] = [
-                'id'                => $f->id,
-                'nome'              => $f->nome,
-                'paginas'           => is_array($pags) ? array_values(array_map('strval', $pags)) : [],
-                'data_liberacao'    => $f->data_liberacao ? $f->data_liberacao->format('Y-m-d\TH:i') : '',
-                'data_encerramento' => $f->data_encerramento ? $f->data_encerramento->format('Y-m-d\TH:i') : '',
-                'email_template_id' => $f->email_template_id ? (string) $f->email_template_id : '',
-            ];
-        }
+                return [
+                    'id'                => $f->id,
+                    'nome'              => $f->nome,
+                    'paginas'           => is_array($pags) ? array_values(array_map('strval', $pags)) : [],
+                    'data_liberacao'    => $f->data_liberacao ? Carbon::parse($f->data_liberacao)->format('Y-m-d\TH:i') : '',
+                    'data_encerramento' => $f->data_encerramento ? Carbon::parse($f->data_encerramento)->format('Y-m-d\TH:i') : '',
+                    'canal_disparo'     => $f->canal_disparo ?: 'email',
+                    'email_template_id' => $f->email_template_id ? (string) $f->email_template_id : '',
+                    'variaveis_map'     => $varsMap,
+                ];
+            })
+            ->toArray();
 
-        $templates = class_exists(EmailTemplate::class)
-            ? EmailTemplate::orderBy('nome')->pluck('nome', 'id')->toArray()
+        $templatesDeEmail = class_exists(EmailTemplate::class)
+            ? EmailTemplate::ativos()
+                ->orderBy('nome')
+                ->get(['id', 'nome', 'assunto', 'canal', 'suri_template_id'])
+                ->map(fn($t) => [
+                    'id'               => (string) $t->id,
+                    'nome'             => $t->nome,
+                    'assunto'          => $t->assunto,
+                    'canal'            => $t->canal ?: 'email',
+                    'suri_template_id' => $t->suri_template_id,
+                ])
+                ->values()
+                ->toArray()
             : [];
 
         return [
             'paginasDisponiveis' => $paginasDisponiveis,
             'fasesConfig'        => $fasesConfig,
-            'templatesDeEmail'   => $templates,
+            'templatesDeEmail'   => $templatesDeEmail,
         ];
     }
 
     public function salvarFasesTemporais(string $contextoTipo, int $contextoId, array $fasesConfig): void
     {
+        $temCanalDisparo = \Illuminate\Support\Facades\Schema::hasColumn('formulario_fases', 'canal_disparo');
+        $temVariaveisMap = \Illuminate\Support\Facades\Schema::hasColumn('formulario_fases', 'variaveis_map');
+
         foreach ($fasesConfig as $cfg) {
             $dadosFase = [
                 'ciclo_id'          => $contextoTipo === 'ciclo' ? $contextoId : null,
                 'formulario_id'     => $contextoTipo === 'formulario' ? $contextoId : null,
-                'nome'              => $cfg['nome'],
+                'nome'              => trim((string) $cfg['nome']),
                 'paginas'           => array_values(array_map('intval', $cfg['paginas'] ?? [])),
                 'data_liberacao'    => $cfg['data_liberacao'],
                 'data_encerramento' => !empty($cfg['data_encerramento']) ? $cfg['data_encerramento'] : null,
                 'email_template_id' => !empty($cfg['email_template_id']) ? (int) $cfg['email_template_id'] : null,
             ];
 
+            if ($temCanalDisparo) {
+                $dadosFase['canal_disparo'] = !empty($cfg['canal_disparo']) ? $cfg['canal_disparo'] : 'email';
+            }
+
+            if ($temVariaveisMap) {
+                $dadosFase['variaveis_map'] = !empty($cfg['variaveis_map']) && is_array($cfg['variaveis_map'])
+                    ? $cfg['variaveis_map']
+                    : null;
+            }
+
             if (!empty($cfg['id'])) {
                 $faseExistente = FormularioFase::find($cfg['id']);
                 if ($faseExistente) {
                     $novaData = Carbon::parse($cfg['data_liberacao']);
-                    if (!$faseExistente->data_liberacao || !$faseExistente->data_liberacao->equalTo($novaData)) {
+                    $dataAnterior = $faseExistente->data_liberacao ? Carbon::parse($faseExistente->data_liberacao) : null;
+
+                    if (!$dataAnterior || !$dataAnterior->equalTo($novaData)) {
                         if ($novaData->isFuture()) {
                             $dadosFase['notificacao_enviada_em'] = null;
                         }
                     }
+
                     $faseExistente->update($dadosFase);
                 }
             } else {

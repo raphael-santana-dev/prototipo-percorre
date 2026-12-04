@@ -9,8 +9,11 @@ use App\Models\SuriAtendimento;
 use App\Models\SuriContato;
 use App\Models\SuriMensagem;
 use App\Models\SuriWebhookEvent;
+use App\Modules\Comunicacao\Domain\Models\ComunicacaoLog;
+use App\Modules\Comunicacao\Domain\Models\Comunicado;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class SuriWebhookService
 {
@@ -32,10 +35,10 @@ class SuriWebhookService
             return;
         }
 
-        $envelope  = $evento->payload;
-        $type      = (string) ($envelope['type'] ?? $evento->event_type);
-        $payload   = is_array($envelope['payload'] ?? null) ? $envelope['payload'] : [];
-        $dataHora  = $evento->event_timestamp ?: now();
+        $envelope = $evento->payload;
+        $type     = (string) ($envelope['type'] ?? $evento->event_type);
+        $payload  = is_array($envelope['payload'] ?? null) ? $envelope['payload'] : [];
+        $dataHora = $evento->event_timestamp ?: now();
 
         DB::transaction(function () use ($evento, $type, $payload, $dataHora) {
             match ($type) {
@@ -119,8 +122,6 @@ class SuriWebhookService
             ]
         );
 
-        // Se o contato estiver vinculado a uma Inscrição do sistema e não for apenas um eco do bot,
-        // registra/atualiza no histórico de contatos do candidato marcando houve_resposta = true!
         if ($contato && $contato->inscricao_id && !$isEcho) {
             $this->registrarInteracaoNoCrmInscricao(
                 inscricaoId: $contato->inscricao_id,
@@ -160,7 +161,7 @@ class SuriWebhookService
             'attendant_name' => $attName,
             'timestamp'      => $timestamp->toIso8601String(),
         ];
-        $meta['queue_history'] = array_slice($historicoFilas, -30); // Mantém as últimas 30 transições
+        $meta['queue_history'] = array_slice($historicoFilas, -30);
 
         $contato->update([
             'queue_status'        => $to,
@@ -212,7 +213,6 @@ class SuriWebhookService
             ]
         );
 
-        // Atualiza o estado do contato (volta ao fluxo automático após finalizar atendimento)
         $contato->update([
             'queue_status'        => 'None',
             'department_id'       => $departmentId ?: $contato->department_id,
@@ -220,14 +220,12 @@ class SuriWebhookService
             'ultima_interacao_em' => $timestamp,
         ]);
 
-        // Se o contato pertence a uma Inscrição, salva o resumo do atendimento na aba Comunicação do Candidato
         if ($contato->inscricao_id) {
-            $qtdMsgs = is_array($messages) ? count($messages) : 0;
+            $qtdMsgs    = is_array($messages) ? count($messages) : 0;
             $duracaoFmt = gmdate('H:i:s', max(0, $duracaoSegundos));
 
             $resumoTexto = "Atendimento WhatsApp (Suri) finalizado por {$attName} (Duração: {$duracaoFmt} • {$qtdMsgs} mensagem(ns)).";
 
-            // Extrai as últimas mensagens trocadas para facilitar leitura rápida no CRM
             if (is_array($messages) && $qtdMsgs > 0) {
                 $trechos = [];
                 foreach (array_slice($messages, -5) as $m) {
@@ -260,7 +258,6 @@ class SuriWebhookService
         $userRaw      = $this->getVal($payload, ['user', 'User'], []);
         $channelRaw   = $this->getVal($payload, ['channel', 'Channel'], []);
         $attendantRaw = $this->getVal($payload, ['attendant', 'Attendant'], []);
-        // Em message-sent, "message" vem em camelCase minúsculo
         $msgRaw       = $this->getVal($payload, ['message', 'Message'], []);
 
         $contato = $this->sincronizarContato($userRaw, $channelRaw, $attendantRaw, $timestamp);
@@ -273,7 +270,6 @@ class SuriWebhookService
         $attId   = $this->getVal($attendantRaw, ['Id', 'id']);
         $attName = $this->getVal($attendantRaw, ['Name', 'name']);
 
-        // Verifica se a mensagem já foi criada previamente por um evento fora de ordem (ex: message-delivered ou message-read)
         $existente = SuriMensagem::where('external_id', $msgId)->where('direcao', 'out')->first();
 
         $pesoAtual  = $existente ? (int) $existente->status_weight : 0;
@@ -310,7 +306,6 @@ class SuriWebhookService
             ]
         );
 
-        // Se foi enviada por um atendente humano para um candidato inscrito, registra no CRM
         if ($contato && $contato->inscricao_id && !empty($attId) && $texto !== '') {
             $this->registrarInteracaoNoCrmInscricao(
                 inscricaoId: $contato->inscricao_id,
@@ -321,7 +316,13 @@ class SuriWebhookService
             );
         }
 
-        $this->sincronizarLogComunicacaoInscricao($contato?->inscricao_id, $msgId, 'sent', $timestamp);
+        // Vincula o messageId real em comunicacao_logs mesmo quando o HTTP de envio não retornou messageId
+        $this->sincronizarLogComunicacaoInscricao(
+            contato: $contato,
+            externalMessageId: $msgId,
+            novoStatusWebhook: 'sent',
+            timestamp: $timestamp
+        );
     }
 
     // =========================================================================
@@ -360,16 +361,14 @@ class SuriWebhookService
             ? "[Código Suri #{$errorCode}] {$errorReason}"
             : $errorReason;
 
-        // Sincroniza imediatamente o erro com comunicacao_logs para aparecer no Drawer do candidato
         $this->sincronizarLogComunicacaoInscricao(
-            inscricaoId: $contato?->inscricao_id,
+            contato: $contato,
             externalMessageId: $messageId !== '' ? $messageId : null,
             novoStatusWebhook: 'error',
             timestamp: $timestamp,
             erroMotivo: $motivoFormatado
         );
 
-        // Registra na Auditoria Geral do sistema para visibilidade da equipe técnica
         AuditoriaLog::create([
             'tabela_alterada'     => 'suri_mensagens',
             'registro_id'         => $contato?->inscricao_id,
@@ -421,8 +420,9 @@ class SuriWebhookService
     }
 
     /**
-     * Atualiza status de entrega/leitura por lista de messageIds e também pelo watermark (Unix ms),
-     * respeitando a máquina de estados para suportar eventos entregues fora de ordem.
+     * Atualiza status de entrega/leitura em suri_mensagens, comunicacao_logs e comunicados
+     * por lista de messageIds e também pelo watermark (Unix ms), respeitando a progressão
+     * de estados mesmo quando a API não devolveu o messageId no envio.
      */
     protected function atualizarStatusConfirmacao(
         array $payload,
@@ -436,14 +436,18 @@ class SuriWebhookService
         $messageIds = $this->getVal($payload, ['messageIds', 'MessageIds'], []);
         $watermark  = $this->getVal($payload, ['watermark', 'Watermark']);
 
-        $contato = $this->sincronizarContato($userRaw, $channelRaw, null, $timestamp);
+        $contato   = $this->sincronizarContato($userRaw, $channelRaw, null, $timestamp);
         $channelId = $this->getVal($channelRaw, ['Id', 'id']) ?? $contato?->channel_id;
+
+        $idsSincronizados = [];
 
         // 1. Atualiza ou cria (caso chegue antes do message-sent) cada messageId informado
         if (is_array($messageIds)) {
             foreach ($messageIds as $mId) {
                 $mIdStr = trim((string) $mId);
-                if ($mIdStr === '') continue;
+                if ($mIdStr === '') {
+                    continue;
+                }
 
                 $msg = SuriMensagem::firstOrNew([
                     'external_id' => $mIdStr,
@@ -467,42 +471,69 @@ class SuriWebhookService
                 }
 
                 $msg->save();
+
+                $this->sincronizarLogComunicacaoInscricao(
+                    contato: $contato,
+                    externalMessageId: $mIdStr,
+                    novoStatusWebhook: $novoStatus,
+                    timestamp: $timestamp,
+                    inscricaoIdFallback: $msg->inscricao_id
+                );
+
+                $idsSincronizados[$mIdStr] = true;
             }
         }
 
-        // 2. Aplica a regra do Watermark da documentação:
-        // "Todas as mensagens enviadas até esse instante (Unix ms) foram entregues / lidas"
+        // 2. Aplica a regra do Watermark em suri_mensagens e diretamente em comunicacao_logs
         if ($contato && is_numeric($watermark) && (int) $watermark > 0) {
             $watermarkMs = (int) $watermark;
 
-            $queryWatermark = SuriMensagem::where('suri_contato_id', $contato->id)
+            $mensagensWatermark = SuriMensagem::where('suri_contato_id', $contato->id)
                 ->where('direcao', 'out')
                 ->where('status_weight', '>=', self::WEIGHT_SENT)
                 ->where('status_weight', '<', $novoPeso)
                 ->whereNotNull('sent_timestamp_ms')
-                ->where('sent_timestamp_ms', '<=', $watermarkMs);
+                ->where('sent_timestamp_ms', '<=', $watermarkMs)
+                ->get();
 
-            $dadosUpdate = [
-                'status'          => $novoStatus,
-                'status_weight'   => $novoPeso,
-                $colunaTimestamp  => $timestamp,
-            ];
+            foreach ($mensagensWatermark as $m) {
+                $dadosUpdate = [
+                    'status'         => $novoStatus,
+                    'status_weight'  => $novoPeso,
+                    $colunaTimestamp => $timestamp,
+                ];
+                if ($novoStatus === 'read' && !$m->delivered_at) {
+                    $dadosUpdate['delivered_at'] = $timestamp;
+                }
+                $m->update($dadosUpdate);
 
-            if ($novoStatus === 'read') {
-                $queryWatermark->get()->each(function (SuriMensagem $m) use ($dadosUpdate, $timestamp) {
-                    if (!$m->delivered_at) {
-                        $dadosUpdate['delivered_at'] = $timestamp;
-                    }
-                    $m->update($dadosUpdate);
-                });
-            } else {
-                $queryWatermark->update($dadosUpdate);
+                if (!empty($m->external_id) && !isset($idsSincronizados[$m->external_id])) {
+                    $this->sincronizarLogComunicacaoInscricao(
+                        contato: $contato,
+                        externalMessageId: (string) $m->external_id,
+                        novoStatusWebhook: $novoStatus,
+                        timestamp: $timestamp,
+                        inscricaoIdFallback: $m->inscricao_id
+                    );
+                    $idsSincronizados[$m->external_id] = true;
+                }
             }
+
+            // Sincroniza diretamente em comunicacao_logs para cobrir envios sem messageId/suri_mensagens
+            $this->sincronizarLogsPorWatermark($contato, $novoStatus, $watermarkMs, $timestamp);
+        } elseif ($contato && empty($idsSincronizados)) {
+            // Fallback quando o webhook chega sem messageIds nem watermark
+            $this->sincronizarLogComunicacaoInscricao(
+                contato: $contato,
+                externalMessageId: null,
+                novoStatusWebhook: $novoStatus,
+                timestamp: $timestamp
+            );
         }
     }
 
     // =========================================================================
-    // MÉTODOS AUXILIARES DE SINCRONIZAÇÃO COM INSCRIÇÕES E UTILITÁRIOS
+    // MÉTODOS AUXILIARES DE SINCRONIZAÇÃO COM INSCRIÇÕES, LOGS E UTILITÁRIOS
     // =========================================================================
 
     /**
@@ -565,63 +596,254 @@ class SuriWebhookService
         return $contato;
     }
 
-    protected function sincronizarLogComunicacaoInscricao(
-        ?int $inscricaoId,
+    /**
+     * Base query para logs de WhatsApp em comunicacao_logs.
+     */
+    protected function queryLogsWhatsapp()
+    {
+        $query = ComunicacaoLog::query();
+
+        if (Schema::hasColumn('comunicacao_logs', 'canal')) {
+            $query->where('canal', 'whatsapp');
+        } else {
+            $query->where(function ($q) {
+                $q->where('template_nome', 'ilike', '%whatsapp%')
+                  ->orWhere('assunto', 'ilike', 'whatsapp:%');
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * Restringe a query de comunicacao_logs ao contato (por inscricao_id, suri_user_id ou telefone).
+     * Retorna false caso não haja nenhum identificador válido para evitar update amplo.
+     */
+    protected function aplicarFiltroContatoEmLogs($query, ?SuriContato $contato, ?int $inscricaoIdFallback = null): bool
+    {
+        $inscId     = $contato?->inscricao_id ?: $inscricaoIdFallback;
+        $suriUserId = trim((string) ($contato?->suri_user_id ?? ''));
+        $telefone   = (string) ($contato?->telefone ?? '');
+
+        $ddd    = '';
+        $final8 = '';
+        if ($telefone !== '') {
+            $digitos = preg_replace('/\D/', '', $telefone);
+            if (str_starts_with($digitos, '55') && strlen($digitos) >= 12) {
+                $digitos = substr($digitos, 2);
+            }
+            if (strlen($digitos) >= 10) {
+                $ddd    = substr($digitos, 0, 2);
+                $final8 = substr($digitos, -8);
+            }
+        }
+
+        if (!$inscId && $suriUserId === '' && ($ddd === '' || $final8 === '')) {
+            return false;
+        }
+
+        $query->where(function ($q) use ($inscId, $suriUserId, $ddd, $final8) {
+            if ($inscId) {
+                $q->orWhere('inscricao_id', $inscId);
+            }
+            if ($suriUserId !== '') {
+                $q->orWhere('destinatario', $suriUserId);
+            }
+            if ($ddd !== '' && $final8 !== '') {
+                $q->orWhereRaw("REGEXP_REPLACE(destinatario, '[^0-9]', '', 'g') LIKE ?", ["%{$ddd}%{$final8}"]);
+            }
+        });
+
+        return true;
+    }
+
+    /**
+     * Aplica a atualização de status/entrega/leitura em um ComunicacaoLog e reflete leitura no Comunicado pai.
+     */
+    protected function aplicarStatusEmComunicacaoLog(
+        ComunicacaoLog $log,
         ?string $externalMessageId,
         string $novoStatusWebhook,
         Carbon $timestamp,
         ?string $erroMotivo = null
     ): void {
-        if (!$inscricaoId && !$externalMessageId) {
+        $updates = [];
+
+        if ($externalMessageId && Schema::hasColumn('comunicacao_logs', 'suri_message_id') && empty($log->suri_message_id)) {
+            $updates['suri_message_id'] = $externalMessageId;
+        }
+
+        $temEntregueEm       = Schema::hasColumn('comunicacao_logs', 'entregue_em');
+        $temAbertoEm         = Schema::hasColumn('comunicacao_logs', 'aberto_em');
+        $temUltimaAberturaEm = Schema::hasColumn('comunicacao_logs', 'ultima_abertura_em');
+        $temAberturasCount   = Schema::hasColumn('comunicacao_logs', 'aberturas_count');
+
+        if ($novoStatusWebhook === 'sent') {
+            if ($log->status === 'pendente') {
+                $updates['status'] = 'enviado';
+            }
+            if (empty($log->data_envio)) {
+                $updates['data_envio'] = $timestamp;
+            }
+        } elseif ($novoStatusWebhook === 'delivered') {
+            if ($log->status !== 'lido') {
+                $updates['status'] = 'entregue';
+            }
+            if (empty($log->data_envio)) {
+                $updates['data_envio'] = $timestamp;
+            }
+            if ($temEntregueEm && empty($log->entregue_em)) {
+                $updates['entregue_em'] = $timestamp;
+            }
+        } elseif ($novoStatusWebhook === 'read') {
+            $updates['status'] = 'lido';
+
+            if (empty($log->data_envio)) {
+                $updates['data_envio'] = $timestamp;
+            }
+            if ($temAberturasCount) {
+                $updates['aberturas_count'] = max(1, (int) $log->aberturas_count);
+            }
+            if ($temAbertoEm && empty($log->aberto_em)) {
+                $updates['aberto_em'] = $timestamp;
+            }
+            if ($temUltimaAberturaEm) {
+                $updates['ultima_abertura_em'] = $timestamp;
+            }
+            if ($temEntregueEm && empty($log->entregue_em)) {
+                $updates['entregue_em'] = $timestamp;
+            }
+        } elseif ($novoStatusWebhook === 'error') {
+            if (!in_array($log->status, ['entregue', 'lido'], true)) {
+                $updates['status'] = 'erro';
+            }
+            if ($erroMotivo && Schema::hasColumn('comunicacao_logs', 'erro_mensagem')) {
+                $updates['erro_mensagem'] = $erroMotivo;
+            }
+        }
+
+        if (!empty($updates)) {
+            $log->update($updates);
+        }
+
+        if ($novoStatusWebhook === 'read') {
+            $this->sincronizarLeituraNoComunicado($log, $timestamp);
+        }
+    }
+
+    /**
+     * Reflete a confirmação de leitura do WhatsApp também no Comunicado pai,
+     * garantindo compatibilidade com o filtro de engajamento (abriu / nao_abriu) das esteiras.
+     */
+    protected function sincronizarLeituraNoComunicado(ComunicacaoLog $log, Carbon $timestamp): void
+    {
+        if (empty($log->comunicado_id)) {
             return;
         }
 
-        $query = \App\Modules\Comunicacao\Domain\Models\ComunicacaoLog::query()
-            ->when(\Illuminate\Support\Facades\Schema::hasColumn('comunicacao_logs', 'canal'), fn($q) => $q->where('canal', 'whatsapp'));
-
-        $log = null;
-        if ($externalMessageId && \Illuminate\Support\Facades\Schema::hasColumn('comunicacao_logs', 'suri_message_id')) {
-            $log = (clone $query)->where('suri_message_id', $externalMessageId)->latest('id')->first();
+        $comunicado = Comunicado::find($log->comunicado_id);
+        if (!$comunicado) {
+            return;
         }
 
-        if (!$log && $inscricaoId) {
-            $log = (clone $query)->where('inscricao_id', $inscricaoId)->latest('id')->first();
+        $updatesCom = [];
+        if (Schema::hasColumn('comunicados', 'aberturas_count') && (int) $comunicado->aberturas_count < 1) {
+            $updatesCom['aberturas_count'] = 1;
+        }
+        if (Schema::hasColumn('comunicados', 'aberto_em') && empty($comunicado->aberto_em)) {
+            $updatesCom['aberto_em'] = $timestamp;
+        }
+
+        if (!empty($updatesCom)) {
+            $comunicado->update($updatesCom);
+        }
+    }
+
+    /**
+     * Localiza e atualiza o ComunicacaoLog correspondente ao evento do webhook.
+     * Funciona mesmo quando a API de envio não devolveu messageId (faz fallback por contato/telefone).
+     */
+    protected function sincronizarLogComunicacaoInscricao(
+        ?SuriContato $contato,
+        ?string $externalMessageId,
+        string $novoStatusWebhook,
+        Carbon $timestamp,
+        ?string $erroMotivo = null,
+        ?int $inscricaoIdFallback = null
+    ): void {
+        $temColunaMsgId = Schema::hasColumn('comunicacao_logs', 'suri_message_id');
+        $log            = null;
+
+        // 1. Tentativa exata por suri_message_id
+        if ($externalMessageId && $temColunaMsgId) {
+            $log = $this->queryLogsWhatsapp()
+                ->where('suri_message_id', $externalMessageId)
+                ->latest('id')
+                ->first();
+        }
+
+        // 2. Fallback por contato (inscricao_id, suri_user_id ou telefone) priorizando logs sem suri_message_id
+        if (!$log) {
+            $queryContato = $this->queryLogsWhatsapp();
+            if ($this->aplicarFiltroContatoEmLogs($queryContato, $contato, $inscricaoIdFallback)) {
+                if ($temColunaMsgId) {
+                    $log = (clone $queryContato)
+                        ->whereNull('suri_message_id')
+                        ->where('created_at', '>=', $timestamp->copy()->subHours(72))
+                        ->latest('id')
+                        ->first();
+                }
+
+                if (!$log) {
+                    $log = (clone $queryContato)
+                        ->where('created_at', '>=', $timestamp->copy()->subDays(7))
+                        ->latest('id')
+                        ->first();
+                }
+            }
         }
 
         if (!$log) {
             return;
         }
 
-        $updates = [];
-        if ($externalMessageId && empty($log->suri_message_id)) {
-            $updates['suri_message_id'] = $externalMessageId;
+        $this->aplicarStatusEmComunicacaoLog($log, $externalMessageId, $novoStatusWebhook, $timestamp, $erroMotivo);
+    }
+
+    /**
+     * Aplica a regra de Watermark diretamente em comunicacao_logs para o contato,
+     * garantindo atualização no Dashboard e na Esteira mesmo sem messageId gravado no envio.
+     */
+    protected function sincronizarLogsPorWatermark(
+        SuriContato $contato,
+        string $novoStatusWebhook,
+        int $watermarkMs,
+        Carbon $timestamp
+    ): void {
+        if (!in_array($novoStatusWebhook, ['delivered', 'read'], true)) {
+            return;
         }
 
-        if ($novoStatusWebhook === 'sent' && $log->status === 'pendente') {
-            $updates['status']     = 'enviado';
-            $updates['data_envio'] = $log->data_envio ?: $timestamp;
-        } elseif ($novoStatusWebhook === 'delivered') {
-            if ($log->status !== 'lido') {
-                $updates['status'] = 'entregue';
-            }
-            if (\Illuminate\Support\Facades\Schema::hasColumn('comunicacao_logs', 'entregue_em') && !$log->entregue_em) {
-                $updates['entregue_em'] = $timestamp;
-            }
-        } elseif ($novoStatusWebhook === 'read') {
-            $updates['status']             = 'lido';
-            $updates['aberturas_count']    = max(1, ((int) $log->aberturas_count) + 1);
-            $updates['aberto_em']          = $log->aberto_em ?: $timestamp;
-            $updates['ultima_abertura_em'] = $timestamp;
-            if (\Illuminate\Support\Facades\Schema::hasColumn('comunicacao_logs', 'entregue_em') && !$log->entregue_em) {
-                $updates['entregue_em'] = $timestamp;
-            }
-        } elseif ($novoStatusWebhook === 'error') {
-            $updates['status']        = 'erro';
-            $updates['erro_mensagem'] = $erroMotivo ?: $log->erro_mensagem;
+        $limiteData = Carbon::createFromTimestampMs($watermarkMs)->addSeconds(5);
+
+        $query = $this->queryLogsWhatsapp();
+        if (!$this->aplicarFiltroContatoEmLogs($query, $contato)) {
+            return;
         }
 
-        if (!empty($updates)) {
-            $log->update($updates);
+        $statusAlvo = $novoStatusWebhook === 'read'
+            ? ['pendente', 'enviado', 'entregue']
+            : ['pendente', 'enviado'];
+
+        $logsPendentes = $query
+            ->whereIn('status', $statusAlvo)
+            ->whereRaw('COALESCE(data_envio, created_at) <= ?', [$limiteData->format('Y-m-d H:i:s')])
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get();
+
+        foreach ($logsPendentes as $log) {
+            $this->aplicarStatusEmComunicacaoLog($log, null, $novoStatusWebhook, $timestamp);
         }
     }
 
@@ -631,7 +853,6 @@ class SuriWebhookService
      */
     protected function localizarInscricaoCorrespondente(?string $telefone, ?string $email, ?string $documento): ?int
     {
-        // 1. Busca por CPF se houver
         if (!empty($documento)) {
             $docLimpo = preg_replace('/\D/', '', $documento);
             if (strlen($docLimpo) === 11) {
@@ -643,16 +864,15 @@ class SuriWebhookService
             }
         }
 
-        // 2. Busca por Telefone (tratando DDI 55 e 9º dígito do WhatsApp no Brasil)
         if (!empty($telefone)) {
             $digitos = preg_replace('/\D/', '', $telefone);
             if (str_starts_with($digitos, '55') && strlen($digitos) >= 12) {
-                $digitos = substr($digitos, 2); // Remove o DDI 55
+                $digitos = substr($digitos, 2);
             }
 
             if (strlen($digitos) >= 10) {
-                $ddd     = substr($digitos, 0, 2);
-                $final8  = substr($digitos, -8); // Últimos 8 dígitos são imutáveis com ou sem 9º dígito
+                $ddd    = substr($digitos, 0, 2);
+                $final8 = substr($digitos, -8);
 
                 $insc = Inscricao::whereNotNull('celular')
                     ->whereRaw("REGEXP_REPLACE(celular, '[^0-9]', '', 'g') LIKE ?", ["%{$ddd}%{$final8}"])
@@ -663,7 +883,6 @@ class SuriWebhookService
             }
         }
 
-        // 3. Busca por E-mail
         if (!empty($email) && filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $insc = Inscricao::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])
                 ->latest('id')
@@ -676,8 +895,7 @@ class SuriWebhookService
     }
 
     /**
-     * Registra ou atualiza a flag de WhatsApp na tabela inscricao_contatos,
-     * fazendo o ícone de WhatsApp na Gestão de Inscrições ficar verde quando o candidato responde.
+     * Registra ou atualiza a flag de WhatsApp na tabela inscricao_contatos.
      */
     protected function registrarInteracaoNoCrmInscricao(
         int $inscricaoId,
@@ -690,7 +908,6 @@ class SuriWebhookService
             return;
         }
 
-        // Se já houver um registro de WhatsApp nas últimas 2 horas, anexa/atualiza para não poluir com dezenas de linhas
         $ultimoContatoRecente = InscricaoContato::where('inscricao_id', $inscricaoId)
             ->where('canal', 'whatsapp')
             ->where('created_at', '>=', now()->subHours(2))
@@ -721,7 +938,6 @@ class SuriWebhookService
 
     /**
      * Converte o TimeSpan do .NET ("[d.]hh:mm:ss[.fffffff]") para total de segundos.
-     * Ex: "00:16:23.1200000" -> 983 segundos | "1.02:00:00" -> 93600 segundos.
      */
     public function parseTimeSpanToSeconds(?string $timespan): int
     {
@@ -729,15 +945,13 @@ class SuriWebhookService
             return 0;
         }
 
-        $str = trim($timespan);
+        $str  = trim($timespan);
         $dias = 0;
 
-        // Remove frações de segundo (.1200000) do final
         if (preg_match('/^(.*?\d{2}:\d{2}:\d{2})\.\d+$/', $str, $m)) {
             $str = $m[1];
         }
 
-        // Verifica se há dias na frente (ex: "2.04:30:10")
         if (preg_match('/^(\d+)\.(\d{1,2}:\d{2}:\d{2})$/', $str, $m)) {
             $dias = (int) $m[1];
             $str  = $m[2];
@@ -748,11 +962,7 @@ class SuriWebhookService
             return 0;
         }
 
-        $horas    = (int) $partes[0];
-        $minutos  = (int) $partes[1];
-        $segundos = (int) $partes[2];
-
-        return ($dias * 86400) + ($horas * 3600) + ($minutos * 60) + $segundos;
+        return ($dias * 86400) + ((int) $partes[0] * 3600) + ((int) $partes[1] * 60) + (int) $partes[2];
     }
 
     /**

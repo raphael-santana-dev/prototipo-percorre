@@ -7,13 +7,14 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Modules\Financeiro\Domain\Models\Orcamento;
 
 #[Layout('components.layouts.app')]
 #[Title('Aprovações de Orçamentos - Financeiro')]
 class OrcamentoAprovacaoManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public $filtroAno = '';
     public $filtroFilial = '';
@@ -24,6 +25,8 @@ class OrcamentoAprovacaoManager extends Component
 
     public function mount()
     {
+        $this->autorizarTela('financeiro.orcamento.aprovar', 'aprovações de orçamentos');
+
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
             ['label' => 'Financeiro', 'url' => '#'],
@@ -50,6 +53,10 @@ class OrcamentoAprovacaoManager extends Component
 
     public function avaliarOrcamento($id)
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.aprovar', 'analisar orçamento')) {
+            return null;
+        }
+
         return redirect()->route('financeiro.aprovacoes.editor', $id);
     }
 
@@ -125,6 +132,10 @@ class OrcamentoAprovacaoManager extends Component
 
     public function resetarStatusOrcamento(int $id): void
     {
+        if (!$this->autorizarAcao('financeiro.orcamento.editar', 'resetar status do orçamento')) {
+            return;
+        }
+
         $orcamento = Orcamento::with('itens')->findOrFail($id);
 
         $resultado = app(\App\Modules\Financeiro\Services\ProtheusOrcamentoService::class)

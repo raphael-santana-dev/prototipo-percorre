@@ -31,7 +31,7 @@ class RoleManager extends Component
 
     public function mount()
     {
-        $this->autorizarTela('acl.role.listar', 'perfis de acesso');
+        $this->autorizarTela('administracao.perfis.listar', 'perfis de acesso');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = true;
@@ -39,7 +39,7 @@ class RoleManager extends Component
 
     public function openModal()
     {
-        if (!$this->autorizarAcao('acl.role.criar', 'criar novos grupos de acesso')) {
+        if (!$this->autorizarAcao('administracao.perfis.criar', 'criar novos grupos de acesso')) {
             return;
         }
 
@@ -61,7 +61,7 @@ class RoleManager extends Component
 
     public function edit(int $id)
     {
-        if (!$this->autorizarAcao('acl.role.editar', 'editar grupos de acesso')) {
+        if (!$this->autorizarAcao('administracao.perfis.editar', 'editar grupos de acesso')) {
             return;
         }
 
@@ -82,7 +82,7 @@ class RoleManager extends Component
 
     public function save()
     {
-        $permissao = $this->isEditMode ? 'acl.role.editar' : 'acl.role.criar';
+        $permissao = $this->isEditMode ? 'administracao.perfis.editar' : 'administracao.perfis.criar';
         if (!$this->autorizarAcao($permissao, 'salvar grupos de acesso')) {
             return;
         }
@@ -120,7 +120,7 @@ class RoleManager extends Component
 
     public function delete(int $id)
     {
-        if (!$this->autorizarAcao('acl.role.excluir', 'excluir grupos de acesso')) {
+        if (!$this->autorizarAcao('administracao.perfis.excluir', 'excluir grupos de acesso')) {
             return;
         }
 

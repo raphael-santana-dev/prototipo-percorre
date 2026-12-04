@@ -8,13 +8,17 @@ use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Comunicacao\Services\EmailParserService;
 use App\Modules\Teste\Suri\Services\SuriApiService;
 use App\Helpers\BreadcrumbHelper;
+use App\Models\ConfiguracaoGeral;
 use App\Traits\WithEditingLock;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class TemplateForm extends Component
 {
     use WithEditingLock;
     use WithFileUploads;
+    use ValidaAcesso;
 
     public $templateId = null;
     public string $nome = '';
@@ -42,10 +46,23 @@ class TemplateForm extends Component
     public string $abaPreview = 'email'; // 'email', 'whatsapp' ou 'json_suri'
     public string $buscaVariavel = '';
 
+    // Gestão de Variáveis Globais (Personalizadas)
+    public bool $modalVariavelGlobalAberto = false;
+    public array $variaveisGlobais = [];
+    public string $globalVarChave = '';
+    public string $globalVarValor = '';
+    public string $globalVarDescricao = '';
+    public ?string $globalVarEditandoKey = null;
+
     public array $breadcrumbs = [];
 
     public function mount($id = null)
     {
+        $this->autorizarTela(
+            $id ? 'comunicacao.templates.editar' : 'comunicacao.templates.criar',
+            $id ? 'edição de template' : 'criação de template'
+        );
+
         if ($id) {
             $template = EmailTemplate::findOrFail($id);
             $this->templateId = $template->id;
@@ -76,9 +93,97 @@ class TemplateForm extends Component
             $this->checkAndAcquireLock();
         }
 
+        $this->carregarVariaveisGlobais();
         $this->sincronizarVariaveisCorpo();
         $this->abaPreview = ($this->canal === 'whatsapp') ? 'whatsapp' : 'email';
         $this->breadcrumbs = BreadcrumbHelper::generate();
+    }
+
+    public function carregarVariaveisGlobais(): void
+    {
+        $this->variaveisGlobais = EmailParserService::obterVariaveisGlobais();
+    }
+
+    public function abrirModalVariavelGlobal(?string $chaveEditar = null): void
+    {
+        $this->resetErrorBag(['globalVarChave', 'globalVarValor', 'globalVarDescricao']);
+        $this->carregarVariaveisGlobais();
+
+        if ($chaveEditar && isset($this->variaveisGlobais[$chaveEditar])) {
+            $this->globalVarEditandoKey = $chaveEditar;
+            $this->globalVarChave       = $chaveEditar;
+            $this->globalVarValor       = (string) ($this->variaveisGlobais[$chaveEditar]['valor'] ?? '');
+            $this->globalVarDescricao   = (string) ($this->variaveisGlobais[$chaveEditar]['descricao'] ?? '');
+        } else {
+            $this->globalVarEditandoKey = null;
+            $this->globalVarChave       = '';
+            $this->globalVarValor       = '';
+            $this->globalVarDescricao   = '';
+        }
+
+        $this->modalVariavelGlobalAberto = true;
+    }
+
+    public function salvarVariavelGlobal(): void
+    {
+        $chaveNormalizada = Str::slug(trim($this->globalVarChave), '_');
+        $this->globalVarChave = $chaveNormalizada;
+
+        $this->validate([
+            'globalVarChave'     => ['required', 'string', 'min:2', 'max:60', 'regex:/^[a-z0-9_]+$/'],
+            'globalVarValor'     => ['required', 'string', 'max:2000'],
+            'globalVarDescricao' => ['nullable', 'string', 'max:180'],
+        ], [
+            'globalVarChave.required' => 'Informe o identificador da variável.',
+            'globalVarChave.regex'    => 'Use apenas letras minúsculas, números e underline (_).',
+            'globalVarValor.required' => 'Defina o valor que esta variável irá exibir.',
+        ]);
+
+        $globais = EmailParserService::obterVariaveisGlobais();
+
+        if ($this->globalVarEditandoKey && $this->globalVarEditandoKey !== $chaveNormalizada) {
+            unset($globais[$this->globalVarEditandoKey]);
+        }
+
+        $globais[$chaveNormalizada] = [
+            'valor'     => trim($this->globalVarValor),
+            'descricao' => trim($this->globalVarDescricao),
+        ];
+
+        ConfiguracaoGeral::updateOrCreate(
+            ['chave' => 'comunicacao_variaveis_globais'],
+            ['valor' => json_encode($globais, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]
+        );
+
+        $this->variaveisGlobais     = $globais;
+        $this->globalVarEditandoKey = null;
+        $this->globalVarChave       = '';
+        $this->globalVarValor       = '';
+        $this->globalVarDescricao   = '';
+
+        $this->sincronizarVariaveisCorpo();
+        $this->dispatch('sucesso', msg: "Variável global '{{{$chaveNormalizada}}}' salva com sucesso!");
+    }
+
+    public function removerVariavelGlobal(string $chave): void
+    {
+        $globais = EmailParserService::obterVariaveisGlobais();
+        unset($globais[$chave]);
+
+        ConfiguracaoGeral::updateOrCreate(
+            ['chave' => 'comunicacao_variaveis_globais'],
+            ['valor' => json_encode($globais, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]
+        );
+
+        $this->variaveisGlobais = $globais;
+        if ($this->globalVarEditandoKey === $chave) {
+            $this->globalVarEditandoKey = null;
+            $this->globalVarChave = '';
+            $this->globalVarValor = '';
+            $this->globalVarDescricao = '';
+        }
+
+        $this->dispatch('sucesso', msg: "Variável global '{{{$chave}}}' removida.");
     }
 
     public function fecharFeedbackSuri(): void
@@ -113,17 +218,28 @@ class TemplateForm extends Component
         $clean = strip_tags(html_entity_decode($this->corpo, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         preg_match_all('/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/', $clean, $matches);
         $vars = array_values(array_unique($matches[1] ?? []));
+        $globais = $this->variaveisGlobais ?: EmailParserService::obterVariaveisGlobais();
 
         $novosExemplos = [];
         foreach ($vars as $v) {
-            $novosExemplos[$v] = $this->bodyExamples[$v] ?? match (true) {
-                str_contains(strtolower($v), 'nome')  => 'Maria',
-                str_contains(strtolower($v), 'valor') => 'R$ 249,90',
-                str_contains(strtolower($v), 'data')  => '10/08/2026',
-                default                               => strtoupper($v),
-            };
+            $vLower = strtolower($v);
+            $valorGlobal = isset($globais[$vLower]['valor']) ? trim((string) $globais[$vLower]['valor']) : null;
+
+            $novosExemplos[$v] = $this->bodyExamples[$v] ?? ($valorGlobal !== null && $valorGlobal !== ''
+                ? Str::limit($valorGlobal, 60)
+                : match (true) {
+                    str_contains($vLower, 'nome')  => 'Maria',
+                    str_contains($vLower, 'valor') => 'R$ 249,90',
+                    str_contains($vLower, 'data')  => '10/08/2026',
+                    default                        => strtoupper($v),
+                });
+
             if (!isset($this->suriVariableMap[$v])) {
-                $this->suriVariableMap[$v] = is_numeric($v) ? 'nome' : strtolower($v);
+                if (isset($globais[$vLower])) {
+                    $this->suriVariableMap[$v] = 'global:' . $vLower;
+                } else {
+                    $this->suriVariableMap[$v] = is_numeric($v) ? 'nome' : $vLower;
+                }
             }
         }
         $this->bodyExamples = $novosExemplos;
@@ -139,15 +255,13 @@ class TemplateForm extends Component
 
         if ($novoCanal === 'whatsapp') {
             $this->abaPreview = 'whatsapp';
-        } elseif ($novoCanal === 'email') {
-            $this->abaPreview = 'email';
+        } elseif ($novoCanal === 'email') {$this->abaPreview = 'email';
         }
     }
 
     public function adicionarBotao(int $tipoSuri = 2): void
     {
-        if (count($this->botoes) >= 10) {
-            $this->dispatch('erro', msg: 'Limite máximo de 10 botões por template atingido.');
+        if (count($this->botoes) >= 10) {$this->dispatch('erro', msg: 'Limite máximo de 10 botões por template atingido.');
             return;
         }
 
@@ -186,7 +300,7 @@ class TemplateForm extends Component
                 'sample_file_base64' => $this->sampleFileBase64
                     ? substr($this->sampleFileBase64, 0, 48) . '...'
                     : '',
-                'body_examples'      => $this->bodyExamples,
+                'body_examples'      =>$this->bodyExamples,
                 'variable_map'       => $this->suriVariableMap,
             ],
         ]);
@@ -196,8 +310,12 @@ class TemplateForm extends Component
 
     public function salvar()
     {
-        if ($this->isLockedByOther) {
-            $this->dispatch('erro', msg: 'Este template está sendo editado por outro usuário.');
+        $chave =$this->templateId ? 'comunicacao.templates.editar' : 'comunicacao.templates.criar';
+        if (!$this->autorizarAcao($chave,$this->templateId ? 'atualizar template' : 'criar template')) {
+            return null;
+        }
+
+        if ($this->isLockedByOther) {$this->dispatch('erro', msg: 'Este template está sendo editado por outro usuário.');
             return;
         }
 
@@ -217,79 +335,65 @@ class TemplateForm extends Component
 
         if (in_array($this->canal, ['email', 'ambos'])) {
             $regras['assunto'] = 'required|min:3|max:255';
-        } else {
-            $regras['assunto'] = 'nullable|max:255';
+        } else {$regras['assunto'] = 'nullable|max:255';
         }
 
         if (in_array($this->canal, ['whatsapp', 'ambos'])) {
-            if ($this->suriHeaderMode === 'image') {
-                $regras['sampleFileUrl']  = 'required|url';
-                $regras['sampleFileName'] = 'required|string|max:120';
-                $mensagens['sampleFileUrl.required']  = 'Informe a URL pública da imagem de exemplo do cabeçalho.';
+            if ($this->suriHeaderMode === 'image') {$regras['sampleFileUrl']  = 'required|url';
+                $regras['sampleFileName'] = 'required|string|max:120';$mensagens['sampleFileUrl.required']  = 'Informe a URL pública da imagem de exemplo do cabeçalho.';
                 $mensagens['sampleFileName.required'] = 'Informe o nome do arquivo da imagem (ex: promo.png).';
-            } elseif ($this->suriHeaderMode === 'document') {
-                $regras['sampleFileBase64'] = 'required|string|starts_with:data:application/pdf;base64,';
-                $regras['sampleFileName']   = 'required|string|max:120';
-                $mensagens['sampleFileBase64.required'] = 'Faça o upload de um PDF ou cole o Base64 do documento de exemplo.';
+            } elseif ($this->suriHeaderMode === 'document') {$regras['sampleFileBase64'] = 'required|string|starts_with:data:application/pdf;base64,';
+                $regras['sampleFileName']   = 'required|string|max:120';$mensagens['sampleFileBase64.required'] = 'Faça o upload de um PDF ou cole o Base64 do documento de exemplo.';
                 $mensagens['sampleFileName.required']   = 'Informe o nome do arquivo PDF (ex: fatura-exemplo.pdf).';
             }
 
-            if (!empty($this->botoes)) {
-                $qtdLigar  = 0;
+            if (!empty($this->botoes)) {$qtdLigar  = 0;
                 $qtdCopiar = 0;
                 $qtdUrl    = 0;
 
-                foreach ($this->botoes as $idx => $btn) {
-                    $num = $idx + 1;
+                foreach ($this->botoes as $idx =>$btn) {
+                    $num =$idx + 1;
                     $tipoSuri = (int) ($btn['suri_type'] ?? 2);
 
                     $regras["botoes.{$idx}.texto"] = 'required|string|max:60';
                     $mensagens["botoes.{$idx}.texto.required"] = "Informe o texto do botão #{$num}.";
 
-                    if ($tipoSuri === 0) {
-                        $qtdUrl++;
+                    if ($tipoSuri === 0) {$qtdUrl++;
                         $regras["botoes.{$idx}.url"] = [
                             'required',
                             'string',
-                            function ($attr, $val, $fail) use ($btn, $num) {
+                            function ($attr, $val,$fail) use ($btn,$num) {
                                 if (str_contains($val, '{{')) {
-                                    if (!preg_match('/\{\{1\}\}$/', trim($val))) {
-                                        $fail("No botão #{$num}, a variável dinâmica só é permitida no final da URL (ex: https://site.com/rota/{{1}}).");
+                                    if (!preg_match('/\{\{1\}\}$/', trim($val))) {$fail("No botão #{$num}, a variável dinâmica só é permitida no final da URL (ex: https://site.com/rota/{{1}}).");
                                     }
-                                    if (empty(trim((string) ($btn['example'] ?? '')))) {
-                                        $fail("No botão #{$num} com URL dinâmica, o campo 'Exemplo do trecho final' é obrigatório.");
+                                    if (empty(trim((string) ($btn['example'] ?? '')))) {$fail("No botão #{$num} com URL dinâmica, o campo 'Exemplo do trecho final' é obrigatório.");
                                     }
                                 }
                             },
                         ];
                     } elseif ($tipoSuri === 1) {
-                        $qtdLigar++;
-                        $regras["botoes.{$idx}.phone"] = ['required', 'regex:/^\+\d{10,15}$/'];
+                        $qtdLigar++;$regras["botoes.{$idx}.phone"] = ['required', 'regex:/^\+\d{10,15}$/'];
                         $mensagens["botoes.{$idx}.phone.required"] = "Informe o telefone com +DDI+DDD+Número no botão #{$num} (ex: +5585991976502).";
                         $mensagens["botoes.{$idx}.phone.regex"]    = "O telefone do botão #{$num} deve começar com + seguido de DDI, DDD e número (ex: +5585991976502).";
-                    } elseif ($tipoSuri === 3) {
-                        $qtdCopiar++;
+                    } elseif ($tipoSuri === 3) {$qtdCopiar++;
                         $regras["botoes.{$idx}.example"] = 'required|string|max:60';
                         $mensagens["botoes.{$idx}.example.required"] = "Informe o código de exemplo obrigatório no botão de copiar código #{$num} (ex: SURI20).";
                     }
                 }
 
-                if ($qtdLigar > 1) {
-                    $this->addError('botoes', 'A Meta permite no máximo 1 botão de LIGAR por template.');
+                if ($qtdLigar > 1) {$this->addError('botoes', 'A Meta permite no máximo 1 botão de LIGAR por template.');
                     return;
                 }
-                if ($qtdCopiar > 1) {
-                    $this->addError('botoes', 'A Meta permite no máximo 1 botão de COPIAR CÓDIGO por template.');
+                if ($qtdCopiar > 1) {$this->addError('botoes', 'A Meta permite no máximo 1 botão de COPIAR CÓDIGO por template.');
                     return;
                 }
-                if ($qtdUrl > 2) {
-                    $this->addError('botoes', 'A Meta permite no máximo 2 botões de URL por template.');
+                if ($qtdUrl > 2) {$this->addError('botoes', 'A Meta permite no máximo 2 botões de URL por template.');
                     return;
                 }
             }
         }
 
-        $this->validate($regras, $mensagens);
+        $this->validate($regras,$mensagens);
 
         $configSuri = [
             'category'           => $this->suriCategory,
@@ -309,16 +413,23 @@ class TemplateForm extends Component
         ];
 
         if (Schema::hasColumn('email_templates', 'canal')) {
-            $dados['canal'] = $this->canal;
+            $dados['canal'] =$this->canal;
         }
         if (Schema::hasColumn('email_templates', 'status')) {
-            $dados['status'] = (bool) $this->status;
+            $statusFinal = (bool)$this->status;
+            if ($this->templateId) {$podeStatus = feature('comunicacao.templates.status')
+                    && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicacao.templates.status'));
+                if (!$podeStatus) {
+                    $statusFinal = (bool) (EmailTemplate::findOrFail($this->templateId)->status ?? true);
+                }
+            }
+            $dados['status'] =$statusFinal;
         }
         if (Schema::hasColumn('email_templates', 'botoes')) {
             $dados['botoes'] = in_array($this->canal, ['whatsapp', 'ambos']) ? array_values($this->botoes) : [];
         }
         if (Schema::hasColumn('email_templates', 'configuracoes_suri')) {
-            $dados['configuracoes_suri'] = $configSuri;
+            $dados['configuracoes_suri'] =$configSuri;
         }
 
         if ($this->templateId) {
@@ -326,22 +437,18 @@ class TemplateForm extends Component
             $template->update($dados);
         } else {
             $template = EmailTemplate::create($dados);
-            $this->templateId = $template->id;
+            $this->templateId =$template->id;
         }
 
         if (in_array($this->canal, ['whatsapp', 'ambos']) && empty($template->suri_template_id)) {
-            $suriService = app(SuriApiService::class);
-            $resSync = $suriService->syncTemplateComDetalhes($template);
+            $suriService = app(SuriApiService::class);$resSync = $suriService->syncTemplateComDetalhes($template);
 
-            if (!empty($resSync['suri_template_id'])) {
-                $template->update(['suri_template_id' => $resSync['suri_template_id']]);
-                $this->feedbackSuri = [
+            if (!empty($resSync['suri_template_id'])) {$template->update(['suri_template_id' => $resSync['suri_template_id']]);$this->feedbackSuri = [
                     'sucesso' => true,
                     'titulo'  => 'Sincronizado com a Suri!',
                     'detalhe' => "Template registrado na Suri com ID: {$resSync['suri_template_id']}",
                     'http'    => $resSync['http_status'] ?? 200,
-                ];
-                $this->dispatch('sucesso', msg: "Template salvo e sincronizado com a Suri (ID: {$resSync['suri_template_id']})!");
+                ];$this->dispatch('sucesso', msg: "Template salvo e sincronizado com a Suri (ID: {$resSync['suri_template_id']})!");
             } else {
                 $erroDetalhe = data_get($resSync, 'resposta.error.message')
                     ?? data_get($resSync, 'resposta.error')
@@ -356,8 +463,7 @@ class TemplateForm extends Component
                     'titulo'  => 'Falha na Integração com a Suri',
                     'detalhe' => (string) $erroDetalhe,
                     'http'    => $resSync['http_status'] ?? 500,
-                ];
-                $this->dispatch('erro', msg: "Template salvo no sistema, mas a Suri retornou erro: {$erroDetalhe}");
+                ];$this->dispatch('erro', msg: "Template salvo no sistema, mas a Suri retornou erro: {$erroDetalhe}");
                 return;
             }
         } else {
@@ -371,17 +477,15 @@ class TemplateForm extends Component
     {
         $dicionarioCompleto = EmailParserService::getDicionarioDisponivel();
 
-        if (!empty(trim($this->buscaVariavel))) {
-            $termo = mb_strtolower(trim($this->buscaVariavel), 'UTF-8');
-            $filtrado = [];
-            foreach ($dicionarioCompleto as $categoria => $vars) {
-                foreach ($vars as $chave => $desc) {
-                    if (str_contains(mb_strtolower($chave, 'UTF-8'), $termo) || str_contains(mb_strtolower($desc, 'UTF-8'), $termo)) {
-                        $filtrado[$categoria][$chave] = $desc;
+        if (!empty(trim($this->buscaVariavel))) {$termo = mb_strtolower(trim($this->buscaVariavel), 'UTF-8');$filtrado = [];
+            foreach ($dicionarioCompleto as$categoria => $vars) {$catMatch = str_contains(mb_strtolower($categoria, 'UTF-8'),$termo);
+                foreach ($vars as $chave =>$desc) {
+                    if ($catMatch || str_contains(mb_strtolower($chave, 'UTF-8'),$termo) || str_contains(mb_strtolower($desc, 'UTF-8'),$termo)) {
+                        $filtrado[$categoria][$chave] =$desc;
                     }
                 }
             }
-            $dicionarioCompleto = $filtrado;
+            $dicionarioCompleto =$filtrado;
         }
 
         return view('livewire.comunicacao.template.template-form', [

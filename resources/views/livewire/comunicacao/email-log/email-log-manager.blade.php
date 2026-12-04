@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -137,17 +143,21 @@
                     </td>
                     <td class="px-4 py-3 text-right whitespace-nowrap">
                         <div class="flex items-center justify-end gap-1">
-                            @if($log->status === 'erro')
+                            @if($log->status === 'erro' && $pode('comunicacao.monitor_emails.erro'))
                                 <button wire:click="verErro({{ $log->id }})" class="p-1.5 text-red-600 rounded hover:bg-red-50 transition" title="Ver Log de Erro">
                                     <i class="text-base ph ph-warning-circle"></i>
                                 </button>
                             @endif
-                            <button wire:click="verMetricas({{ $log->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Rastreamento de Abertura e Cliques">
-                                <i class="text-base ph ph-chart-bar"></i>
-                            </button>
-                            <button wire:click="verPreview({{ $log->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Pré-visualizar E-mail">
-                                <i class="text-base ph ph-eye"></i>
-                            </button>
+                            @if($pode('comunicacao.monitor_emails.inspecionar'))
+                                <button wire:click="verMetricas({{ $log->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Rastreamento de Abertura e Cliques">
+                                    <i class="text-base ph ph-chart-bar"></i>
+                                </button>
+                            @endif
+                            @if($pode('comunicacao.monitor_emails.visualizar'))
+                                <button wire:click="verPreview({{ $log->id }})" class="p-1.5 text-gray-400 rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 transition" title="Pré-visualizar E-mail">
+                                    <i class="text-base ph ph-eye"></i>
+                                </button>
+                            @endif
                         </div>
                     </td>
                 </tr>

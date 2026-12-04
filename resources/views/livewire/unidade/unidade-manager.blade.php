@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     <x-page-header 
         title="Unidades" 
@@ -7,11 +13,13 @@
         :breadcrumbs="$breadcrumbs" 
         :metricas="$metricas ?? null">
 
-        <x-slot name="actions">
-            <button wire:click="openModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
-                <i class="ph ph-plus"></i> Nova Unidade
-            </button>
-        </x-slot>
+        @if($pode('instituicao.unidades.criar'))
+            <x-slot name="actions">
+                <button wire:click="openModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
+                    <i class="ph ph-plus"></i> Nova Unidade
+                </button>
+            </x-slot>
+        @endif
     </x-page-header>
 
     <x-table
@@ -41,9 +49,15 @@
                 </td>
 
                 <td class="px-4 py-3 whitespace-nowrap">
-                    <button type="button" wire:click="showQuickView({{ $unidade->id }})" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 border border-gray-200 dark:border-gray-700 transition">
-                        <span>{{ $unidade->cursos_count ?? 0 }} {{ ($unidade->cursos_count ?? 0) === 1 ? 'curso vinculado' : 'cursos vinculados' }}</span>
-                    </button>
+                    @if($pode('instituicao.unidades.visualizar'))
+                        <button type="button" wire:click="showQuickView({{ $unidade->id }})" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 border border-gray-200 dark:border-gray-700 transition">
+                            <span>{{ $unidade->cursos_count ?? 0 }} {{ ($unidade->cursos_count ?? 0) === 1 ? 'curso vinculado' : 'cursos vinculados' }}</span>
+                        </button>
+                    @else
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-gray-50 text-gray-600 dark:bg-gray-800 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
+                            {{ $unidade->cursos_count ?? 0 }} {{ ($unidade->cursos_count ?? 0) === 1 ? 'curso vinculado' : 'cursos vinculados' }}
+                        </span>
+                    @endif
                 </td>
                 
                 <td class="px-4 py-3 whitespace-nowrap">
@@ -52,28 +66,42 @@
                 </td>
                 
                 <td class="px-4 py-3 whitespace-nowrap">
-                    <div class="flex items-center gap-2">
-                        <x-toggle :status="$unidade->status === 'Ativa'" action="toggleStatus({{ $unidade->id }})" />
-                        <span class="text-[11px] font-medium {{ $unidade->status === 'Ativa' ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                    @if($pode('instituicao.unidades.status'))
+                        <div class="flex items-center gap-2">
+                            <x-toggle :status="$unidade->status === 'Ativa'" action="toggleStatus({{ $unidade->id }})" />
+                            <span class="text-[11px] font-medium {{ $unidade->status === 'Ativa' ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                                {{ $unidade->status === 'Ativa' ? 'Ativa' : 'Inativa' }}
+                            </span>
+                        </div>
+                    @else
+                        <span class="px-2 py-0.5 text-[11px] font-medium rounded border {{ $unidade->status === 'Ativa' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-50 text-gray-500 border-gray-200' }}">
                             {{ $unidade->status === 'Ativa' ? 'Ativa' : 'Inativa' }}
                         </span>
-                    </div>
+                    @endif
                 </td>
                 
                 <td class="px-4 py-3 whitespace-nowrap text-right">
                     <div class="flex items-center justify-end gap-1">
-                        <button wire:click="showQuickView({{ $unidade->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Visualização Rápida">
-                            <i class="text-base ph ph-info"></i>
-                        </button>
-                        <a href="{{ route('unidades.show', $unidade->id) }}" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Página Completa">
-                            <i class="text-base ph ph-eye"></i>
-                        </a>
-                        <button wire:click="edit({{ $unidade->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Editar">
-                            <i class="text-base ph ph-pencil-simple"></i>
-                        </button>
-                        <button wire:click="delete({{ $unidade->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800" title="Excluir Unidade" onclick="confirm('Excluir permanentemente esta unidade do sistema?') || event.stopImmediatePropagation()">
-                            <i class="text-base ph ph-trash"></i>
-                        </button>
+                        @if($pode('instituicao.unidades.visualizar'))
+                            <button wire:click="showQuickView({{ $unidade->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Visualização Rápida">
+                                <i class="text-base ph ph-info"></i>
+                            </button>
+                        @endif
+                        @if($pode('instituicao.unidades.detalhar'))
+                            <a href="{{ route('unidades.show', $unidade->id) }}" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Página Completa">
+                                <i class="text-base ph ph-eye"></i>
+                            </a>
+                        @endif
+                        @if($pode('instituicao.unidades.editar'))
+                            <button wire:click="edit({{ $unidade->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Editar">
+                                <i class="text-base ph ph-pencil-simple"></i>
+                            </button>
+                        @endif
+                        @if($pode('instituicao.unidades.excluir'))
+                            <button wire:click="delete({{ $unidade->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800" title="Excluir Unidade" onclick="confirm('Excluir permanentemente esta unidade do sistema?') || event.stopImmediatePropagation()">
+                                <i class="text-base ph ph-trash"></i>
+                            </button>
+                        @endif
                     </div>
                 </td>
             </tr>
@@ -97,14 +125,27 @@
                         <div>{{ $unidade->cursos_count ?? 0 }} curso(s) vinculado(s)</div>
                     </div>
                     <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700">
-                        <div class="flex items-center gap-2">
-                            <x-toggle :status="$unidade->status === 'Ativa'" action="toggleStatus({{ $unidade->id }})" />
-                            <span class="text-[11px] font-medium {{ $unidade->status === 'Ativa' ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">{{ $unidade->status === 'Ativa' ? 'Ativa' : 'Inativa' }}</span>
-                        </div>
+                        @if($pode('instituicao.unidades.status'))
+                            <div class="flex items-center gap-2">
+                                <x-toggle :status="$unidade->status === 'Ativa'" action="toggleStatus({{ $unidade->id }})" />
+                                <span class="text-[11px] font-medium {{ $unidade->status === 'Ativa' ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">{{ $unidade->status === 'Ativa' ? 'Ativa' : 'Inativa' }}</span>
+                            </div>
+                        @else
+                            <span class="px-2 py-0.5 text-[11px] font-medium rounded border {{ $unidade->status === 'Ativa' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-50 text-gray-500 border-gray-200' }}">{{ $unidade->status === 'Ativa' ? 'Ativa' : 'Inativa' }}</span>
+                        @endif
                         <div class="flex items-center gap-1">
-                            <button wire:click="showQuickView({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded"><i class="text-base ph ph-info"></i></button>
-                            <button wire:click="edit({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded"><i class="text-base ph ph-pencil-simple"></i></button>
-                            <button wire:click="delete({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-red-600 rounded" onclick="confirm('Excluir esta unidade?') || event.stopImmediatePropagation()"><i class="text-base ph ph-trash"></i></button>
+                            @if($pode('instituicao.unidades.visualizar'))
+                                <button wire:click="showQuickView({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Visualização Rápida"><i class="text-base ph ph-info"></i></button>
+                            @endif
+                            @if($pode('instituicao.unidades.detalhar'))
+                                <a href="{{ route('unidades.show', $unidade->id) }}" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Página Completa"><i class="text-base ph ph-eye"></i></a>
+                            @endif
+                            @if($pode('instituicao.unidades.editar'))
+                                <button wire:click="edit({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Editar"><i class="text-base ph ph-pencil-simple"></i></button>
+                            @endif
+                            @if($pode('instituicao.unidades.excluir'))
+                                <button wire:click="delete({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-red-600 rounded" title="Excluir" onclick="confirm('Excluir esta unidade?') || event.stopImmediatePropagation()"><i class="text-base ph ph-trash"></i></button>
+                            @endif
                         </div>
                     </div>
                 </div>
@@ -131,7 +172,7 @@
 
                     <div class="md:col-span-3">
                         <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Status</label>
-                        <select wire:model="status" class="w-full">
+                        <select wire:model="status" @disabled($isEditMode && !$pode('instituicao.unidades.status')) class="w-full disabled:opacity-60 disabled:cursor-not-allowed">
                             <option value="Ativa">Ativa</option>
                             <option value="Inativa">Inativa</option>
                         </select>

@@ -11,6 +11,7 @@ use Livewire\WithPagination;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\ComPadraoListagem;
 use App\Traits\WithToggleStatus;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Facades\Cache;
 use App\Modules\ACL\Domain\Models\Permission;
 
@@ -18,7 +19,7 @@ use App\Modules\ACL\Domain\Models\Permission;
 #[Title('Gerenciar Features - Administrativo')]
 class FeatureManager extends Component
 {
-    use WithPagination, ComPadraoListagem, WithToggleStatus;
+    use WithPagination, ComPadraoListagem, WithToggleStatus, ValidaAcesso;
 
     public $modalAberto = false;
     public $modalConfirmacaoAberto = false;
@@ -37,7 +38,7 @@ class FeatureManager extends Component
 
     public function mount()
     {
-        //abort_if(!auth()->user()->hasRole('dev'), 403);
+        $this->autorizarTela('administracao.features.listar', 'gerenciamento de features');
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = true;
     }
@@ -57,6 +58,11 @@ class FeatureManager extends Component
 
     public function abrirModal($id = null)
     {
+        $chave = $id ? 'administracao.features.editar' : 'administracao.features.criar';
+        if (!$this->autorizarAcao($chave, $id ? 'editar feature' : 'criar feature')) {
+            return;
+        }
+
         $this->resetValidation();
         $this->reset(['featureId', 'items', 'replicar_para_permissoes', 'modalConfirmacaoAberto', 'pendenciasReplicacao']);
 
@@ -101,6 +107,11 @@ class FeatureManager extends Component
 
     public function salvar()
     {
+        $chave = $this->featureId ? 'administracao.features.editar' : 'administracao.features.criar';
+        if (!$this->autorizarAcao($chave, $this->featureId ? 'atualizar feature' : 'cadastrar feature')) {
+            return;
+        }
+
         $this->validate([
             'items.*.module' => 'required|string|min:2',
             'items.*.submodule' => 'nullable|string',
@@ -230,6 +241,10 @@ class FeatureManager extends Component
 
     public function excluir($id)
     {
+        if (!$this->autorizarAcao('administracao.features.excluir', 'excluir feature')) {
+            return;
+        }
+
         $feature = Feature::findOrFail($id);
         $featureName = $feature->name;
         $feature->delete();
@@ -240,6 +255,10 @@ class FeatureManager extends Component
 
     public function toggleStatus($id)
     {
+        if (!$this->autorizarAcao('administracao.features.status', 'alterar status da feature')) {
+            return;
+        }
+
         $feature = Feature::findOrFail($id);
         $service = app(FeatureService::class);
         $service->toggle($feature->name, !$feature->is_active);

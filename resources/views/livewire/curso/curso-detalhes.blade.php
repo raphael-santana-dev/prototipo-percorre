@@ -32,6 +32,31 @@
         </div>
     </x-details-card>
 
+    {{-- RESUMO E APLICAÇÃO DO CURSO --}}
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+        <div class="bg-white border border-gray-200 shadow-sm rounded-xl p-5">
+            <h3 class="text-xs font-bold tracking-wider text-gray-500 uppercase flex items-center gap-2 mb-3 border-b border-gray-100 pb-2">
+                <i class="ph-fill ph-book-open-text text-lg text-purpura-500"></i> Resumo do Curso
+            </h3>
+            @if(!empty(trim((string) $this->curso->resumo)))
+                <p class="text-sm text-gray-700 leading-relaxed whitespace-pre-line">{{ $this->curso->resumo }}</p>
+            @else
+                <p class="text-xs text-gray-400 italic">Nenhum resumo cadastrado para este curso.</p>
+            @endif
+        </div>
+
+        <div class="bg-white border border-gray-200 shadow-sm rounded-xl p-5">
+            <h3 class="text-xs font-bold tracking-wider text-gray-500 uppercase flex items-center gap-2 mb-3 border-b border-gray-100 pb-2">
+                <i class="ph-fill ph-briefcase text-lg text-emerald-500"></i> Aplicação do Curso
+            </h3>
+            @if(!empty(trim((string) $this->curso->aplicacao)))
+                <p class="text-sm text-gray-700 leading-relaxed whitespace-pre-line">{{ $this->curso->aplicacao }}</p>
+            @else
+                <p class="text-xs text-gray-400 italic">Nenhuma aplicação cadastrada para este curso.</p>
+            @endif
+        </div>
+    </div>
+
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
         
         <div class="space-y-6 lg:col-span-1">
@@ -67,23 +92,61 @@
 
             <div class="bg-white border border-gray-200 shadow-sm rounded-xl p-5">
                 <h3 class="text-xs font-bold tracking-wider text-gray-500 uppercase flex items-center gap-2 mb-4 border-b border-gray-100 pb-2">
-                    <i class="ph-fill ph-chalkboard-teacher text-lg text-ponkan-500"></i> Corpo Docente
+                    <i class="ph-fill ph-chalkboard-teacher text-lg text-ponkan-500"></i> Corpo Docente (Unidade / Turno)
                 </h3>
-                <div class="space-y-3">
-                    @forelse($this->professoresVinculados as $professor)
-                        <div class="flex items-center gap-3">
-                            <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold text-xs shrink-0">
-                                {{ strtoupper(substr($professor->name, 0, 2)) }}
+
+                @if(!empty($this->matrizProfessores))
+                    <div class="space-y-4">
+                        @foreach($this->matrizProfessores as $blocoUni)
+                            <div class="p-3 rounded-lg bg-gray-50 border border-gray-200 space-y-2.5">
+                                <div class="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                                    <i class="ph-fill ph-buildings text-purpura-500"></i>
+                                    <span>{{ $blocoUni['unidade_nome'] }}</span>
+                                </div>
+
+                                <div class="space-y-2 pl-2 border-l-2 border-gray-200">
+                                    @foreach($blocoUni['turnos'] as $blocoTurno)
+                                        <div class="space-y-1.5">
+                                            <span class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                                {{ $blocoTurno['turno_nome'] }}
+                                            </span>
+
+                                            <div class="space-y-1.5">
+                                                @foreach($blocoTurno['professores'] as $prof)
+                                                    <div class="flex items-center gap-2.5">
+                                                        <div class="w-7 h-7 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold text-[10px] shrink-0">
+                                                            {{ strtoupper(substr($prof['name'], 0, 2)) }}
+                                                        </div>
+                                                        <div class="min-w-0">
+                                                            <p class="text-xs font-bold text-gray-900 leading-tight truncate">{{ $prof['name'] }}</p>
+                                                            <p class="text-[10px] text-gray-500 truncate">{{ $prof['email'] }}</p>
+                                                        </div>
+                                                    </div>
+                                                @endforeach
+                                            </div>
+                                        </div>
+                                    @endforeach
+                                </div>
                             </div>
-                            <div>
-                                <p class="text-sm font-bold text-gray-900 leading-none">{{ $professor->name }}</p>
-                                <p class="text-[10px] text-gray-500 mt-1 uppercase font-bold">{{ $professor->unidades->first()->nome ?? 'Global' }}</p>
+                        @endforeach
+                    </div>
+                @else
+                    <div class="space-y-3">
+                        @forelse($this->professoresVinculados as $professor)
+                            <div class="flex items-center gap-3">
+                                <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold text-xs shrink-0">
+                                    {{ strtoupper(substr($professor->name, 0, 2)) }}
+                                </div>
+                                <div>
+                                    <p class="text-sm font-bold text-gray-900 leading-none">{{ $professor->name }}</p>
+                                    <p class="text-[10px] text-gray-500 mt-1 uppercase font-bold">{{ $professor->unidades->first()->nome ?? 'Global' }}</p>
+                                </div>
                             </div>
-                        </div>
-                    @empty
-                        <p class="text-sm text-gray-400 italic font-medium">Nenhum professor vinculado.</p>
-                    @endforelse
-                </div>
+                        @empty
+                            <p class="text-sm text-gray-400 italic font-medium">Nenhum professor vinculado.</p>
+                        @endforelse
+                    </div>
+                @endif
             </div>
         </div>
 

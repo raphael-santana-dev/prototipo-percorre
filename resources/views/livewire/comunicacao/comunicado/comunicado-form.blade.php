@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -55,9 +61,11 @@
                         <h3 class="text-sm font-semibold text-gray-900 dark:text-white">1. Template da Mensagem <span class="text-red-500">*</span></h3>
                         <p class="text-xs text-gray-500 dark:text-gray-400">Modelo de comunicação que será enviado aos destinatários.</p>
                     </div>
-                    <a href="{{ route('templates.create') }}" target="_blank" class="text-xs font-medium text-purpura-600 hover:underline">
-                        + Criar template
-                    </a>
+                    @if($pode('comunicacao.templates.criar'))
+                        <a href="{{ route('templates.create') }}" target="_blank" class="text-xs font-medium text-purpura-600 hover:underline">
+                            + Criar template
+                        </a>
+                    @endif
                 </div>
 
                 <div>
@@ -341,7 +349,7 @@
                 <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-gray-100 dark:border-gray-700">
                     <a href="{{ route('comunicados.index') }}" class="btn btn--secondary btn--medium">Cancelar</a>
                     
-                    @if(feature('comunicado.criar') && (auth()->user()->hasRole('dev') || auth()->user()->can('comunicado.criar')))
+                    @if($pode('comunicacao.comunicados.cadastrar'))
                         <button type="submit" wire:loading.attr="disabled" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                             {{ $tipo_envio === 'agendado' ? 'Confirmar Agendamento' : 'Disparar Comunicado' }}
                         </button>

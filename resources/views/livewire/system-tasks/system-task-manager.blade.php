@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
 
     <x-page-header 
@@ -55,13 +61,11 @@
         </x-slot>
 
         <x-slot name="actions">
-            @if(feature('tarefas.exportar') && (auth()->user()->hasRole('dev') || auth()->user()->can('tarefas.exportar')))
+            @if($pode('administracao.hub_integracao.acessar'))
                 <button type="button" wire:click="abrirModalExportacao" class="flex items-center gap-2 px-4 py-2 text-sm font-bold text-gray-700 transition-colors bg-white border border-gray-300 rounded-lg shadow-sm hover:bg-gray-50 mr-2">
                     <i class="text-lg ph ph-export text-purpura-600"></i> Solicitar Exportação
                 </button>
-            @endif
 
-            @if(feature('tarefas.acessar') && (auth()->user()->hasRole('dev') || auth()->user()->can('tarefas.acessar')))
                 <button wire:click="baixarTemplate" class="flex items-center gap-2 px-4 py-2 text-sm font-bold text-gray-700 transition-colors bg-white border border-gray-300 rounded-lg shadow-sm hover:bg-gray-50 mr-2" title="Baixar Planilha Modelo">
                     <i class="text-lg ph ph-download-simple"></i> Modelo Base
                 </button>
@@ -166,9 +170,11 @@
                                 </button>
                             @endif
 
-                            <button wire:click="excluirImportacao({{ $task->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50" title="Excluir Registo" onclick="confirm('Excluir este log e apagar os arquivos do servidor?') || event.stopImmediatePropagation()">
-                                <i class="text-lg ph ph-trash"></i>
-                            </button>
+                            @if($pode('administracao.background.excluir'))
+                                <button wire:click="excluirImportacao({{ $task->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50" title="Excluir Registo" onclick="confirm('Excluir este log e apagar os arquivos do servidor?') || event.stopImmediatePropagation()">
+                                    <i class="text-lg ph ph-trash"></i>
+                                </button>
+                            @endif
                         </div>
                     </td>
                 </tr>
@@ -323,7 +329,11 @@
                     </div>
 
                     <div class="flex justify-end gap-3 pt-6 mt-4 border-t border-gray-100">
-                        <button type="button" wire:click="excluirImportacao({{ $taskAtualId }})" class="px-4 py-2.5 text-sm font-bold border rounded-lg text-gray-600 hover:bg-gray-50 transition">Cancelar e descartar</button>
+                        @if($pode('administracao.background.excluir'))
+                            <button type="button" wire:click="excluirImportacao({{ $taskAtualId }})" class="px-4 py-2.5 text-sm font-bold border rounded-lg text-gray-600 hover:bg-gray-50 transition">Cancelar e descartar</button>
+                        @else
+                            <button type="button" wire:click="$set('modalMapeamentoAberto', false)" class="px-4 py-2.5 text-sm font-bold border rounded-lg text-gray-600 hover:bg-gray-50 transition">Fechar</button>
+                        @endif
                         <button type="button" wire:click="iniciarImportacao" wire:loading.attr="disabled" class="px-6 py-2.5 text-sm font-bold text-white rounded-lg shadow-sm bg-ponkan-500 hover:bg-ponkan-600 transition flex items-center gap-2">
                             <span wire:loading.remove wire:target="iniciarImportacao" class="flex items-center gap-2">
                                 <i class="ph-bold ph-rocket-launch"></i> Confirmar e Despachar Tarefa

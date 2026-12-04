@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
 
     <x-page-header 
@@ -6,11 +12,13 @@
         badge="Sistema"
         :breadcrumbs="$breadcrumbs ?? []">
 
-        <x-slot name="actions">
-            <button wire:click="abrirModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none shadow-sm">
-                <i class="ph-bold ph-plus"></i> Nova Feature
-            </button>
-        </x-slot>
+        @if($pode('administracao.features.criar'))
+            <x-slot name="actions">
+                <button wire:click="abrirModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none shadow-sm">
+                    <i class="ph-bold ph-plus"></i> Nova Feature
+                </button>
+            </x-slot>
+        @endif
     </x-page-header>
 
     <x-table
@@ -108,8 +116,11 @@
 
                 <td class="px-4 py-2.5 whitespace-nowrap">
                     <div class="flex items-center gap-2">
-                        <!-- TOGGLE VIA COMPONENT x-toggle -->
-                        <x-toggle :status="$feature->is_active" action="toggleStatus({{ $feature->id }})" />
+                        @if($pode('administracao.features.status'))
+                            <x-toggle :status="$feature->is_active" action="toggleStatus({{ $feature->id }})" />
+                        @else
+                            <span class="w-2 h-2 rounded-full {{ $feature->is_active ? 'bg-emerald-500' : 'bg-gray-400' }}"></span>
+                        @endif
                         
                         <span class="text-[10px] font-bold {{ $feature->is_active ? 'text-emerald-600' : 'text-gray-400' }}">
                             {{ $feature->is_active ? 'ATIVO' : 'INATIVO' }}
@@ -119,12 +130,16 @@
                 
                 <td class="px-4 py-2.5 text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-1">
-                        <button wire:click="abrirModal({{ $feature->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-600" title="Editar">
-                            <i class="text-lg ph-bold ph-pencil-simple"></i>
-                        </button>
-                        <button wire:click="excluir({{ $feature->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir" onclick="confirm('Excluir esta feature permanentemente?') || event.stopImmediatePropagation()">
-                            <i class="text-lg ph-bold ph-trash"></i>
-                        </button>
+                        @if($pode('administracao.features.editar'))
+                            <button wire:click="abrirModal({{ $feature->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-600" title="Editar">
+                                <i class="text-lg ph-bold ph-pencil-simple"></i>
+                            </button>
+                        @endif
+                        @if($pode('administracao.features.excluir'))
+                            <button wire:click="excluir({{ $feature->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir" onclick="confirm('Excluir esta feature permanentemente?') || event.stopImmediatePropagation()">
+                                <i class="text-lg ph-bold ph-trash"></i>
+                            </button>
+                        @endif
                     </div>
                 </td>
             </tr>
@@ -148,13 +163,22 @@
 
                     <div class="flex items-center justify-between mt-auto pt-4 border-t border-gray-100 dark:border-gray-700 w-full">
                         <div class="flex items-center gap-2">
-                            <!-- TOGGLE VIA COMPONENT x-toggle -->
-                            <x-toggle :status="$feature->is_active" action="toggleStatus({{ $feature->id }})" />
+                            @if($pode('administracao.features.status'))
+                                <x-toggle :status="$feature->is_active" action="toggleStatus({{ $feature->id }})" />
+                            @else
+                                <span class="text-[10px] font-bold {{ $feature->is_active ? 'text-emerald-600' : 'text-gray-400' }}">
+                                    {{ $feature->is_active ? 'ATIVO' : 'INATIVO' }}
+                                </span>
+                            @endif
                         </div>
                         
                         <div class="flex items-center gap-1">
-                            <button wire:click="abrirModal({{ $feature->id }})" class="p-1.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-700 rounded-md transition"><i class="text-lg ph-bold ph-pencil-simple"></i></button>
-                            <button wire:click="excluir({{ $feature->id }})" class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-700 rounded-md transition" onclick="confirm('Excluir feature?') || event.stopImmediatePropagation()"><i class="text-lg ph-bold ph-trash"></i></button>
+                            @if($pode('administracao.features.editar'))
+                                <button wire:click="abrirModal({{ $feature->id }})" class="p-1.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-700 rounded-md transition"><i class="text-lg ph-bold ph-pencil-simple"></i></button>
+                            @endif
+                            @if($pode('administracao.features.excluir'))
+                                <button wire:click="excluir({{ $feature->id }})" class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-700 rounded-md transition" onclick="confirm('Excluir feature?') || event.stopImmediatePropagation()"><i class="text-lg ph-bold ph-trash"></i></button>
+                            @endif
                         </div>
                     </div>
                 </div>

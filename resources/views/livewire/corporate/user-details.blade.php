@@ -27,7 +27,7 @@
             </div>
         </div>
 
-        @if(feature('usuario.permissoes_extras') && (auth()->user()->hasRole('dev') || auth()->user()->can('usuario.permissoes_extras')))
+        @if(feature('administracao.usuarios.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('administracao.usuarios.editar')))
             <a href="{{ route('users.extra-permissions', $user->id) }}" class="btn btn--secondary btn--small">
                 <i class="ph ph-shield-plus"></i> Gerir Permissões Extras
             </a>

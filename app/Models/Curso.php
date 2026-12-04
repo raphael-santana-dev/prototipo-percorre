@@ -16,7 +16,7 @@ class Curso extends Model
     use HasFactory, SoftDeletes, RegistraAuditoria;
     
     protected $fillable = [
-        'nome', 'slug', 'status', 'turnos', 'permite_estado_diferente'
+        'nome', 'slug', 'status', 'turnos', 'permite_estado_diferente', 'resumo', 'aplicacao', 'dica_curso'
     ];
 
     protected $casts = [

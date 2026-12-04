@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative font-sans">
     
     <x-page-header title="Central de Solicitações" icon="ph ph-envelope-open" badge="Atendimento">
@@ -66,7 +72,7 @@
                                 <div class="text-[11px] font-mono text-gray-400 mt-1">{{ $req->created_at->format('d/m/Y H:i') }}</div>
                             </td>
                             <td class="px-5 py-3.5 text-right">
-                                @if($req->status === 'pendente' && $podeAvaliarLinha)
+                                @if($req->status === 'pendente' && $pode('secretaria.solicitacoes.aprovar'))
                                     <div class="inline-flex items-center gap-1.5">
                                         <button type="button" wire:click="abrirResposta({{ $req->id }}, 'aprovar')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition">
                                             Aprovar
@@ -75,7 +81,7 @@
                                             Reprovar
                                         </button>
                                     </div>
-                                @else
+                                @elseif($pode('secretaria.solicitacoes.visualizar'))
                                     <button type="button" wire:click="abrirResposta({{ $req->id }}, 'visualizar')" class="px-3 py-1.5 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 hover:bg-gray-50 rounded-lg text-xs font-semibold transition border border-gray-200 dark:border-gray-700">
                                         Detalhes
                                     </button>
@@ -202,7 +208,7 @@
                     <button type="button" wire:click="$set('modalResposta', false)" class="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-xs font-semibold text-gray-700 dark:text-gray-300">
                         Fechar
                     </button>
-                    @if($acaoResposta !== 'visualizar')
+                    @if($acaoResposta !== 'visualizar' && $pode('secretaria.solicitacoes.aprovar'))
                         <button type="button" wire:click="confirmarResposta" class="px-4 py-2 {{ $acaoResposta === 'aprovar' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700' }} text-white rounded-lg text-xs font-semibold transition">
                             {{ $acaoResposta === 'aprovar' ? 'Confirmar Aprovação e Trocar Vínculo' : 'Confirmar Reprovação' }}
                         </button>

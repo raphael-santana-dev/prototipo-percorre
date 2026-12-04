@@ -871,14 +871,48 @@ class RegistrationManager extends Component
         });
 
         $etapasOpcoes = [];
+        $intervalosOpcoes = [];
+
         if ($cicloIdRef) {
             foreach (Etapa::where('ciclo_id', $cicloIdRef)->orderBy('numero')->get() as $et) {
                 $etapasOpcoes[(string) $et->numero] = "Passo {$et->numero} - {$et->nome}";
             }
+
+            $cicloRef = Ciclo::find($cicloIdRef);
+            $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
+                ? (json_decode($cicloRef->datas_metricas, true) ?: [])
+                : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
+
+            foreach ($datasMetricasRaw as $idx => $dm) {
+                if (empty($dm['data_inicio'])) {
+                    continue;
+                }
+                $chaveDm = (string) ($dm['id'] ?? $idx);
+                $iniFmt  = \Carbon\Carbon::parse($dm['data_inicio'])->format('d/m/Y H:i');
+                $fimFmt  = !empty($dm['data_fim']) ? \Carbon\Carbon::parse($dm['data_fim'])->format('d/m/Y H:i') : 'Em aberto';
+                $nomeDm  = trim((string) ($dm['nome'] ?? 'Intervalo ' . ($idx + 1)));
+
+                $intervalosOpcoes[$chaveDm] = "{$nomeDm} ({$iniFmt} até {$fimFmt})";
+            }
         }
         $etapasOpcoes['Finalizado'] = 'Finalizado (Concluído)';
 
-        $fixos = [
+        $fixos = [];
+
+        if (!empty($intervalosOpcoes)) {
+            $fixos[] = [
+                'key'          => 'intervalo_metrica',
+                'column'       => 'intervalo_metrica',
+                'label'        => 'Intervalo de Datas (Métricas)',
+                'icon'         => 'ph-calendar-dots',
+                'type'         => 'select',
+                'options'      => $intervalosOpcoes,
+                'default_open' => true,
+                'section'      => 'Filtros Principais',
+            ];
+        }
+
+        $fixos = array_merge($fixos, [
             [
                 'key'          => 'status_inscricao_id',
                 'column'       => 'status_inscricao_id',
@@ -919,6 +953,43 @@ class RegistrationManager extends Component
                 'section' => 'Filtros Principais',
             ],
             [
+                'key'     => 'origem',
+                'column'  => 'origem',
+                'label'   => 'Origem da Inscrição',
+                'icon'    => 'ph-globe',
+                'type'    => 'multiselect',
+                'options' => [
+                    'formulario' => 'Formulário Web',
+                    'importacao' => 'Importação',
+                    'manual'     => 'Cadastro Manual',
+                ],
+                'section' => 'Filtros Principais',
+            ],
+            [
+                'key'     => 'possui_deficiencia',
+                'column'  => 'possui_deficiencia',
+                'label'   => 'Pessoa com Deficiência (PcD)',
+                'icon'    => 'ph-wheelchair',
+                'type'    => 'select',
+                'options' => [
+                    'sim' => 'Sim (PcD)',
+                    'nao' => 'Não',
+                ],
+                'section' => 'Filtros Principais',
+            ],
+            [
+                'key'     => 'matriculado',
+                'column'  => 'matriculado',
+                'label'   => 'Situação da Matrícula',
+                'icon'    => 'ph-student',
+                'type'    => 'select',
+                'options' => [
+                    '1' => 'Matriculado (Acesso Ativo)',
+                    '0' => 'Não Matriculado / Pendente',
+                ],
+                'section' => 'Filtros Principais',
+            ],
+            [
                 'key'     => 'legado',
                 'column'  => 'legado',
                 'label'   => 'Registro Legado',
@@ -942,12 +1013,20 @@ class RegistrationManager extends Component
             [
                 'key'     => 'created_at',
                 'column'  => 'created_at',
-                'label'   => 'Período de Inscrição',
+                'label'   => 'Período de Cadastro',
                 'icon'    => 'ph-calendar',
                 'type'    => 'date_range',
                 'section' => 'Filtros Principais',
             ],
-        ];
+            [
+                'key'     => 'data_inscricao',
+                'column'  => 'data_inscricao',
+                'label'   => 'Data da Submissão',
+                'icon'    => 'ph-calendar-check',
+                'type'    => 'date_range',
+                'section' => 'Filtros Principais',
+            ],
+        ]);
 
         // Carrega automaticamente todos os campos dinâmicos do Ciclo selecionado
         $dinamicos = [];
@@ -1183,6 +1262,50 @@ class RegistrationManager extends Component
             
             if ($nomePropriedade === 'filtroCiclo') {
                 $this->filtroEtapa = '';
+                unset($this->filtrosAvancados['intervalo_metrica'], $this->filtrosAvancados['etapa_atual']);
+                foreach (array_keys($this->filtrosAvancados) as $kFiltro) {
+                    if (str_starts_with((string) $kFiltro, 'dinamico:')) {
+                        unset($this->filtrosAvancados[$kFiltro]);
+                    }
+                }
+            }
+        }
+    }
+
+    protected function aplicarFiltrosVirtuais($query, ?int $cicloIdRef): void
+    {
+        $intervaloId = $this->filtrosAvancados['intervalo_metrica'] ?? null;
+        if (!empty($intervaloId) && $cicloIdRef) {
+            $cicloRef = Ciclo::find($cicloIdRef);
+            $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
+                ? (json_decode($cicloRef->datas_metricas, true) ?: [])
+                : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
+
+            foreach ($datasMetricasRaw as $idx => $dm) {
+                $chaveDm = (string) ($dm['id'] ?? $idx);
+                if ($chaveDm === (string) $intervaloId && !empty($dm['data_inicio'])) {
+                    $inicioDt = \Carbon\Carbon::parse($dm['data_inicio'])->format('Y-m-d H:i:s');
+                    $query->whereRaw('COALESCE(inscricoes.data_inscricao, inscricoes.created_at) >= ?', [$inicioDt]);
+
+                    if (!empty($dm['data_fim'])) {
+                        $fimDt = \Carbon\Carbon::parse($dm['data_fim'])->format('Y-m-d H:i:s');
+                        $query->whereRaw('COALESCE(inscricoes.data_inscricao, inscricoes.created_at) <= ?', [$fimDt]);
+                    }
+                    break;
+                }
+            }
+        }
+
+        $filtroMatriculado = $this->filtrosAvancados['matriculado'] ?? null;
+        if ($filtroMatriculado !== null && $filtroMatriculado !== '') {
+            $idsMatriculados = \App\Modules\Student\Domain\Models\Student::where('matriculado', true)->select('id');
+            if ((string) $filtroMatriculado === '1') {
+                $query->whereIn('inscricoes.student_id', $idsMatriculados);
+            } else {
+                $query->where(function ($q) use ($idsMatriculados) {
+                    $q->whereNull('inscricoes.student_id')
+                      ->orWhereNotIn('inscricoes.student_id', $idsMatriculados);
+                });
             }
         }
     }
@@ -1211,7 +1334,18 @@ class RegistrationManager extends Component
             }
         }
 
-        $this->aplicarFiltrosAvancadosNaQuery($query, $this->esquemaFiltros, 'inscricoes', 'dados_dinamicos');
+        $cicloIdRef = $this->filtroCiclo ? (int) $this->filtroCiclo : $this->obterCicloPadrao()?->id;
+        $this->aplicarFiltrosVirtuais($query, $cicloIdRef);
+
+        $filtrosOriginais = $this->filtrosAvancados;
+        unset($this->filtrosAvancados['intervalo_metrica'], $this->filtrosAvancados['matriculado']);
+
+        try {
+            $this->aplicarFiltrosAvancadosNaQuery($query, $this->esquemaFiltros, 'inscricoes', 'dados_dinamicos');
+        } finally {
+            $this->filtrosAvancados = $filtrosOriginais;
+        }
+
         return $query;
     }
 
@@ -2078,7 +2212,7 @@ class RegistrationManager extends Component
 
     public function limparFiltros()
     {
-        $this->reset(['filtroNome', 'filtroStatus', 'filtroUnidade', 'filtroTurno', 'filtroCurso', 'filtroEtapa']);
+        $this->reset(['filtroNome', 'filtroStatus', 'filtroUnidade', 'filtroTurno', 'filtroCurso', 'filtroEtapa', 'filtrosAvancados']);
         
         // Retoma o ciclo padrão (ativo ou último cadastrado)
         $cicloPadrao = $this->obterCicloPadrao();

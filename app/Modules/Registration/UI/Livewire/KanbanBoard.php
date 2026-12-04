@@ -113,7 +113,49 @@ class KanbanBoard extends Component
         $cursosOpcoes   = Curso::whereIn('status', ['Ativo', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray();
         $turnosOpcoes   = Turno::orderBy('nome')->pluck('nome', 'id')->toArray();
 
-        $fixos = [
+        $etapasOpcoes     = [];
+        $intervalosOpcoes = [];
+
+        if (!empty($this->cicloId)) {
+            foreach (\App\Models\Etapa::where('ciclo_id', $this->cicloId)->orderBy('numero')->get() as $et) {
+                $etapasOpcoes[(string) $et->numero] = "Passo {$et->numero} - {$et->nome}";
+            }
+
+            $cicloRef = Ciclo::find($this->cicloId);
+            $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
+                ? (json_decode($cicloRef->datas_metricas, true) ?: [])
+                : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
+
+            foreach ($datasMetricasRaw as $idx => $dm) {
+                if (empty($dm['data_inicio'])) {
+                    continue;
+                }
+                $chaveDm = (string) ($dm['id'] ?? $idx);
+                $iniFmt  = \Carbon\Carbon::parse($dm['data_inicio'])->format('d/m/Y H:i');
+                $fimFmt  = !empty($dm['data_fim']) ? \Carbon\Carbon::parse($dm['data_fim'])->format('d/m/Y H:i') : 'Em aberto';
+                $nomeDm  = trim((string) ($dm['nome'] ?? 'Intervalo ' . ($idx + 1)));
+
+                $intervalosOpcoes[$chaveDm] = "{$nomeDm} ({$iniFmt} até {$fimFmt})";
+            }
+        }
+        $etapasOpcoes['99'] = 'Finalizado (Concluído)';
+
+        $fixos = [];
+
+        if (!empty($intervalosOpcoes)) {
+            $fixos[] = [
+                'key'          => 'intervalo_metrica',
+                'column'       => 'intervalo_metrica',
+                'label'        => 'Intervalo de Datas (Métricas)',
+                'icon'         => 'ph-calendar-dots',
+                'type'         => 'select',
+                'options'      => $intervalosOpcoes,
+                'default_open' => true,
+                'section'      => 'Filtros do Fluxo',
+            ];
+        }
+
+        $fixos = array_merge($fixos, [
             [
                 'key'          => 'unidade_id',
                 'column'       => 'unidade_id',
@@ -144,14 +186,80 @@ class KanbanBoard extends Component
                 'section' => 'Filtros do Fluxo',
             ],
             [
+                'key'     => 'origem',
+                'column'  => 'origem',
+                'label'   => 'Origem da Inscrição',
+                'icon'    => 'ph-globe',
+                'type'    => 'multiselect',
+                'options' => [
+                    'formulario' => 'Formulário Web',
+                    'importacao' => 'Importação',
+                    'manual'     => 'Cadastro Manual',
+                ],
+                'section' => 'Filtros do Fluxo',
+            ],
+            [
+                'key'     => 'possui_deficiencia',
+                'column'  => 'possui_deficiencia',
+                'label'   => 'Pessoa com Deficiência (PcD)',
+                'icon'    => 'ph-wheelchair',
+                'type'    => 'select',
+                'options' => [
+                    'sim' => 'Sim (PcD)',
+                    'nao' => 'Não',
+                ],
+                'section' => 'Filtros do Fluxo',
+            ],
+            [
+                'key'     => 'matriculado',
+                'column'  => 'matriculado',
+                'label'   => 'Situação da Matrícula',
+                'icon'    => 'ph-student',
+                'type'    => 'select',
+                'options' => [
+                    '1' => 'Matriculado (Acesso Ativo)',
+                    '0' => 'Não Matriculado / Pendente',
+                ],
+                'section' => 'Filtros do Fluxo',
+            ],
+            [
+                'key'     => 'legado',
+                'column'  => 'legado',
+                'label'   => 'Registro Legado',
+                'icon'    => 'ph-archive',
+                'type'    => 'select',
+                'options' => [
+                    '0' => 'Não (Atuais)',
+                    '1' => 'Sim (Somente Leitura)',
+                ],
+                'section' => 'Filtros do Fluxo',
+            ],
+            [
+                'key'     => 'etapa_atual',
+                'column'  => 'etapa_atual',
+                'label'   => 'Etapa do Formulário',
+                'icon'    => 'ph-steps',
+                'type'    => 'multiselect',
+                'options' => $etapasOpcoes,
+                'section' => 'Filtros do Fluxo',
+            ],
+            [
                 'key'     => 'created_at',
                 'column'  => 'created_at',
-                'label'   => 'Período de Inscrição',
+                'label'   => 'Período de Cadastro',
                 'icon'    => 'ph-calendar',
                 'type'    => 'date_range',
                 'section' => 'Filtros do Fluxo',
             ],
-        ];
+            [
+                'key'     => 'data_inscricao',
+                'column'  => 'data_inscricao',
+                'label'   => 'Data da Submissão',
+                'icon'    => 'ph-calendar-check',
+                'type'    => 'date_range',
+                'section' => 'Filtros do Fluxo',
+            ],
+        ]);
 
         $dinamicos = [];
         if (!empty($this->cicloId)) {
@@ -238,6 +346,12 @@ class KanbanBoard extends Component
     {
         $this->limitesPorColuna = [];
         $this->selecionados = [];
+        unset($this->filtrosAvancados['intervalo_metrica'], $this->filtrosAvancados['etapa_atual']);
+        foreach (array_keys($this->filtrosAvancados) as $kFiltro) {
+            if (str_starts_with((string) $kFiltro, 'dinamico:')) {
+                unset($this->filtrosAvancados[$kFiltro]);
+            }
+        }
     }
 
     public function updating($nomePropriedade)
@@ -297,7 +411,49 @@ class KanbanBoard extends Component
             $queryBase->where('created_at', '<=', $dataFim);
         }
 
-        $this->aplicarFiltrosAvancadosNaQuery($queryBase, $this->esquemaFiltros, 'inscricoes', 'dados_dinamicos');
+        $intervaloId = $this->filtrosAvancados['intervalo_metrica'] ?? null;
+        if (!empty($intervaloId) && !empty($this->cicloId)) {
+            $cicloRef = Ciclo::find($this->cicloId);
+            $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
+                ? (json_decode($cicloRef->datas_metricas, true) ?: [])
+                : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
+
+            foreach ($datasMetricasRaw as $idx => $dm) {
+                $chaveDm = (string) ($dm['id'] ?? $idx);
+                if ($chaveDm === (string) $intervaloId && !empty($dm['data_inicio'])) {
+                    $inicioDt = \Carbon\Carbon::parse($dm['data_inicio'])->format('Y-m-d H:i:s');
+                    $queryBase->whereRaw('COALESCE(inscricoes.data_inscricao, inscricoes.created_at) >= ?', [$inicioDt]);
+
+                    if (!empty($dm['data_fim'])) {
+                        $fimDt = \Carbon\Carbon::parse($dm['data_fim'])->format('Y-m-d H:i:s');
+                        $queryBase->whereRaw('COALESCE(inscricoes.data_inscricao, inscricoes.created_at) <= ?', [$fimDt]);
+                    }
+                    break;
+                }
+            }
+        }
+
+        $filtroMatriculado = $this->filtrosAvancados['matriculado'] ?? null;
+        if ($filtroMatriculado !== null && $filtroMatriculado !== '') {
+            $idsMatriculados = \App\Modules\Student\Domain\Models\Student::where('matriculado', true)->select('id');
+            if ((string) $filtroMatriculado === '1') {
+                $queryBase->whereIn('inscricoes.student_id', $idsMatriculados);
+            } else {
+                $queryBase->where(function ($q) use ($idsMatriculados) {
+                    $q->whereNull('inscricoes.student_id')
+                      ->orWhereNotIn('inscricoes.student_id', $idsMatriculados);
+                });
+            }
+        }
+
+        $filtrosOriginais = $this->filtrosAvancados;
+        unset($this->filtrosAvancados['intervalo_metrica'], $this->filtrosAvancados['matriculado']);
+
+        try {
+            $this->aplicarFiltrosAvancadosNaQuery($queryBase, $this->esquemaFiltros, 'inscricoes', 'dados_dinamicos');
+        } finally {
+            $this->filtrosAvancados = $filtrosOriginais;
+        }
 
         return $queryBase;
     }

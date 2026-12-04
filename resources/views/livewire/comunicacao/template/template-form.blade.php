@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="font-sans flex flex-col transition-all duration-300 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden w-full relative"
      @if($templateId) wire:poll.5s="pingLock" @endif
      x-data="{ modoExpandido: true, navbarOculta: true }"
@@ -130,8 +136,8 @@
 
             <!-- CONTROLES DE STATUS, TELA E SALVAMENTO -->
             <div class="flex items-center gap-3">
-                <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 cursor-pointer select-none">
-                    <input type="checkbox" wire:model.live="status" class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300">
+                <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 select-none {{ $templateId && !$pode('comunicacao.templates.status') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer' }}">
+                    <input type="checkbox" wire:model.live="status" @disabled($templateId && !$pode('comunicacao.templates.status')) class="w-4 h-4 rounded text-purpura-600 focus:ring-purpura-500 border-gray-300">
                     <span class="text-xs font-medium {{ $status ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
                         {{ $status ? 'Template Ativo' : 'Template Inativo' }}
                     </span>
@@ -146,7 +152,7 @@
                     </button>
                 </div>
 
-                @if(feature('template.editar') || feature('template.criar'))
+                @if($templateId ? $pode('comunicacao.templates.editar') : $pode('comunicacao.templates.criar'))
                     <button type="button" wire:click="salvar" wire:loading.attr="disabled" wire:target="salvar" class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none flex items-center gap-1.5">
                         <i class="ph ph-spinner animate-spin text-sm" wire:loading wire:target="salvar"></i>
                         <span wire:loading.remove wire:target="salvar">{{ $templateId ? 'Atualizar Template' : 'Salvar Template' }}</span>
@@ -160,12 +166,17 @@
         <div class="flex flex-1 w-full overflow-hidden relative bg-gray-50 dark:bg-gray-950">
             
             <!-- COLUNA 1 (ESQUERDA): DICIONÁRIO DE VARIÁVEIS -->
-            <aside class="w-72 bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 flex flex-col shrink-0 h-full overflow-hidden">
-                <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between shrink-0">
+            <aside class="w-80 bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 flex flex-col shrink-0 h-full overflow-hidden">
+                <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 shrink-0">
                     <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">
                         Variáveis Dinâmicas
                     </span>
-                    <span class="text-[11px] text-gray-400">Clique p/ inserir</span>
+                    <button type="button"
+                            wire:click="abrirModalVariavelGlobal"
+                            class="px-2 py-1 text-[11px] font-semibold bg-purpura-50 text-purpura-700 hover:bg-purpura-100 border border-purpura-200 dark:bg-purpura-950/40 dark:text-purpura-300 dark:border-purpura-800 rounded-md transition inline-flex items-center gap-1"
+                            title="Criar ou gerenciar variáveis globais personalizadas">
+                        <i class="ph-bold ph-plus"></i> Global
+                    </button>
                 </div>
 
                 <div class="p-3 border-b border-gray-100 dark:border-gray-800 shrink-0">
@@ -318,9 +329,11 @@
                                     Categoria, cabeçalho de mídia, rodapé e mapeamento das variáveis.
                                 </p>
                             </div>
-                            <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 text-xs font-mono bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-200 transition">
-                                { } JSON Suri
-                            </button>
+                            @if($pode('comunicacao.templates.inspecionar'))
+                                <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 text-xs font-mono bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-200 transition">
+                                    { } JSON Suri
+                                </button>
+                            @endif
                         </div>
 
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -542,9 +555,11 @@
                             <button type="button" wire:click="$set('abaPreview', 'whatsapp')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition {{ $abaPreview === 'whatsapp' ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500' }}">
                                 WhatsApp
                             </button>
-                            <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition {{ $abaPreview === 'json_suri' ? 'bg-gray-900 text-white' : 'text-gray-500' }}">
-                                JSON
-                            </button>
+                            @if($pode('comunicacao.templates.inspecionar'))
+                                <button type="button" wire:click="$set('abaPreview', 'json_suri')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition {{ $abaPreview === 'json_suri' ? 'bg-gray-900 text-white' : 'text-gray-500' }}">
+                                    JSON
+                                </button>
+                            @endif
                         @endif
                     </div>
                 </div>
@@ -587,18 +602,34 @@
 
                 <div class="flex-1 overflow-y-auto p-4 custom-scrollbar bg-gray-50 dark:bg-gray-950">
                     
+                    @php
+                        $aplicarGlobaisPreview = function (string $conteudo) use ($variaveisGlobais): string {
+                            if (empty($conteudo) || empty($variaveisGlobais)) {
+                                return $conteudo;
+                            }
+                            return preg_replace_callback('/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/', function ($m) use ($variaveisGlobais) {
+                                $k = strtolower($m[1]);
+                                return isset($variaveisGlobais[$k]['valor']) && $variaveisGlobais[$k]['valor'] !== ''
+                                    ? e((string) $variaveisGlobais[$k]['valor'])
+                                    : $m[0];
+                            }, $conteudo);
+                        };
+                        $corpoPreviewResolvido   = $aplicarGlobaisPreview((string) $corpo);
+                        $assuntoPreviewResolvido = $aplicarGlobaisPreview((string) $assunto);
+                    @endphp
+
                     @if($abaPreview === 'email' && in_array($canal, ['email', 'ambos']))
                         <div class="bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800 overflow-hidden">
                             <div class="bg-gray-50 dark:bg-gray-800 px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                                 <span class="text-[11px] text-gray-400 block">Assunto:</span>
                                 <p class="text-xs font-semibold text-gray-900 dark:text-white mt-0.5">
-                                    {{ $assunto ?: '(Sem assunto definido)' }}
+                                    {{ $assuntoPreviewResolvido ?: '(Sem assunto definido)' }}
                                 </p>
                             </div>
 
                             <div class="p-4 prose prose-sm max-w-none text-gray-800 dark:text-gray-200 text-xs leading-relaxed">
-                                @if(!empty(trim(strip_tags($corpo))))
-                                    {!! $corpo !!}
+                                @if(!empty(trim(strip_tags($corpoPreviewResolvido))))
+                                    {!! $corpoPreviewResolvido !!}
                                 @else
                                     <p class="text-gray-400 italic">O conteúdo do e-mail aparecerá aqui...</p>
                                 @endif
@@ -641,8 +672,8 @@
 
                             <div class="p-4 flex-1 flex flex-col justify-start space-y-2">
                                 <div class="bg-white dark:bg-gray-800 rounded-lg rounded-tl-none p-3 shadow-2xs max-w-[92%] text-xs text-gray-800 dark:text-gray-100 leading-relaxed">
-                                    @if(!empty(trim(strip_tags($corpo))))
-                                        <div>{!! $converterParaWhatsAppPreview($corpo) !!}</div>
+                                    @if(!empty(trim(strip_tags($corpoPreviewResolvido))))
+                                        <div>{!! $converterParaWhatsAppPreview($corpoPreviewResolvido) !!}</div>
                                     @else
                                         <span class="text-gray-400 italic">Digite a mensagem para pré-visualizar...</span>
                                     @endif
@@ -673,6 +704,131 @@
 
         </div>
     </fieldset>
+
+    {{-- MODAL DE VARIÁVEIS GLOBAIS PERSONALIZADAS --}}
+    @if($modalVariavelGlobalAberto)
+        <x-modal
+            title="Variáveis Globais Personalizadas"
+            subtitle="Crie variáveis reutilizáveis em qualquer template e defina o valor fixo ou link que elas exibirão."
+            max-width="2xl"
+            close-method="$set('modalVariavelGlobalAberto', false)">
+
+            <div class="space-y-5">
+                <form wire:submit.prevent="salvarVariavelGlobal" class="p-4 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                            @if($globalVarEditandoKey)
+                                Editar variável: &#123;&#123;{{ $globalVarEditandoKey }}&#125;&#125;
+                            @else
+                                Nova variável global
+                            @endif
+                        </span>
+                        @if($globalVarEditandoKey)
+                            <button type="button" wire:click="abrirModalVariavelGlobal" class="text-[11px] text-gray-500 hover:text-gray-900 underline">
+                                Cancelar edição
+                            </button>
+                        @endif
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                                Nome da variável <span class="text-red-500">*</span>
+                            </label>
+                            <input type="text"
+                                   wire:model.live="globalVarChave"
+                                   placeholder="Ex: link_edital ou telefone_suporte"
+                                   class="w-full text-xs font-mono rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
+                            @if(trim($globalVarChave) !== '')
+                                <span class="text-[10px] text-purpura-600 font-mono mt-0.5 block">
+                                    Tag: &#123;&#123;{{ \Illuminate\Support\Str::slug(trim($globalVarChave), '_') }}&#125;&#125;
+                                </span>
+                            @endif
+                            @error('globalVarChave') <span class="text-[11px] text-red-600 block mt-0.5">{{ $message }}</span> @enderror
+                        </div>
+
+                        <div>
+                            <label class="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                                Descrição curta <span class="text-gray-400">(opcional)</span>
+                            </label>
+                            <input type="text"
+                                   wire:model="globalVarDescricao"
+                                   placeholder="Ex: Link do edital vigente"
+                                   class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                            Valor que ela será (texto, link, telefone, etc.) <span class="text-red-500">*</span>
+                        </label>
+                        <textarea wire:model="globalVarValor"
+                                  rows="2"
+                                  placeholder="Ex: https://percorre.org.br/edital-2026.pdf ou (11) 99999-9999"
+                                  class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white"></textarea>
+                        @error('globalVarValor') <span class="text-[11px] text-red-600 block mt-0.5">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button type="submit" class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none">
+                            {{ $globalVarEditandoKey ? 'Atualizar Variável Global' : 'Salvar Variável Global' }}
+                        </button>
+                    </div>
+                </form>
+
+                {{-- LISTA DE VARIÁVEIS GLOBAIS CADASTRADAS --}}
+                <div class="space-y-2">
+                    <span class="text-xs font-semibold text-gray-700 dark:text-gray-300 block">
+                        Variáveis Globais Cadastradas ({{ count($variaveisGlobais) }})
+                    </span>
+
+                    <div class="divide-y divide-gray-200 dark:divide-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg max-h-60 overflow-y-auto custom-scrollbar">
+                        @forelse($variaveisGlobais as $gKey => $gInfo)
+                            @php $tagGlobal = '{{' . $gKey . '}}'; @endphp
+                            <div class="p-3 bg-white dark:bg-gray-800 flex items-center justify-between gap-3 text-xs">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex items-center gap-2">
+                                        <code class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 font-mono font-semibold text-gray-800 dark:text-gray-200">
+                                            &#123;&#123;{{ $gKey }}&#125;&#125;
+                                        </code>
+                                        @if(!empty($gInfo['descricao']))
+                                            <span class="text-gray-500 truncate">{{ $gInfo['descricao'] }}</span>
+                                        @endif
+                                    </div>
+                                    <p class="text-gray-700 dark:text-gray-300 mt-1 break-words">{{ $gInfo['valor'] ?? '' }}</p>
+                                </div>
+
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <button type="button"
+                                            @click="window.dispatchEvent(new CustomEvent('inserir-variavel-quill', { detail: '{{ $tagGlobal }}' })); $wire.set('modalVariavelGlobalAberto', false); $dispatch('sucesso', {msg: 'Variável inserida!'})"
+                                            class="px-2 py-1 text-[11px] font-medium bg-gray-900 text-white rounded hover:bg-black transition">
+                                        Inserir
+                                    </button>
+                                    <button type="button"
+                                            wire:click="abrirModalVariavelGlobal('{{ $gKey }}')"
+                                            class="p-1.5 text-gray-400 hover:text-blue-600 rounded"
+                                            title="Editar">
+                                        <i class="ph ph-pencil-simple"></i>
+                                    </button>
+                                    <button type="button"
+                                            wire:click="removerVariavelGlobal('{{ $gKey }}')"
+                                            wire:confirm="Excluir a variável global '{{ $gKey }}'?"
+                                            class="p-1.5 text-gray-400 hover:text-red-600 rounded"
+                                            title="Excluir">
+                                        <i class="ph ph-trash"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        @empty
+                            <div class="p-6 text-center text-xs text-gray-400">
+                                Nenhuma variável global cadastrada ainda.
+                            </div>
+                        @endforelse
+                    </div>
+                </div>
+            </div>
+        </x-modal>
+    @endif
 
     {{-- POPUP DE SOLICITAÇÃO RECEBIDA (PARA O DONO DO LOCK) --}}
     @if($templateId && !$isLockedByOther && $hasTransferRequest)

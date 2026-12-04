@@ -600,6 +600,68 @@
                                         </div>
                                     </div>
 
+                                    {{-- DATAS ADICIONAIS PARA MÉTRICAS --}}
+                                    <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-3">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <h4 class="text-xs font-semibold text-gray-900 dark:text-white">Datas para Métricas (Opcional)</h4>
+                                                <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                                                    Defina intervalos personalizados para acompanhar quantos inscritos preencheram o formulário em cada período. Pode ultrapassar o encerramento do ciclo, mas nunca ser anterior à abertura.
+                                                </p>
+                                            </div>
+                                            <button type="button" wire:click="adicionarDataMetrica" class="btn btn--secondary btn--small shrink-0">
+                                                <i class="ph ph-plus"></i> Nova data
+                                            </button>
+                                        </div>
+
+                                        @if(count($datasMetricas) > 0)
+                                            <div class="space-y-2.5 pt-1">
+                                                @foreach($datasMetricas as $dmIndex => $dm)
+                                                    <div wire:key="pm-dm-{{ $dm['id'] ?? $dmIndex }}" class="p-3 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                                                        <div class="md:col-span-5">
+                                                            <label class="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                                                                Descrição do intervalo <span class="text-red-500">*</span>
+                                                            </label>
+                                                            <input type="text"
+                                                                   wire:model="datasMetricas.{{ $dmIndex }}.nome"
+                                                                   placeholder="Ex: 1ª Onda / Campanha Redes Sociais"
+                                                                   class="{{ $inputCicloClass }}">
+                                                            @error("datasMetricas.{$dmIndex}.nome") <span class="text-[11px] text-red-600 mt-1 block">{{ $message }}</span> @enderror
+                                                        </div>
+
+                                                        <div class="md:col-span-3">
+                                                            <label class="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                                                                De <span class="text-red-500">*</span>
+                                                            </label>
+                                                            <input type="datetime-local"
+                                                                   wire:model="datasMetricas.{{ $dmIndex }}.data_inicio"
+                                                                   @if($data_inicio) min="{{ $data_inicio }}" @endif
+                                                                   class="{{ $inputCicloClass }}">
+                                                            @error("datasMetricas.{$dmIndex}.data_inicio") <span class="text-[11px] text-red-600 mt-1 block">{{ $message }}</span> @enderror
+                                                        </div>
+
+                                                        <div class="md:col-span-3">
+                                                            <label class="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                                                                Até <span class="text-gray-400 font-normal">(opcional)</span>
+                                                            </label>
+                                                            <input type="datetime-local"
+                                                                   wire:model="datasMetricas.{{ $dmIndex }}.data_fim"
+                                                                   @if(!empty($dm['data_inicio']) || $data_inicio) min="{{ $dm['data_inicio'] ?: $data_inicio }}" @endif
+                                                                   class="{{ $inputCicloClass }}">
+                                                            @error("datasMetricas.{$dmIndex}.data_fim") <span class="text-[11px] text-red-600 mt-1 block">{{ $message }}</span> @enderror
+                                                        </div>
+
+                                                        <div class="md:col-span-1 flex justify-end md:pt-6">
+                                                            <button type="button" wire:click="removerDataMetrica({{ $dmIndex }})" class="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition" title="Remover intervalo">
+                                                                <i class="ph ph-trash text-base"></i>
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                @endforeach
+                                            </div>
+                                        @endif
+                                    </div>
+
                                     <div class="space-y-3 pt-3 border-t border-gray-100 dark:border-gray-700">
                                         <div class="flex items-center">
                                             <input type="checkbox" wire:model="status" id="status" class="w-4 h-4 border-gray-300 rounded text-purpura-600 focus:ring-purpura-500">

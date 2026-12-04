@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
 
     <x-page-header 
@@ -8,11 +14,13 @@
         :breadcrumbs="$breadcrumbs" 
         :metricas="$metricas ?? null">
 
-        <x-slot name="actions">
-            <button wire:click="openModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
-                <i class="ph ph-plus"></i> Novo Turno
-            </button>
-        </x-slot>
+        @if($pode('instituicao.turnos.criar'))
+            <x-slot name="actions">
+                <button wire:click="openModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
+                    <i class="ph ph-plus"></i> Novo Turno
+                </button>
+            </x-slot>
+        @endif
     </x-page-header>
 
     <x-table
@@ -42,22 +50,32 @@
                 </td>
                 
                 <td class="px-4 py-3 whitespace-nowrap">
-                    <div class="flex items-center gap-2">
-                        <x-toggle :status="$turno->status" action="toggleStatus({{ $turno->id }})" />
-                        <span class="text-[11px] font-medium {{ $turno->status ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                    @if($pode('instituicao.turnos.status'))
+                        <div class="flex items-center gap-2">
+                            <x-toggle :status="$turno->status" action="toggleStatus({{ $turno->id }})" />
+                            <span class="text-[11px] font-medium {{ $turno->status ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                                {{ $turno->status ? 'Ativo' : 'Inativo' }}
+                            </span>
+                        </div>
+                    @else
+                        <span class="px-2 py-0.5 text-[11px] font-medium rounded border {{ $turno->status ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-50 text-gray-500 border-gray-200' }}">
                             {{ $turno->status ? 'Ativo' : 'Inativo' }}
                         </span>
-                    </div>
+                    @endif
                 </td>
                 
                 <td class="px-4 py-3 whitespace-nowrap text-right">
                     <div class="flex items-center justify-end gap-1">
-                        <button wire:click="edit({{ $turno->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Editar">
-                            <i class="text-base ph ph-pencil-simple"></i>
-                        </button>
-                        <button wire:click="delete({{ $turno->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800" onclick="confirm('Excluir este turno permanentemente?') || event.stopImmediatePropagation()" title="Excluir">
-                            <i class="text-base ph ph-trash"></i>
-                        </button>
+                        @if($pode('instituicao.turnos.editar'))
+                            <button wire:click="edit({{ $turno->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800" title="Editar">
+                                <i class="text-base ph ph-pencil-simple"></i>
+                            </button>
+                        @endif
+                        @if($pode('instituicao.turnos.excluir'))
+                            <button wire:click="delete({{ $turno->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800" onclick="confirm('Excluir este turno permanentemente?') || event.stopImmediatePropagation()" title="Excluir">
+                                <i class="text-base ph ph-trash"></i>
+                            </button>
+                        @endif
                     </div>
                 </td>
             </tr>
@@ -80,19 +98,29 @@
                         {{ \Carbon\Carbon::parse($turno->horario_inicio)->format('H:i') }} às {{ \Carbon\Carbon::parse($turno->horario_fim)->format('H:i') }}
                     </div>
                     <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700">
-                        <div class="flex items-center gap-2">
-                            <x-toggle :status="$turno->status" action="toggleStatus({{ $turno->id }})" />
-                            <span class="text-[11px] font-medium {{ $turno->status ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                        @if($pode('instituicao.turnos.status'))
+                            <div class="flex items-center gap-2">
+                                <x-toggle :status="$turno->status" action="toggleStatus({{ $turno->id }})" />
+                                <span class="text-[11px] font-medium {{ $turno->status ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
+                                    {{ $turno->status ? 'Ativo' : 'Inativo' }}
+                                </span>
+                            </div>
+                        @else
+                            <span class="px-2 py-0.5 text-[11px] font-medium rounded border {{ $turno->status ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-50 text-gray-500 border-gray-200' }}">
                                 {{ $turno->status ? 'Ativo' : 'Inativo' }}
                             </span>
-                        </div>
+                        @endif
                         <div class="flex items-center gap-1">
-                            <button wire:click="edit({{ $turno->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Editar">
-                                <i class="text-base ph ph-pencil-simple"></i>
-                            </button>
-                            <button wire:click="delete({{ $turno->id }})" class="p-1.5 text-gray-400 hover:text-red-600 rounded" onclick="confirm('Excluir este turno permanentemente?') || event.stopImmediatePropagation()" title="Excluir">
-                                <i class="text-base ph ph-trash"></i>
-                            </button>
+                            @if($pode('instituicao.turnos.editar'))
+                                <button wire:click="edit({{ $turno->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Editar">
+                                    <i class="text-base ph ph-pencil-simple"></i>
+                                </button>
+                            @endif
+                            @if($pode('instituicao.turnos.excluir'))
+                                <button wire:click="delete({{ $turno->id }})" class="p-1.5 text-gray-400 hover:text-red-600 rounded" onclick="confirm('Excluir este turno permanentemente?') || event.stopImmediatePropagation()" title="Excluir">
+                                    <i class="text-base ph ph-trash"></i>
+                                </button>
+                            @endif
                         </div>
                     </div>
                 </div>

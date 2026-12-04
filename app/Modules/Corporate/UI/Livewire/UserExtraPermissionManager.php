@@ -10,12 +10,13 @@ use App\Modules\ACL\Domain\Models\Permission;
 use App\Helpers\BreadcrumbHelper;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Permissões Extras - Corporativo')]
 class UserExtraPermissionManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public int $userId;
     public string $userName;
@@ -31,8 +32,7 @@ class UserExtraPermissionManager extends Component
 
     public function mount(int $userId)
     {
-        //abort_if(!feature('usuario.permissoes_extras'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('usuario.permissoes_extras'), 403);
+        $this->autorizarTela('administracao.usuarios.editar', 'permissões extras do usuário');
 
         $user = User::findOrFail($userId);
         
@@ -98,8 +98,9 @@ class UserExtraPermissionManager extends Component
 
     private function syncExtraPermissions()
     {
-        //abort_if(!feature('usuario.permissoes_extras'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('usuario.permissoes_extras'), 403);
+        if (!$this->autorizarAcao('administracao.usuarios.editar', 'alterar permissões extras do usuário')) {
+            return;
+        }
         
         $user = User::findOrFail($this->userId);
         $syncData = [];

@@ -6,6 +6,7 @@ use Livewire\Component;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use App\Models\User;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -13,11 +14,15 @@ use Illuminate\Support\Facades\Schema;
 #[Title('Perfil do Usuário - Administrativo')]
 class UserDetails extends Component
 {
+    use ValidaAcesso;
+
     public User $user;
     public array $combinacoesVinculadas = [];
 
     public function mount(int $id)
     {
+        $this->autorizarTela('administracao.usuarios.detalhar', 'perfil detalhado do usuário');
+
         $this->user = User::with(['roles', 'permissions', 'unidades'])->findOrFail($id);
 
         if (Schema::hasTable('user_vinculos_academicos')) {

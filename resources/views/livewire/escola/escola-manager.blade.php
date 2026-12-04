@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative font-sans"
      x-data="{ modalAberto: @entangle('modalAberto') }"
      x-effect="document.body.classList.toggle('overflow-hidden', modalAberto)">
@@ -9,13 +15,13 @@
         badge=""
         :breadcrumbs="$breadcrumbs">
 
-        <x-slot name="actions">
-            @if(auth()->user()->hasRole('dev') || auth()->user()->can('escola.criar'))
+        @if($pode('instituicao.escolas.cadastrar'))
+            <x-slot name="actions">
                 <button type="button" wire:click="abrirModal" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                     <i class="ph ph-plus"></i> Nova Escola
                 </button>
-            @endif
-        </x-slot>
+            </x-slot>
+        @endif
     </x-page-header>
 
     <x-table
@@ -97,7 +103,7 @@
                 </td>
 
                 <td class="px-4 py-2.5 text-center whitespace-nowrap">
-                    @if(auth()->user()->hasRole('dev') || auth()->user()->can('escola.editar'))
+                    @if($pode('instituicao.escolas.status'))
                         <div class="inline-flex items-center gap-2">
                             <x-toggle :status="$escola->status" action="toggleStatus({{ $escola->id }})" />
                             <span class="text-[11px] font-medium {{ $escola->status ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">
@@ -113,13 +119,13 @@
 
                 <td class="px-4 py-2.5 text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-1">
-                        @if(auth()->user()->hasRole('dev') || auth()->user()->can('escola.editar'))
+                        @if($pode('instituicao.escolas.editar'))
                             <button type="button" wire:click="abrirModal({{ $escola->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-800 rounded transition" title="Editar">
                                 <i class="ph ph-pencil-simple text-base"></i>
                             </button>
                         @endif
 
-                        @if(auth()->user()->hasRole('dev') || auth()->user()->can('escola.excluir'))
+                        @if($pode('instituicao.escolas.excluir'))
                             <button type="button" wire:click="excluir({{ $escola->id }})" wire:confirm="Excluir esta escola permanentemente?" class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 rounded transition" title="Excluir">
                                 <i class="ph ph-trash text-base"></i>
                             </button>
@@ -155,11 +161,11 @@
                             {{ $escola->status ? 'Ativa' : 'Inativa' }}
                         </span>
                         <div class="flex items-center gap-1">
-                            @if(auth()->user()->hasRole('dev') || auth()->user()->can('escola.editar'))
-                                <button type="button" wire:click="abrirModal({{ $escola->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded transition"><i class="ph ph-pencil-simple text-base"></i></button>
+                            @if($pode('instituicao.escolas.editar'))
+                                <button type="button" wire:click="abrirModal({{ $escola->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded transition" title="Editar"><i class="ph ph-pencil-simple text-base"></i></button>
                             @endif
-                            @if(auth()->user()->hasRole('dev') || auth()->user()->can('escola.excluir'))
-                                <button type="button" wire:click="excluir({{ $escola->id }})" wire:confirm="Excluir esta escola permanentemente?" class="p-1.5 text-gray-400 hover:text-red-600 rounded transition"><i class="ph ph-trash text-base"></i></button>
+                            @if($pode('instituicao.escolas.excluir'))
+                                <button type="button" wire:click="excluir({{ $escola->id }})" wire:confirm="Excluir esta escola permanentemente?" class="p-1.5 text-gray-400 hover:text-red-600 rounded transition" title="Excluir"><i class="ph ph-trash text-base"></i></button>
                             @endif
                         </div>
                     </div>
@@ -215,8 +221,8 @@
                             </div>
                         </div>
 
-                        <label class="flex items-center gap-2 pt-1 cursor-pointer select-none">
-                            <input type="checkbox" wire:model="status" class="w-4 h-4 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
+                        <label class="flex items-center gap-2 pt-1 select-none {{ $escolaId && !$pode('instituicao.escolas.status') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer' }}">
+                            <input type="checkbox" wire:model="status" @disabled($escolaId && !$pode('instituicao.escolas.status')) class="w-4 h-4 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
                             <span class="text-xs font-medium text-gray-700 dark:text-gray-300">Escola ativa</span>
                         </label>
 

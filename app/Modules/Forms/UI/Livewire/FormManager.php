@@ -9,6 +9,7 @@ use App\Models\Formulario;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
 use App\Traits\WithToggleStatus;
+use App\Traits\ValidaAcesso;
 use App\Helpers\BreadcrumbHelper;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
@@ -21,7 +22,9 @@ use App\Modules\Turno\Domain\Models\Turno;
 #[Title('Gerenciamento de Formulários')]
 class FormManager extends Component
 {
-    use WithPagination, ComPadraoListagem, WithToggleStatus;
+    use WithPagination, ComPadraoListagem, WithToggleStatus, ValidaAcesso {
+        WithToggleStatus::toggleStatus as traitToggleStatus;
+    }
 
     public $modalAberto = false;
     public $formId = null;
@@ -45,14 +48,26 @@ class FormManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('formulario.listar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('formulario.listar'), 403);
+        $this->autorizarTela('instituicao.formularios.listar', 'gerenciamento de formulários');
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = true;
     }
 
+    public function toggleStatus($id): void
+    {
+        if (!$this->autorizarAcao('instituicao.formularios.status', 'alterar status do formulário')) {
+            return;
+        }
+
+        $this->traitToggleStatus($id);
+    }
+
     public function solicitarExportacao($id, $formato = 'csv')
     {
+        if (!$this->autorizarAcao('instituicao.formularios.exportar', 'exportar respostas do formulário')) {
+            return;
+        }
+
         $formulario = Formulario::findOrFail($id);
         $queryCount = \App\Models\RespostaFormulario::where('formulario_id', $id)->count();
 
@@ -81,8 +96,9 @@ class FormManager extends Component
     
     public function duplicar(int $id)
     {
-        //abort_if(!feature('formulario.criar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('formulario.criar'), 403);
+        if (!$this->autorizarAcao('instituicao.formularios.duplicar', 'duplicar formulário')) {
+            return;
+        }
 
         $formOriginal = Formulario::with(['campos'])->findOrFail($id);
 
@@ -108,6 +124,11 @@ class FormManager extends Component
 
     public function abrirModal($id = null)
     {
+        $chave = $id ? 'instituicao.formularios.editar' : 'instituicao.formularios.criar';
+        if (!$this->autorizarAcao($chave, $id ? 'editar formulário' : 'criar formulário')) {
+            return;
+        }
+
         $this->reset(['formId', 'titulo', 'descricao', 'status', 'data_inicio', 'data_fim', 'acesso_livre', 'apenas_estudantes', 'exigir_email', 'roles_permitidas', 'users_permitidos', 'unidades_permitidas', 'cursos_permitidos', 'turnos_permitidas']);
         $this->resetValidation();
 
@@ -135,16 +156,30 @@ class FormManager extends Component
 
     public function salvar()
     {
+        $chave = $this->formId ? 'instituicao.formularios.editar' : 'instituicao.formularios.criar';
+        if (!$this->autorizarAcao($chave, $this->formId ? 'salvar edição do formulário' : 'cadastrar formulário')) {
+            return;
+        }
+
         $this->validate([
             'titulo' => 'required|string|max:255',
             'data_inicio' => 'nullable|date',
             'data_fim' => 'nullable|date|after_or_equal:data_inicio',
         ]);
 
+        $statusFinal = (bool) $this->status;
+        if ($this->formId) {
+            $podeStatus = feature('instituicao.formularios.status')
+                && (auth()->user()->hasRole('dev') || auth()->user()->can('instituicao.formularios.status'));
+            if (!$podeStatus) {
+                $statusFinal = (bool) Formulario::findOrFail($this->formId)->status;
+            }
+        }
+
         $dados = [
             'titulo' => $this->titulo,
             'descricao' => $this->descricao,
-            'status' => $this->status,
+            'status' => $statusFinal,
             'tipo' => 'geral',
             'data_inicio' => $this->data_inicio ?: null,
             'data_fim' => $this->data_fim ?: null,
@@ -170,6 +205,10 @@ class FormManager extends Component
 
     public function toggleEncerrado(int $id): void
     {
+        if (!$this->autorizarAcao('instituicao.formularios.bloquear', 'bloquear ou liberar edição do formulário')) {
+            return;
+        }
+
         $form = Formulario::findOrFail($id);
         $form->encerrado = !($form->encerrado ?? false);
         $form->save();
@@ -181,6 +220,10 @@ class FormManager extends Component
 
     public function excluir($id)
     {
+        if (!$this->autorizarAcao('instituicao.formularios.excluir', 'excluir formulário')) {
+            return;
+        }
+
         $form = Formulario::findOrFail($id);
         if ($form->encerrado) {
             $this->dispatch('erro', msg: 'Ação Bloqueada: Este formulário está marcado como Encerrado e permite apenas visualização.');

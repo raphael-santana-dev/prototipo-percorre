@@ -11,10 +11,11 @@ use App\Models\Inscricao;
 use App\Modules\Comunicacao\Domain\Models\Comunicado;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Helpers\BreadcrumbHelper;
+use App\Traits\ValidaAcesso;
 
 class ComunicadoForm extends Component
 {
-    use WithFileUploads;
+    use WithFileUploads, ValidaAcesso;
 
     public $template_id = '';
 
@@ -161,8 +162,7 @@ class ComunicadoForm extends Component
 
     public function mount()
     {
-        //abort_if(!feature('comunicado.criar'), 403, 'Módulo desativado.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('comunicado.criar'), 403);
+        $this->autorizarTela('comunicacao.comunicados.cadastrar', 'cadastro de comunicado');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
     }
@@ -206,8 +206,9 @@ class ComunicadoForm extends Component
 
     public function salvar()
     {
-        //abort_if(!feature('comunicado.criar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('comunicado.criar'), 403);
+        if (!$this->autorizarAcao('comunicacao.comunicados.cadastrar', 'disparar ou agendar comunicado')) {
+            return null;
+        }
         
         $this->destinatarios = array_values(array_filter(array_map('trim', $this->destinatarios)));
         $this->cc = array_values(array_filter(array_map('trim', $this->cc)));

@@ -19,11 +19,14 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Dashboard de Comunicação')]
 class ComunicacaoDashboard extends Component
 {
+    use ValidaAcesso;
+
     public string $periodoRapido = 'semana'; // 'hoje', 'semana', 'mes', 'trimestre', 'custom'
     public string $dataInicio = '';
     public string $dataFim = '';
@@ -44,6 +47,8 @@ class ComunicacaoDashboard extends Component
         'taxa_cliques_sobre_links'=> 0,
         'whatsapp_enviados'       => 0,
         'whatsapp_entregues_lidos'=> 0,
+        'whatsapp_lidos'          => 0,
+        'taxa_whatsapp_entrega'   => 0,
         'esteiras_ativas'         => 0,
         'automacoes_ativas'       => 0,
     ];
@@ -66,6 +71,8 @@ class ComunicacaoDashboard extends Component
 
     public function mount(): void
     {
+        $this->autorizarTela('comunicacao.dashboard.visualizar', 'dashboard de comunicação');
+
         // Inicialmente na semana (últimos 7 dias incluindo hoje)
         $this->aplicarPeriodoRapido('semana', false);
         $this->inicializarEstruturaGraficos();
@@ -143,6 +150,10 @@ class ComunicacaoDashboard extends Component
 
     public function atualizarManualmente(): void
     {
+        if (!$this->autorizarAcao('comunicacao.dashboard.visualizar', 'atualizar métricas de comunicação')) {
+            return;
+        }
+
         $this->carregando = true;
         $this->graficoDetalhado = [];
         Cache::forget($this->getCacheKey());
@@ -151,6 +162,10 @@ class ComunicacaoDashboard extends Component
 
     public function carregarDados(): void
     {
+        if (!$this->autorizarAcao('comunicacao.dashboard.visualizar', 'carregar métricas de comunicação')) {
+            return;
+        }
+
         $inicio = Carbon::parse($this->dataInicio ?: now()->subDays(6))->startOfDay();
         $fim    = Carbon::parse($this->dataFim ?: now())->endOfDay();
 
@@ -204,9 +219,10 @@ class ComunicacaoDashboard extends Component
         $emailsComLinks        = 0;
         $emailsClicadosUnicos  = 0;
         $linksCliquesTotal     = 0;
-        $whatsappEnviados      = 0;
-        $whatsappEntreguesLidos= 0;
-        $errosTotal            = 0;
+        $whatsappEnviados       = 0;
+        $whatsappEntreguesLidos = 0;
+        $whatsappLidos          = 0;
+        $errosTotal             = 0;
 
         $contagemPorTemplate = [];
 
@@ -234,8 +250,18 @@ class ComunicacaoDashboard extends Component
 
                     if ($isWpp) {
                         $whatsappEnviados++;
-                        if (in_array($log->status, ['entregue', 'lido'], true) || (int) $log->aberturas_count > 0) {
+                        $wppLido = $log->status === 'lido'
+                            || (int) $log->aberturas_count > 0
+                            || $log->aberto_em !== null;
+                        $wppEntregueOuLido = $wppLido
+                            || $log->status === 'entregue'
+                            || !empty($log->entregue_em);
+
+                        if ($wppEntregueOuLido) {
                             $whatsappEntreguesLidos++;
+                        }
+                        if ($wppLido) {
+                            $whatsappLidos++;
                         }
                         if (isset($mapaDias[$diaKey])) {
                             $mapaDias[$diaKey]['whatsapp']++;
@@ -299,6 +325,10 @@ class ComunicacaoDashboard extends Component
 
                 if ($isWpp) {
                     $whatsappEnviados++;
+                    if ((int) $com->aberturas_count > 0 || $com->aberto_em !== null) {
+                        $whatsappEntreguesLidos++;
+                        $whatsappLidos++;
+                    }
                     if (isset($mapaDias[$diaKey])) {
                         $mapaDias[$diaKey]['whatsapp']++;
                     }
@@ -438,6 +468,8 @@ class ComunicacaoDashboard extends Component
                 'taxa_cliques_sobre_links' => $taxaCliquesSobreLinks,
                 'whatsapp_enviados'        => $whatsappEnviados,
                 'whatsapp_entregues_lidos' => $whatsappEntreguesLidos,
+                'whatsapp_lidos'           => $whatsappLidos,
+                'taxa_whatsapp_entrega'    => $whatsappEnviados > 0 ? round(($whatsappEntreguesLidos / $whatsappEnviados) * 100, 1) : 0,
                 'esteiras_ativas'          => collect($esteirasAtivasList)->where('status', true)->count(),
                 'automacoes_ativas'        => Schema::hasTable('automacoes') ? Automacao::where('status', true)->count() : 0,
             ],
@@ -576,6 +608,10 @@ class ComunicacaoDashboard extends Component
     #[On('chart-click')]
     public function processarCliqueGrafico($chartId, $label): void
     {
+        if (!$this->autorizarAcao('comunicacao.dashboard.visualizar', 'detalhar gráfico de comunicação')) {
+            return;
+        }
+
         if ($chartId === 'grafico-top-templates' && $label !== 'Sem disparos no período') {
             $inicio = Carbon::parse($this->dataInicio)->startOfDay();
             $fim    = Carbon::parse($this->dataFim)->endOfDay();

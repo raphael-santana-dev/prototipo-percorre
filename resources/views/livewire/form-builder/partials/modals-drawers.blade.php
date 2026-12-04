@@ -169,7 +169,7 @@
 @if($modalFasesAberto)
     <x-modal
         title="Gerenciador de Fases e Liberação"
-        subtitle="Agrupe páginas do formulário em fases, defina datas de liberação automática e configure disparos de e-mail."
+        subtitle="Agrupe páginas do formulário em fases, defina datas de liberação automática e configure disparos via E-mail e/ou WhatsApp (Suri)."
         max-width="5xl"
         close-method="$set('modalFasesAberto', false)">
 
@@ -225,18 +225,111 @@
                                     </div>
                                 </div>
 
-                                <div class="p-3 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 space-y-2">
-                                    <label class="block text-xs font-medium text-gray-700 dark:text-gray-300">
-                                        E-mail Automático de Aviso de Liberação (Opcional)
-                                    </label>
-                                    <select wire:model="fasesConfig.{{ $index }}.email_template_id" class="w-full text-xs">
-                                        <option value="">Nenhum e-mail de aviso...</option>
-                                        @foreach($templatesDeEmail as $tId => $tNome)
-                                            <option value="{{ $tId }}">{{ $tNome }}</option>
-                                        @endforeach
-                                    </select>
+                                @php
+                                    $canalFaseAtual = $fasesConfig[$index]['canal_disparo'] ?? 'email';
+                                    $templatesCompativeisFase = $this->obterTemplatesCompativeisFase($canalFaseAtual);
+                                    $mapaVarsFase = $fasesConfig[$index]['variaveis_map'] ?? [];
+                                @endphp
+
+                                <div class="p-3.5 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 space-y-3">
+                                    <div>
+                                        <label class="block text-xs font-semibold text-gray-800 dark:text-gray-200 mb-1.5">
+                                            Comunicação Automática de Aviso de Liberação (Opcional)
+                                        </label>
+
+                                        {{-- SELETOR DE CANAL (MOLDE AUTOMACAO-FORM) --}}
+                                        <div class="grid grid-cols-3 gap-1.5">
+                                            <button type="button"
+                                                    wire:click="setCanalFase({{ $index }}, 'email')"
+                                                    class="p-2 rounded-lg border text-left transition flex items-center justify-between {{ $canalFaseAtual === 'email' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50/50' }}">
+                                                <span class="text-[11px] font-semibold text-gray-900 dark:text-white flex items-center gap-1.5 truncate">
+                                                    <i class="ph ph-envelope-simple text-gray-500 shrink-0"></i> E-mail
+                                                </span>
+                                                @if($canalFaseAtual === 'email') <i class="ph-bold ph-check text-[10px] text-gray-900 dark:text-white shrink-0"></i> @endif
+                                            </button>
+
+                                            <button type="button"
+                                                    wire:click="setCanalFase({{ $index }}, 'whatsapp')"
+                                                    class="p-2 rounded-lg border text-left transition flex items-center justify-between {{ $canalFaseAtual === 'whatsapp' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50/50' }}">
+                                                <span class="text-[11px] font-semibold text-gray-900 dark:text-white flex items-center gap-1.5 truncate">
+                                                    <i class="ph ph-whatsapp-logo text-emerald-600 shrink-0"></i> WhatsApp (Suri)
+                                                </span>
+                                                @if($canalFaseAtual === 'whatsapp') <i class="ph-bold ph-check text-[10px] text-gray-900 dark:text-white shrink-0"></i> @endif
+                                            </button>
+
+                                            <button type="button"
+                                                    wire:click="setCanalFase({{ $index }}, 'ambos')"
+                                                    class="p-2 rounded-lg border text-left transition flex items-center justify-between {{ $canalFaseAtual === 'ambos' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50/50' }}">
+                                                <span class="text-[11px] font-semibold text-gray-900 dark:text-white flex items-center gap-1.5 truncate">
+                                                    <i class="ph ph-intersect text-purpura-600 shrink-0"></i> Ambos
+                                                </span>
+                                                @if($canalFaseAtual === 'ambos') <i class="ph-bold ph-check text-[10px] text-gray-900 dark:text-white shrink-0"></i> @endif
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {{-- SELECT DE TEMPLATE COMPATÍVEL --}}
+                                    <div>
+                                        <div class="flex items-center justify-between mb-1">
+                                            <label class="block text-[11px] font-medium text-gray-600 dark:text-gray-300">
+                                                Template ({{ count($templatesCompativeisFase) }} compatível/is)
+                                            </label>
+                                            <div class="flex items-center gap-2.5">
+                                                @if(!empty($fasesConfig[$index]['email_template_id']))
+                                                    <button type="button" wire:click="abrirQuickViewTemplateFase({{ $index }})" class="text-[11px] font-medium text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white underline">
+                                                        Preview
+                                                    </button>
+                                                @endif
+                                                <a href="{{ route('templates.create') }}" target="_blank" class="text-[11px] font-medium text-purpura-600 hover:underline">
+                                                    + Novo template
+                                                </a>
+                                            </div>
+                                        </div>
+
+                                        <select wire:model.live="fasesConfig.{{ $index }}.email_template_id" class="w-full text-xs">
+                                            <option value="">Nenhum aviso automático...</option>
+                                            @foreach($templatesCompativeisFase as $tplItem)
+                                                <option value="{{ $tplItem['id'] }}">
+                                                    [{{ strtoupper($tplItem['canal'] ?? 'EMAIL') }}] {{ $tplItem['nome'] }}{{ !empty($tplItem['suri_template_id']) ? ' • Suri: ' . $tplItem['suri_template_id'] : '' }}
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                        @error('fasesConfig.'.$index.'.email_template_id') <span class="text-xs text-red-600 block mt-1">{{ $message }}</span> @enderror
+                                    </div>
+
+                                    {{-- MAPEAMENTO DE VARIÁVEIS DO TEMPLATE (QUANDO HOUVER) --}}
+                                    @if(count($mapaVarsFase) > 0)
+                                        <div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-2">
+                                            <div class="text-[11px] font-semibold text-gray-800 dark:text-gray-200">
+                                                Mapeamento de Variáveis do Template ({{ count($mapaVarsFase) }})
+                                            </div>
+                                            <div class="space-y-1.5">
+                                                @foreach($mapaVarsFase as $varNome => $colSelecionada)
+                                                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
+                                                        <div class="sm:col-span-5">
+                                                            <span class="font-mono text-[11px] text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 px-2 py-0.5 rounded border border-gray-200 dark:border-gray-700 inline-block truncate max-w-full">
+                                                                #{{ $loop->iteration }} &#123;&#123;{{ $varNome }}&#125;&#125;
+                                                            </span>
+                                                        </div>
+                                                        <div class="sm:col-span-7">
+                                                            <select wire:model="fasesConfig.{{ $index }}.variaveis_map.{{ $varNome }}" class="w-full text-[11px] rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white py-1 px-2">
+                                                                @foreach($this->colunasBancoFases as $grupoCol => $listaCols)
+                                                                    <optgroup label="{{ $grupoCol }}">
+                                                                        @foreach($listaCols as $colKey => $colLabel)
+                                                                            <option value="{{ $colKey }}">{{ $colLabel }}</option>
+                                                                        @endforeach
+                                                                    </optgroup>
+                                                                @endforeach
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                @endforeach
+                                            </div>
+                                        </div>
+                                    @endif
+
                                     <p class="text-[11px] text-gray-500 leading-tight">
-                                        Se selecionado, o sistema disparará este template automaticamente na data de liberação para todos que iniciaram o preenchimento.
+                                        Se selecionado, o sistema disparará este template automaticamente pelo canal escolhido na data de liberação para todos que iniciaram o preenchimento.
                                     </p>
 
                                     @php

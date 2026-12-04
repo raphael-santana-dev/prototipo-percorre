@@ -12,11 +12,14 @@ use App\Models\User;
 use App\Models\Curso;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\Turno\Domain\Models\Turno;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Configuração do Formulário')]
 class FormEdit extends Component
 {
+    use ValidaAcesso;
+
     public $formId = null;
     
     public $titulo, $descricao, $status = false;
@@ -38,8 +41,10 @@ class FormEdit extends Component
 
     public function mount($id = null)
     {
-        //abort_if(!feature('formulario.criar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('formulario.criar'), 403);
+        $this->autorizarTela(
+            $id ? 'instituicao.formularios.editar' : 'instituicao.formularios.criar',
+            $id ? 'edição de formulário' : 'criação de formulário'
+        );
 
         if ($id) {
             $form = Formulario::findOrFail($id);
@@ -78,6 +83,10 @@ class FormEdit extends Component
     {
         if (!$this->formId) return;
 
+        if (!$this->autorizarAcao('instituicao.formularios.bloquear', 'encerrar ou reabrir edição do formulário')) {
+            return;
+        }
+
         $form = Formulario::findOrFail($this->formId);
         $this->encerrado = !($form->encerrado ?? false);
         $form->update(['encerrado' => $this->encerrado]);
@@ -89,9 +98,14 @@ class FormEdit extends Component
 
     public function salvar()
     {
+        $chave = $this->formId ? 'instituicao.formularios.editar' : 'instituicao.formularios.criar';
+        if (!$this->autorizarAcao($chave, $this->formId ? 'salvar edição do formulário' : 'criar formulário')) {
+            return null;
+        }
+
         if ($this->encerrado) {
             $this->dispatch('erro', msg: 'Este formulário está marcado como Encerrado e permite apenas visualização.');
-            return;
+            return null;
         }
 
         $this->validate([
@@ -100,10 +114,19 @@ class FormEdit extends Component
             'data_fim' => 'nullable|date|after_or_equal:data_inicio',
         ]);
 
+        $statusFinal = (bool) $this->status;
+        if ($this->formId) {
+            $podeStatus = feature('instituicao.formularios.status')
+                && (auth()->user()->hasRole('dev') || auth()->user()->can('instituicao.formularios.status'));
+            if (!$podeStatus) {
+                $statusFinal = (bool) Formulario::findOrFail($this->formId)->status;
+            }
+        }
+
         $dados = [
             'titulo' => $this->titulo,
             'descricao' => $this->descricao,
-            'status' => $this->status,
+            'status' => $statusFinal,
             'tipo' => 'geral',
             'data_inicio' => $this->data_inicio ?: null,
             'data_fim' => $this->data_fim ?: null,

@@ -12,13 +12,14 @@ use App\Models\CampoFormulario;
 use App\Models\Curso;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\Turno\Domain\Models\Turno;
+use App\Traits\ValidaAcesso;
 use Illuminate\Support\Str;
 
 #[Layout('components.layouts.app')]
 #[Title('Planilha de Respostas')]
 class FormSpreadsheet extends Component
 {
-    use WithPagination;
+    use WithPagination, ValidaAcesso;
 
     public Formulario $formulario;
     
@@ -35,8 +36,7 @@ class FormSpreadsheet extends Component
 
     public function mount($id)
     {
-        //abort_if(!feature('formulario.respostas'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('formulario.respostas'), 403);
+        $this->autorizarTela('instituicao.formularios.respostas', 'planilha de respostas do formulário');
 
         $this->formulario = Formulario::findOrFail($id);
     }
@@ -107,6 +107,10 @@ class FormSpreadsheet extends Component
 
     public function solicitarExportacao($formato = 'csv')
     {
+        if (!$this->autorizarAcao('instituicao.formularios.exportar', 'exportar planilha de respostas')) {
+            return;
+        }
+
         $queryCount = $this->getQuery()->count();
 
         if ($queryCount === 0) {

@@ -5,12 +5,13 @@ namespace App\Modules\Comunicacao\UI\Livewire\EmailLog;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Helpers\BreadcrumbHelper;
 use App\Modules\Comunicacao\Domain\Models\ComunicacaoLog;
 
 class EmailLogManager extends Component
 {
-    use WithPagination, ComPadraoListagem;
+    use WithPagination, ComPadraoListagem, ValidaAcesso;
 
     public array $breadcrumbs = [];
     
@@ -25,8 +26,7 @@ class EmailLogManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('email_log.listar'), 403, 'Módulo desativado.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('email_log.listar'), 403);
+        $this->autorizarTela('comunicacao.monitor_emails.listar', 'monitor de e-mails');
         
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = false;
@@ -60,18 +60,30 @@ class EmailLogManager extends Component
 
     public function verPreview($id)
     {
+        if (!$this->autorizarAcao('comunicacao.monitor_emails.visualizar', 'pré-visualizar conteúdo do e-mail')) {
+            return;
+        }
+
         $this->logSelecionado = ComunicacaoLog::findOrFail($id);
         $this->modalPreviewAberto = true;
     }
 
     public function verMetricas($id)
     {
+        if (!$this->autorizarAcao('comunicacao.monitor_emails.inspecionar', 'inspecionar métricas de abertura e cliques')) {
+            return;
+        }
+
         $this->logSelecionado = ComunicacaoLog::with('eventos')->findOrFail($id);
         $this->modalMetricasAberto = true;
     }
 
     public function verErro($id)
     {
+        if (!$this->autorizarAcao('comunicacao.monitor_emails.erro', 'visualizar detalhes do erro de envio')) {
+            return;
+        }
+
         $this->logSelecionado = ComunicacaoLog::findOrFail($id);
         $this->modalErroAberto = true;
     }

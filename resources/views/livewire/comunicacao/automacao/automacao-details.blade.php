@@ -1,3 +1,9 @@
+@php
+    $u = auth()->user();
+    $isDev = $u?->hasRole('dev') ?? false;
+    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+@endphp
+
 <div class="w-full relative">
     
     <x-page-header 
@@ -13,12 +19,14 @@
                 <i class="ph ph-arrow-left"></i> Voltar
             </a>
 
-            @if(feature('automacao.editar') && (auth()->user()->hasRole('dev') || auth()->user()->can('automacao.editar')))
+            @if($pode('comunicacao.automacao.status'))
                 <button type="button" wire:click="alternarStatusRegra" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
                     <i class="ph {{ $automacao->status ? 'ph-pause' : 'ph-play' }}"></i>
                     {{ $automacao->status ? 'Pausar Regra' : 'Ativar Regra' }}
                 </button>
+            @endif
 
+            @if($pode('comunicacao.automacao.editar'))
                 <a href="{{ route('automacoes.edit', $automacao->id) }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                     <i class="ph ph-pencil-simple"></i> Editar Regra
                 </a>
@@ -125,9 +133,11 @@
                                 </span>
                             </td>
                             <td class="px-5 py-3 whitespace-nowrap text-right">
-                                <button wire:click="showQuickView({{ $log->id }})" class="px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded transition">
-                                    Detalhes
-                                </button>
+                                @if($pode('comunicacao.automacao.detalhar'))
+                                    <button wire:click="showQuickView({{ $log->id }})" class="px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded transition">
+                                        Detalhes
+                                    </button>
+                                @endif
                             </td>
                         </tr>
                     @empty

@@ -12,12 +12,13 @@ use Spatie\SimpleExcel\SimpleExcelReader;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use App\Traits\ComPadraoListagem;
+use App\Traits\ValidaAcesso;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\FuzzyMatchingTrait;
 
 class SystemTaskManager extends Component
 {
-    use WithFileUploads, WithPagination, ComPadraoListagem, FuzzyMatchingTrait;
+    use WithFileUploads, WithPagination, ComPadraoListagem, FuzzyMatchingTrait, ValidaAcesso;
 
     public array $breadcrumbs = [];
 
@@ -95,8 +96,7 @@ class SystemTaskManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('tarefas.acessar'), 403, 'Módulo de tarefas desativado.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('tarefas.acessar'), 403, 'Acesso restrito.');
+        $this->autorizarTela('administracao.hub_integracao.acessar', 'gestor de processamento e importações');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->ciclosDisponiveis = Ciclo::orderBy('nome', 'asc')->get();
@@ -132,6 +132,10 @@ class SystemTaskManager extends Component
 
     public function baixarTemplate()
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'baixar modelo de importação')) {
+            return null;
+        }
+
         $cabecalho = ['Nome', 'E-mail', 'CPF', 'Celular', 'Data de Nascimento', 'Estado', 'Unidade', 'Curso', 'Turno'];
         $exemplo = ['Maria Oliveira', 'maria@email.com', '123.456.789-00', '11999999999', '15/05/2000', 'SP', 'Unidade Paulista', 'Design Gráfico', 'Noturno'];
         
@@ -204,6 +208,10 @@ class SystemTaskManager extends Component
 
     public function abrirModalReprocessar($id)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'reprocessar tarefa')) {
+            return;
+        }
+
         $this->reset('refazerMapeamento');
         $this->taskReprocessarId = $id;
         $this->modalReprocessarAberto = true;
@@ -233,7 +241,9 @@ class SystemTaskManager extends Component
 
     public function reprocessar($modo)
     {
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('tarefas.acessar'), 403);
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'reprocessar importação')) {
+            return;
+        }
 
         $task = SystemTask::findOrFail($this->taskReprocessarId);
         $mapa = $task->mapeamento;
@@ -328,12 +338,20 @@ class SystemTaskManager extends Component
 
     public function abrirModalUpload()
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'iniciar tarefa de importação')) {
+            return;
+        }
+
         $this->reset(['arquivo', 'cicloSelecionadoId', 'camposDinamicosDisponiveis', 'permitirAutoCadastro', 'mesclarDuplicadas']);
         $this->modalUploadAberto = true;
     }
 
     public function processarUpload()
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'enviar arquivo para importação')) {
+            return;
+        }
+
         $this->validate([
             'arquivo' => 'required|file|mimes:csv,xlsx,xls,txt|max:51200',
             'cicloSelecionadoId' => 'required|exists:ciclos,id'
@@ -452,6 +470,10 @@ class SystemTaskManager extends Component
 
     public function iniciarImportacao()
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'despachar tarefa de importação')) {
+            return;
+        }
+
         $task = SystemTask::findOrFail($this->taskAtualId);
         
         $mapaFinal = [];
@@ -517,6 +539,10 @@ class SystemTaskManager extends Component
 
     public function cancelarImportacao($apagarDados = false)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'cancelar tarefa de importação')) {
+            return;
+        }
+
         if (!$this->taskAtualId) return;
 
         $task = SystemTask::find($this->taskAtualId);
@@ -557,6 +583,10 @@ class SystemTaskManager extends Component
 
     public function verDetalhes($id)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'visualizar relatório da tarefa')) {
+            return;
+        }
+
         $this->taskDetalhes = SystemTask::findOrFail($id);
         $this->previewCabecalhos = [];
         $this->previewDados = [];
@@ -620,7 +650,9 @@ class SystemTaskManager extends Component
 
     public function baixarErros($id)
     {
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('tarefas.acessar'), 403);
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'baixar relatório de erros')) {
+            return null;
+        }
 
         $task = SystemTask::findOrFail($id);
         $erros = json_decode($task->erro_mensagem, true) ?? [];
@@ -687,7 +719,10 @@ class SystemTaskManager extends Component
 
     public function baixarArquivoOriginal($id)
     {
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('tarefas.acessar'), 403);
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'baixar arquivo original')) {
+            return null;
+        }
+
         $task = SystemTask::findOrFail($id);
 
         if ($task->arquivo_caminho && Storage::disk('local')->exists($task->arquivo_caminho)) {
@@ -702,6 +737,10 @@ class SystemTaskManager extends Component
 
     public function baixarExportacao($id)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'baixar arquivo exportado')) {
+            return null;
+        }
+
         $log = SystemTask::findOrFail($id);
         if ($log->operacao === 'exportacao' && $log->status === 'concluido' && $log->arquivo_gerado_caminho) {
             return Storage::disk('public')->download($log->arquivo_gerado_caminho);
@@ -711,6 +750,10 @@ class SystemTaskManager extends Component
 
     public function abrirModalExportacao(): void
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'solicitar exportação em background')) {
+            return;
+        }
+
         $this->resetValidation();
         $this->exportTipo = 'inscricoes';
         $this->exportFormato = 'xlsx';
@@ -721,6 +764,10 @@ class SystemTaskManager extends Component
 
     public function solicitarExportacao()
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'gerar exportação em background')) {
+            return;
+        }
+
         $ativos = SystemTask::where('user_id', auth()->id())
             ->whereIn('status', ['mapeamento', 'na_fila', 'processando'])
             ->count();
@@ -832,6 +879,10 @@ class SystemTaskManager extends Component
 
     public function reentrarNaFila($id)
     {
+        if (!$this->autorizarAcao('administracao.hub_integracao.acessar', 'reenviar tarefa para a fila')) {
+            return;
+        }
+
         $task = SystemTask::findOrFail($id);
 
         $task->update([

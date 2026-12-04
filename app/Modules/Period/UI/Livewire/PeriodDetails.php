@@ -414,15 +414,51 @@ class PeriodDetails extends Component
 
         $ofertasVagas = $queryVagas->orderBy('id', 'asc')->get();
 
+        $datasMetricasRaw = is_string($this->ciclo->datas_metricas)
+            ? (json_decode($this->ciclo->datas_metricas, true) ?: [])
+            : (is_array($this->ciclo->datas_metricas) ? $this->ciclo->datas_metricas : []);
+
+        $totalInscritosCiclo = Inscricao::where('ciclo_id', $this->ciclo->id)
+            ->apenasVinculosPermitidos()
+            ->count();
+
+        $metricasPorIntervalo = [];
+        foreach ($datasMetricasRaw as $dm) {
+            if (empty($dm['data_inicio'])) {
+                continue;
+            }
+
+            $inicioIntervalo = \Carbon\Carbon::parse($dm['data_inicio']);
+            $fimIntervalo    = !empty($dm['data_fim']) ? \Carbon\Carbon::parse($dm['data_fim']) : null;
+
+            $qIntervalo = Inscricao::where('ciclo_id', $this->ciclo->id)
+                ->apenasVinculosPermitidos()
+                ->whereRaw('COALESCE(data_inscricao, created_at) >= ?', [$inicioIntervalo->format('Y-m-d H:i:s')]);
+
+            if ($fimIntervalo) {
+                $qIntervalo->whereRaw('COALESCE(data_inscricao, created_at) <= ?', [$fimIntervalo->format('Y-m-d H:i:s')]);
+            }
+
+            $qtdIntervalo = $qIntervalo->count();
+            $metricasPorIntervalo[] = [
+                'nome'        => $dm['nome'] ?? 'Intervalo',
+                'data_inicio' => $inicioIntervalo->format('d/m/Y H:i'),
+                'data_fim'    => $fimIntervalo ? $fimIntervalo->format('d/m/Y H:i') : 'Em aberto',
+                'total'       => $qtdIntervalo,
+                'percentual'  => $totalInscritosCiclo > 0 ? round(($qtdIntervalo / $totalInscritosCiclo) * 100, 1) : 0,
+            ];
+        }
+
         return view('livewire.period.period-details', [
-            'registros' => $inscricoes,
-            'metricas' => $metricas,
-            'ofertasVagas' => $ofertasVagas, 
-            'camposDinamicos' => $camposDinamicos,
-            'statusInscricoesDb' => StatusInscricao::orderBy('nome')->get(),
-            'unidadesDb' => \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->get(),
-            'turnosDb' => \App\Modules\Turno\Domain\Models\Turno::orderBy('nome')->get(),
-            'cursosDisponiveis' => Curso::whereIn('status', ['Ativo', 'ativo', '1', 1, true])->orderBy('nome')->get()
+            'registros'            => $inscricoes,
+            'metricas'             => $metricas,
+            'metricasPorIntervalo' => $metricasPorIntervalo,
+            'ofertasVagas'         => $ofertasVagas,
+            'camposDinamicos'      => $camposDinamicos,
+            'statusInscricoesDb'   => StatusInscricao::orderBy('nome')->get(),
+            'unidadesDb'           => \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->get(),
+            'turnosDb'             => \App\Modules\Turno\Domain\Models\Turno::orderBy('nome')->get(),
+            'cursosDisponiveis'    => Curso::whereIn('status', ['Ativo', 'ativo', '1', 1, true])->orderBy('nome')->get(),
         ]);
     }
 }

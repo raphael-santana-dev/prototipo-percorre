@@ -14,14 +14,15 @@ use Livewire\WithPagination;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\ComPadraoListagem;
 use App\Traits\WithToggleStatus;
+use App\Traits\ValidaAcesso;
 
 #[Layout('components.layouts.app')]
 #[Title('Gerenciar Estudantes - Administrativo')]
 class StudentManager extends Component
 {
-    use WithPagination;
-    use ComPadraoListagem;
-    use WithToggleStatus;
+    use WithPagination, ComPadraoListagem, WithToggleStatus, ValidaAcesso {
+        WithToggleStatus::toggleStatus as traitToggleStatus;
+    }
 
     public bool $showModal = false;
     public bool $isEditMode = false;
@@ -47,8 +48,7 @@ class StudentManager extends Component
 
     public function mount()
     {
-        //abort_if(!feature('estudante.listar'), 403, 'Módulo de estudantes desativado.');
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.listar'), 403, 'Você não tem permissão para listar alunos.');
+        $this->autorizarTela('secretaria.alunos.visualizar', 'base de alunos');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
         $this->permiteGrid = true;
@@ -56,8 +56,9 @@ class StudentManager extends Component
 
     public function openModal()
     {
-        //abort_if(!feature('estudante.criar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.criar'), 403);
+        if (!$this->autorizarAcao('secretaria.alunos.criar_acesso', 'cadastrar novo aluno')) {
+            return;
+        }
 
         $this->resetInputFields();
         $this->showModal = true;
@@ -78,8 +79,9 @@ class StudentManager extends Component
 
     public function edit(int $id)
     {
-        //abort_if(!feature('estudante.editar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.editar'), 403);
+        if (!$this->autorizarAcao('secretaria.alunos.editar', 'editar dados do aluno')) {
+            return;
+        }
 
         $this->resetInputFields();
         
@@ -99,20 +101,39 @@ class StudentManager extends Component
 
     public function save()
     {
-        if ($this->isEditMode) {
-            //abort_if(!feature('estudante.editar'), 403);
-            //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.editar'), 403);
-        } else {
-            //abort_if(!feature('estudante.criar'), 403);
-            //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.criar'), 403);
+        $chave = $this->isEditMode ? 'secretaria.alunos.editar' : 'secretaria.alunos.criar_acesso';
+        if (!$this->autorizarAcao($chave, $this->isEditMode ? 'atualizar dados do aluno' : 'cadastrar novo aluno')) {
+            return;
         }
 
+        $u = auth()->user();
+        $isDev = $u->hasRole('dev');
+        $podeStatus = feature('secretaria.alunos.status') && ($isDev || $u->can('secretaria.alunos.status'));
+        $podeAprendizagem = feature('secretaria.alunos.aprendizagem') && ($isDev || $u->can('secretaria.alunos.aprendizagem'));
+
+        $studentAtual = $this->isEditMode ? Student::findOrFail($this->studentId) : null;
+
+        $isActiveFinal = ($this->isEditMode && !$podeStatus)
+            ? (bool) $studentAtual->is_active
+            : (bool) $this->is_active;
+
+        $isAprendizFinal = $podeAprendizagem
+            ? (bool) $this->is_aprendiz
+            : ($studentAtual ? (bool) $studentAtual->is_aprendiz : false);
+
+        $empresaIdFinal = $podeAprendizagem
+            ? ($isAprendizFinal ? $this->empresa_id : null)
+            : ($studentAtual ? $studentAtual->empresa_id : null);
+
         $rules = [
-            'name' => 'required|string|min:3|max:255',
-            'email' => 'required|email|unique:students,email' . ($this->studentId ? ',' . $this->studentId : ''),
+            'name'       => 'required|string|min:3|max:255',
+            'email'      => 'required|email|unique:students,email' . ($this->studentId ? ',' . $this->studentId : ''),
             'unidade_id' => 'required|exists:unidades,id',
-            'empresa_id' => 'required_if:is_aprendiz,true',
         ];
+
+        if ($podeAprendizagem) {
+            $rules['empresa_id'] = 'required_if:is_aprendiz,true';
+        }
 
         if (!$this->isEditMode) {
             $rules['password'] = 'required|string|min:6';
@@ -121,17 +142,17 @@ class StudentManager extends Component
         }
 
         $this->validate($rules, [
-            'empresa_id.required_if' => 'Selecione uma empresa para vincular o aprendiz.'
+            'empresa_id.required_if' => 'Selecione uma empresa para vincular o aprendiz.',
         ]);
 
         $data = [
-            'name' => $this->name,
-            'email' => strtolower($this->email),
-            'is_active' => $this->is_active,
-            'unidade_id' => $this->unidade_id,
-            'slug' => Str::slug($this->name),
-            'is_aprendiz' => $this->is_aprendiz,
-            'empresa_id' => $this->is_aprendiz ? $this->empresa_id : null,
+            'name'        => $this->name,
+            'email'       => strtolower($this->email),
+            'is_active'   => $isActiveFinal,
+            'unidade_id'  => $this->unidade_id,
+            'slug'        => Str::slug($this->name),
+            'is_aprendiz' => $isAprendizFinal,
+            'empresa_id'  => $empresaIdFinal,
         ];
 
         if (!empty($this->password)) {
@@ -139,7 +160,7 @@ class StudentManager extends Component
         }
 
         if ($this->isEditMode) {
-            Student::findOrFail($this->studentId)->update($data);
+            $studentAtual->update($data);
         } else {
             Student::create($data);
         }
@@ -151,8 +172,9 @@ class StudentManager extends Component
 
     public function delete(int $id)
     {
-        //abort_if(!feature('estudante.excluir'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.excluir'), 403);
+        if (!$this->autorizarAcao('secretaria.alunos.excluir', 'excluir aluno')) {
+            return;
+        }
 
         Student::findOrFail($id)->delete();
         $this->dispatch('sucesso', msg: 'Estudante excluído com sucesso!');
@@ -172,7 +194,11 @@ class StudentManager extends Component
 
     public function toggleMatriculado($id)
     {
-        $student = \App\Modules\Student\Domain\Models\Student::findOrFail($id);
+        if (!$this->autorizarAcao('secretaria.alunos.matricular', 'alterar status de matrícula do aluno')) {
+            return;
+        }
+
+        $student = Student::findOrFail($id);
         $student->matriculado = !$student->matriculado;
         $student->save();
         $this->dispatch('sucesso', msg: 'Status de matrícula do aluno alterado com sucesso!');
@@ -180,15 +206,18 @@ class StudentManager extends Component
 
     public function toggleStatus($id)
     {
-        //abort_if(!feature('estudante.editar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.editar'), 403);
+        if (!$this->autorizarAcao('secretaria.alunos.status', 'alterar status de acesso do aluno')) {
+            return;
+        }
+
         $this->traitToggleStatus($id);
     }
 
     public function showQuickDetails(int $id)
     {
-        //abort_if(!feature('estudante.visualizar'), 403);
-        //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('estudante.visualizar'), 403);
+        if (!$this->autorizarAcao('secretaria.alunos.visualizar', 'visualizar ficha rápida do aluno')) {
+            return;
+        }
 
         $student = Student::with(['unidade', 'empresa'])->findOrFail($id);
         
