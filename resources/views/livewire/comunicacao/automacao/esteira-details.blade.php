@@ -47,6 +47,9 @@
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-gray-100 text-gray-700 border border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700 font-medium">
                             <span class="font-mono text-[11px] text-gray-500">#{{ $et->ordem }}</span>
                             <span>{{ $et->nome }}</span>
+                            <span class="text-[10px] text-purpura-600 dark:text-purpura-400 font-semibold">
+                                ({{ \App\Modules\Comunicacao\Services\EsteiraComunicacaoService::formatarResumoAgendamento($et) }})
+                            </span>
                         </span>
                         @if(!$loop->last)
                             <span class="text-gray-300 dark:text-gray-600">→</span>

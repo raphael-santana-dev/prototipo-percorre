@@ -86,22 +86,9 @@ class EsteiraComunicacaoService
                         continue;
                     }
 
-                    // 1.1. Verifica o atraso relativo ("X dias/horas após a data da inscrição / preenchimento")
-                    if ($etapa->tipo_agendamento === 'apos_inscricao') {
-                        $dataRef = $item['data_referencia'] ?? null;
-                        if (!$dataRef) {
-                            continue;
-                        }
-
-                        $dataBase = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
-                        $atraso = max(1, (int) $etapa->atraso_valor);
-                        $dataPrevista = ($etapa->atraso_unidade === 'horas')
-                            ? $dataBase->addHours($atraso)
-                            : $dataBase->addDays($atraso);
-
-                        if ($agora->lt($dataPrevista)) {
-                            continue;
-                        }
+                    // 1.1. Avalia regras de agendamento baseadas em inscrição, ciclo, matrícula ou fases
+                    if (!self::avaliarAgendamentoEtapa($esteira, $etapa, $item, $agora)) {
+                        continue;
                     }
 
                     // 2. Se for Etapa > 1, verifica dependência de tempo e engajamento da Etapa Anterior
@@ -237,9 +224,10 @@ class EsteiraComunicacaoService
                     'entidade_id'     => $insc->id,
                     'email'           => $insc->email,
                     'nome'            => $insc->nome,
-                    'inscricao'       => $insc,
-                    'data_referencia' => $insc->data_inscricao ? Carbon::parse($insc->data_inscricao) : $insc->created_at,
-                    'status_id'       => (string) $insc->status_inscricao_id,
+                    'inscricao'             => $insc,
+                    'data_referencia'       => $insc->data_inscricao ? Carbon::parse($insc->data_inscricao) : $insc->created_at,
+                    'data_ultima_atividade' => $insc->updated_at ?? $insc->created_at,
+                    'status_id'             => (string) $insc->status_inscricao_id,
                     'unidade_id'      => (string) $insc->unidade_id,
                     'curso_id'        => (string) $insc->curso_id,
                     'turno_id'        => (string) $insc->turno_id,
@@ -280,9 +268,10 @@ class EsteiraComunicacaoService
                     'entidade_id'       => $resp->id,
                     'email'             => $email,
                     'nome'              => $nomeResp,
-                    'inscricao'         => null,
-                    'data_referencia'   => $resp->created_at,
-                    'etapa_atual'       => $concluido ? 99 : (int) ($resp->etapa_parada ?: 1),
+                    'inscricao'             => null,
+                    'data_referencia'       => $resp->created_at,
+                    'data_ultima_atividade' => $resp->updated_at ?? $resp->created_at,
+                    'etapa_atual'           => $concluido ? 99 : (int) ($resp->etapa_parada ?: 1),
                     'dados_dinamicos'   => $dadosResp,
                     'titulo_formulario' => $formulario->titulo ?? 'Formulário',
                     'url_formulario'    => $formulario ? url('/f/' . $formulario->slug) : url('/'),
@@ -342,7 +331,231 @@ class EsteiraComunicacaoService
         return $resultado;
     }
 
-   
+   /**
+     * Resolve o Ciclo de referência para cálculos de data (inscrição -> esteira -> ciclo ativo).
+     */
+    private static function resolverCicloReferencia(EsteiraComunicacao $esteira, array $item): ?\App\Models\Ciclo
+    {
+        $insc = $item['inscricao'] ?? null;
+        if ($insc && $insc->ciclo) {
+            return $insc->ciclo;
+        }
+
+        if ($esteira->ciclo) {
+            return $esteira->ciclo;
+        }
+
+        return \App\Models\Ciclo::where('status', true)->latest('id')->first();
+    }
+
+    /**
+     * Resolve a data de início/liberação de uma Fase (FormularioFase) ou Etapa de Data do Ciclo (datas_metricas).
+     */
+    private static function resolverDataInicioFaseOuEtapa(
+        EsteiraComunicacao $esteira,
+        array $item,
+        string $ref,
+        Carbon $agora,
+        bool $exigirJaLiberada = false
+    ): ?Carbon {
+        // 1. Referência explícita a uma FormularioFase ("fase:{id}")
+        if (str_starts_with($ref, 'fase:')) {
+            $faseId = (int) substr($ref, 5);
+            $fase   = $faseId > 0 ? \App\Models\FormularioFase::find($faseId) : null;
+            return ($fase && $fase->data_liberacao) ? Carbon::parse($fase->data_liberacao) : null;
+        }
+
+        // 2. Referência explícita a um intervalo cadastrado em ciclos.datas_metricas ("metrica:{cicloId}:{metricaId}")
+        if (str_starts_with($ref, 'metrica:')) {
+            $partes    = explode(':', $ref, 3);
+            $cicloId   = (int) ($partes[1] ?? 0);
+            $metricaId = (string) ($partes[2] ?? '');
+
+            $ciclo = $cicloId > 0
+                ? \App\Models\Ciclo::find($cicloId)
+                : self::resolverCicloReferencia($esteira, $item);
+
+            if (!$ciclo) {
+                return null;
+            }
+
+            $datasMetricas = is_string($ciclo->datas_metricas)
+                ? (json_decode($ciclo->datas_metricas, true) ?: [])
+                : (is_array($ciclo->datas_metricas) ? $ciclo->datas_metricas : []);
+
+            foreach ($datasMetricas as $idx => $dm) {
+                $idAtual = (string) ($dm['id'] ?? $idx);
+                if ($idAtual === $metricaId && !empty($dm['data_inicio'])) {
+                    return Carbon::parse($dm['data_inicio']);
+                }
+            }
+
+            return null;
+        }
+
+        // 3. Sem referência específica ("Qualquer fase liberada"): busca a fase mais recente já liberada do contexto
+        if ($exigirJaLiberada) {
+            $query = \App\Models\FormularioFase::where('data_liberacao', '<=', $agora);
+
+            if ($esteira->publico_alvo === 'formulario_publico' && $esteira->formulario_id) {
+                $query->where('formulario_id', $esteira->formulario_id);
+            } else {
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo) {
+                    return null;
+                }
+                $query->where('ciclo_id', $ciclo->id);
+            }
+
+            $ultimaFaseLiberada = $query->orderByDesc('data_liberacao')->first();
+            return ($ultimaFaseLiberada && $ultimaFaseLiberada->data_liberacao)
+                ? Carbon::parse($ultimaFaseLiberada->data_liberacao)
+                : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Avalia se o agendamento configurado na etapa já atingiu o momento de disparo para o destinatário.
+     */
+    private static function avaliarAgendamentoEtapa(
+        EsteiraComunicacao $esteira,
+        EsteiraEtapa $etapa,
+        array $item,
+        Carbon $agora
+    ): bool {
+        $tipo      = (string) ($etapa->tipo_agendamento ?: 'data_fixa');
+        $condEtapa = is_array($etapa->condicoes_etapa) ? $etapa->condicoes_etapa : [];
+        $unidade   = $etapa->atraso_unidade === 'horas' ? 'horas' : 'dias';
+
+        switch ($tipo) {
+            case 'imediato':
+            case 'data_fixa':
+            case 'apos_etapa_anterior':
+                // Já tratados no fluxo principal de processarEsteirasAtivas()
+                return true;
+
+            case 'apos_inscricao':
+                $dataRef = $item['data_referencia'] ?? null;
+                if (!$dataRef) {
+                    return false;
+                }
+                $base   = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
+                $atraso = max(1, (int) $etapa->atraso_valor);
+                $alvo   = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
+                return $agora->gte($alvo);
+
+            case 'inscricao_incompleta':
+                if ((int) ($item['etapa_atual'] ?? 1) >= 99) {
+                    return false;
+                }
+                $atraso = max(0, (int) ($etapa->atraso_valor ?? 0));
+                if ($atraso === 0) {
+                    return true;
+                }
+                $dataRef = $item['data_ultima_atividade'] ?? $item['data_referencia'] ?? null;
+                if (!$dataRef) {
+                    return false;
+                }
+                $base = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
+                $alvo = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
+                return $agora->gte($alvo);
+
+            case 'apos_liberacao_fase':
+                $refFase  = (string) ($condEtapa['fase_referencia'] ?? '');
+                $dataBase = self::resolverDataInicioFaseOuEtapa($esteira, $item, $refFase, $agora, true);
+                if (!$dataBase) {
+                    return false;
+                }
+                $atraso = max(0, (int) ($etapa->atraso_valor ?? 0));
+                $alvo   = $atraso > 0
+                    ? ($unidade === 'horas' ? $dataBase->copy()->addHours($atraso) : $dataBase->copy()->addDays($atraso))
+                    : $dataBase;
+                return $agora->gte($alvo);
+
+            case 'inicio_periodo_matricula':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_inicio_matricula)) {
+                    return false;
+                }
+                return $agora->gte(Carbon::parse($ciclo->data_inicio_matricula));
+
+            case 'fim_periodo_matricula':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_fim_matricula)) {
+                    return false;
+                }
+                return $agora->gte(Carbon::parse($ciclo->data_fim_matricula));
+
+            case 'antes_inicio_ciclo':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_inicio)) {
+                    return false;
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $base  = Carbon::parse($ciclo->data_inicio);
+                $alvo  = $unidade === 'horas' ? $base->subHours($valor) : $base->subDays($valor);
+                return $agora->gte($alvo);
+
+            case 'apos_fim_ciclo':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_fim)) {
+                    return false;
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $base  = Carbon::parse($ciclo->data_fim);
+                $alvo  = $unidade === 'horas' ? $base->addHours($valor) : $base->addDays($valor);
+                return $agora->gte($alvo);
+
+            case 'apos_fim_matricula':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_fim_matricula)) {
+                    return false;
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $base  = Carbon::parse($ciclo->data_fim_matricula);
+                $alvo  = $unidade === 'horas' ? $base->addHours($valor) : $base->addDays($valor);
+                return $agora->gte($alvo);
+
+            case 'antes_inicio_fase':
+                $refFase  = (string) ($condEtapa['fase_referencia'] ?? '');
+                $dataBase = self::resolverDataInicioFaseOuEtapa($esteira, $item, $refFase, $agora, false);
+                if (!$dataBase) {
+                    return false;
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $alvo  = $unidade === 'horas' ? $dataBase->copy()->subHours($valor) : $dataBase->copy()->subDays($valor);
+                return $agora->gte($alvo);
+
+            default:
+                return true;
+        }
+    }
+
+    /**
+     * Formata um rótulo curto do tipo de agendamento para exibição nas telas de listagem e detalhes.
+     */
+    public static function formatarResumoAgendamento(EsteiraEtapa $etapa): string
+    {
+        $val = (int) ($etapa->atraso_valor ?? 0);
+        $uni = $etapa->atraso_unidade === 'horas' ? 'h' : 'd';
+
+        return match ($etapa->tipo_agendamento) {
+            'data_fixa'                => $etapa->data_disparo ? $etapa->data_disparo->format('d/m H:i') : 'Data fixa',
+            'apos_inscricao'           => "+{$val}{$uni} inscrição",
+            'apos_etapa_anterior'      => "+{$val}{$uni} etapa ant.",
+            'inscricao_incompleta'     => $val > 0 ? "Incompleta (+{$val}{$uni})" : 'Inscrição incompleta',
+            'apos_liberacao_fase'      => $val > 0 ? "+{$val}{$uni} lib. fase" : 'Na liberação da fase',
+            'inicio_periodo_matricula' => 'Início matrícula',
+            'fim_periodo_matricula'    => 'Fim matrícula',
+            'antes_inicio_ciclo'       => "-{$val}{$uni} início ciclo",
+            'apos_fim_ciclo'           => "+{$val}{$uni} fim ciclo",
+            'apos_fim_matricula'       => "+{$val}{$uni} fim matrícula",
+            'antes_inicio_fase'        => "-{$val}{$uni} início etapa",
+            default                    => 'Imediato',
+        };
+    }
 
     /**
      * Avalia se o destinatário já cumpriu o objetivo e deve sair da esteira.

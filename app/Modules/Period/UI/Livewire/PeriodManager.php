@@ -32,6 +32,7 @@ class PeriodManager extends Component
     public $data_inicio_matricula = '';
     public $data_fim_matricula = '';
     public $nome, $ano, $semestre, $data_inicio, $data_fim, $status = false;
+    public array $datasMetricas = [];
 
     public string $tipo_ciclo = 'regular';
     public ?string $slug_projeto = null;
@@ -201,7 +202,7 @@ class PeriodManager extends Component
         $this->reset([
             'nome', 'ano', 'semestre', 'data_inicio', 'data_fim', 'status', 'status_documentacao_id',
             'liberar_acesso_estudante', 'status_acesso_estudante_id',
-            'data_inicio_matricula', 'data_fim_matricula', 'tipo_ciclo', 'slug_projeto',
+            'data_inicio_matricula', 'data_fim_matricula', 'datasMetricas', 'tipo_ciclo', 'slug_projeto',
             'unidadesSelecionadas', 'cursosSelecionados', 'turnosSelecionados',
             'ofertasVagas', 'statusSelecionados', 'documentosExigidos',
             'activeUnidadeId', 'activeCursoId', 'cicloCriadoId', 'cicloIdEmEdicao'
@@ -231,7 +232,7 @@ class PeriodManager extends Component
                 $this->slug_projeto = null;
             }
 
-            $this->validate([
+            $rules = [
                 'ano'          => 'required|integer|min:2020',
                 'semestre'     => 'required|integer|in:1,2',
                 'data_inicio'  => 'required|date',
@@ -243,11 +244,26 @@ class PeriodManager extends Component
                     'regex:/^[a-z0-9\-]+$/',
                     Rule::unique('ciclos', 'slug_projeto')->ignore($this->cicloIdEmEdicao),
                 ],
-            ], [
+            ];
+
+            $messages = [
                 'slug_projeto.required_if' => 'Para ciclos customizados, informe o slug (identificador da URL).',
                 'slug_projeto.unique'      => 'Este endereço de projeto já está em uso por outro ciclo.',
                 'slug_projeto.regex'       => 'O slug deve conter apenas letras minúsculas, números e hífens.',
-            ]);
+            ];
+
+            foreach ($this->datasMetricas as $idx => $dm) {
+                $rules["datasMetricas.{$idx}.nome"]        = 'required|string|max:150';
+                $rules["datasMetricas.{$idx}.data_inicio"] = 'required|date|after_or_equal:data_inicio';
+                $rules["datasMetricas.{$idx}.data_fim"]    = "nullable|date|after_or_equal:datasMetricas.{$idx}.data_inicio";
+
+                $messages["datasMetricas.{$idx}.nome.required"]              = 'Informe a descrição deste intervalo.';
+                $messages["datasMetricas.{$idx}.data_inicio.required"]       = 'A data inicial (De) é obrigatória.';
+                $messages["datasMetricas.{$idx}.data_inicio.after_or_equal"] = 'A data inicial (De) não pode ser anterior à abertura do ciclo.';
+                $messages["datasMetricas.{$idx}.data_fim.after_or_equal"]    = 'A data final (Até) deve ser igual ou posterior à data inicial (De).';
+            }
+
+            $this->validate($rules, $messages);
 
             $this->salvarPasso1Parcial();
         } elseif ($this->passoAtual === 2) {
@@ -311,6 +327,19 @@ class PeriodManager extends Component
             $dados['liberar_acesso_estudante'] = (bool) $this->liberar_acesso_estudante;
         }
 
+        if (\Illuminate\Support\Facades\Schema::hasColumn('ciclos', 'datas_metricas')) {
+            $dados['datas_metricas'] = collect($this->datasMetricas)
+                ->map(fn($item) => [
+                    'id'          => $item['id'] ?? (string) Str::uuid(),
+                    'nome'        => trim((string) ($item['nome'] ?? '')),
+                    'data_inicio' => $item['data_inicio'] ?: null,
+                    'data_fim'    => !empty($item['data_fim']) ? $item['data_fim'] : null,
+                ])
+                ->filter(fn($item) => $item['nome'] !== '' && !empty($item['data_inicio']))
+                ->values()
+                ->toArray();
+        }
+
         if ($this->cicloIdEmEdicao) {
             $ciclo = Ciclo::findOrFail($this->cicloIdEmEdicao);
             $ciclo->update($dados);
@@ -334,6 +363,22 @@ class PeriodManager extends Component
         
         $turnosUnicos = collect($this->turnosSelecionados)->map(fn($v) => explode('-', $v)[2] ?? $v)->unique()->filter()->toArray();
         $ciclo->turnos()->sync($turnosUnicos);
+    }
+
+    public function adicionarDataMetrica(): void
+    {
+        $this->datasMetricas[] = [
+            'id'          => (string) Str::uuid(),
+            'nome'        => '',
+            'data_inicio' => '',
+            'data_fim'    => '',
+        ];
+    }
+
+    public function removerDataMetrica(int $index): void
+    {
+        unset($this->datasMetricas[$index]);
+        $this->datasMetricas = array_values($this->datasMetricas);
     }
 
     private function sincronizarCombinacoesVagas()

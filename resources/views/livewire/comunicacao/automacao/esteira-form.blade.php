@@ -38,6 +38,7 @@
     if (in_array($publico_alvo, ['inscricoes', 'formulario_publico']) && count(array_filter($regras_dinamicas, fn($r) => !empty($r['campo']))) > 0) $qtdFiltrosAtivos++;
 
     $exibirSecaoFiltros = in_array($publico_alvo, ['inscricoes', 'formulario_publico', 'estudantes'], true);
+    $cicloSelecionadoObj = !empty($ciclo_id) ? $ciclos->firstWhere('id', (int) $ciclo_id) : null;
 
     $labelsEngajamentoCurto = [
         'todos'      => 'Todos da etapa anterior',
@@ -46,13 +47,44 @@
         'nao_clicou' => 'Quem não clicou no e-mail',
         'clicou'     => 'Quem clicou no e-mail',
     ];
+
+    $descreverQuando = static function (array $et, int $idx, bool $compacto = false): string {
+        $tipo = $et['tipo_agendamento'] ?? 'data_fixa';
+        $val  = (int) ($et['atraso_valor'] ?? 0);
+        $uniLonga = ($et['atraso_unidade'] ?? 'dias') === 'horas' ? ($val === 1 ? 'hora' : 'horas') : ($val === 1 ? 'dia' : 'dias');
+        $uniCurta = ($et['atraso_unidade'] ?? 'dias') === 'horas' ? 'h' : 'd';
+
+        return match ($tipo) {
+            'imediato'                 => $compacto ? 'Imediato' : 'Assim que entrar na lista',
+            'data_fixa'                => !empty($et['data_disparo'])
+                ? ($compacto
+                    ? \Carbon\Carbon::parse($et['data_disparo'])->format('d/m H:i')
+                    : 'Em ' . \Carbon\Carbon::parse($et['data_disparo'])->format('d/m/Y \à\s H:i'))
+                : 'Data a definir',
+            'apos_etapa_anterior'      => $compacto ? "+{$val}{$uniCurta} da #{$idx}" : "Aguardar {$val} {$uniLonga} após a Mensagem #{$idx}",
+            'apos_inscricao'           => $compacto ? "+{$val}{$uniCurta} da inscrição" : "Aguardar {$val} {$uniLonga} após a inscrição",
+            'inscricao_incompleta'     => $val > 0
+                ? ($compacto ? "Incompleta (+{$val}{$uniCurta})" : "Inscrição incompleta há {$val} {$uniLonga}")
+                : 'Inscrição incompleta (imediato)',
+            'apos_liberacao_fase'      => $val > 0
+                ? ($compacto ? "+{$val}{$uniCurta} lib. fase" : "{$val} {$uniLonga} após liberação da fase")
+                : ($compacto ? 'Na liberação da fase' : 'Assim que a nova fase for liberada'),
+            'inicio_periodo_matricula' => $compacto ? 'Início da matrícula' : 'No início do período de matrícula',
+            'fim_periodo_matricula'    => $compacto ? 'Fim da matrícula' : 'No fim do período de matrícula',
+            'antes_inicio_ciclo'       => $compacto ? "-{$val}{$uniCurta} início ciclo" : "{$val} {$uniLonga} antes do início do ciclo",
+            'apos_fim_ciclo'           => $compacto ? "+{$val}{$uniCurta} fim ciclo" : "{$val} {$uniLonga} após o encerramento do ciclo",
+            'apos_fim_matricula'       => $compacto ? "+{$val}{$uniCurta} fim matrícula" : "{$val} {$uniLonga} após o fim da matrícula",
+            'antes_inicio_fase'        => $compacto ? "-{$val}{$uniCurta} início etapa" : "{$val} {$uniLonga} antes do início da etapa",
+            default                    => 'Agendamento personalizado',
+        };
+    };
 @endphp
 
 <div class="w-full relative font-sans">
 
     <x-page-header
         title="{{ $esteiraId ? 'Editar Sequência de Mensagens' : 'Nova Sequência de Mensagens' }}"
-        subtitle="Monte envios automáticos em etapas conforme o prazo e a interação de cada pessoa"
+        subtitle="Monte envios automáticos em etapas conforme o prazo, datas do ciclo e a interação de cada pessoa"
         icon="ph ph-git-merge"
         badge="{{ $status ? 'Ativa' : 'Pausada' }}"
         :breadcrumbs="$breadcrumbs">
@@ -141,16 +173,35 @@
 
                     {{-- ORIGEM ESPECÍFICA CONFORME PÚBLICO --}}
                     @if($publico_alvo === 'inscricoes')
-                        <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700">
-                            <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                        <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 space-y-2">
+                            <label class="block text-xs font-medium text-gray-700 dark:text-gray-300">
                                 De qual ciclo / processo seletivo?
                             </label>
                             <select wire:model.live="ciclo_id" class="w-full md:w-96 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white px-3 py-2 text-xs font-medium">
-                                <option value="">Todos os ciclos</option>
+                                <option value="">Todos os ciclos (usa o ciclo ativo nas regras de datas)</option>
                                 @foreach($ciclos as $c)
                                     <option value="{{ $c->id }}">{{ $c->nome }}</option>
                                 @endforeach
                             </select>
+
+                            @if($cicloSelecionadoObj)
+                                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-500 pt-1">
+                                    <span>
+                                        <strong>Inscrições:</strong>
+                                        {{ $cicloSelecionadoObj->data_inicio ? $cicloSelecionadoObj->data_inicio->format('d/m/Y H:i') : '-' }}
+                                        até
+                                        {{ $cicloSelecionadoObj->data_fim ? $cicloSelecionadoObj->data_fim->format('d/m/Y H:i') : '-' }}
+                                    </span>
+                                    @if($cicloSelecionadoObj->data_inicio_matricula || $cicloSelecionadoObj->data_fim_matricula)
+                                        <span>
+                                            <strong>Matrículas:</strong>
+                                            {{ $cicloSelecionadoObj->data_inicio_matricula ? \Carbon\Carbon::parse($cicloSelecionadoObj->data_inicio_matricula)->format('d/m/Y H:i') : '-' }}
+                                            até
+                                            {{ $cicloSelecionadoObj->data_fim_matricula ? \Carbon\Carbon::parse($cicloSelecionadoObj->data_fim_matricula)->format('d/m/Y H:i') : '-' }}
+                                        </span>
+                                    @endif
+                                </div>
+                            @endif
                         </div>
                     @elseif($publico_alvo === 'formulario_publico')
                         <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700">
@@ -178,7 +229,7 @@
                 </div>
             </section>
 
-            {{-- PASSO 2: REFINAR QUEM ENTRA NA LISTA (EXIBIDO APENAS QUANDO HÁ FILTROS APLICÁVEIS) --}}
+            {{-- PASSO 2: REFINAR QUEM ENTRA NA LISTA (FILTROS OPCIONAIS) --}}
             @if($exibirSecaoFiltros)
                 <section class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
                     <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700 flex flex-wrap items-center justify-between gap-2">
@@ -282,7 +333,7 @@
                                 </div>
                             </div>
 
-                            {{-- 2.4 FILTRO AVANÇADO POR RESPOSTAS (RECOLHÍVEL PARA NÃO POLUIR) --}}
+                            {{-- 2.4 FILTRO AVANÇADO POR RESPOSTAS (RECOLHÍVEL) --}}
                             <div x-data="{ aberto: {{ count($regras_dinamicas) > 0 ? 'true' : 'false' }} }"
                                  class="pt-4 border-t border-gray-100 dark:border-gray-700">
                                 <button type="button"
@@ -392,6 +443,34 @@
                                 $canalEtapaAnterior = $index > 0 ? ($etapas[$index - 1]['canal_disparo'] ?? 'email') : 'email';
                                 $varsMapEtapa       = is_array($etapa['variaveis_map'] ?? null) ? $etapa['variaveis_map'] : [];
 
+                                $usaAtrasoObrigatorio = in_array($agendAtual, [
+                                    'apos_etapa_anterior', 'apos_inscricao', 'antes_inicio_ciclo',
+                                    'apos_fim_ciclo', 'apos_fim_matricula', 'antes_inicio_fase'
+                                ], true);
+                                $usaAtrasoOpcional = in_array($agendAtual, ['inscricao_incompleta', 'apos_liberacao_fase'], true);
+                                $usaSeletorFase    = in_array($agendAtual, ['apos_liberacao_fase', 'antes_inicio_fase'], true);
+                                $opcoesFasesRef    = $usaSeletorFase ? $this->fasesEtapasReferencia : ['fases_formulario' => [], 'datas_ciclo' => []];
+
+                                $labelTempo = match ($agendAtual) {
+                                    'apos_inscricao'       => 'Tempo após a inscrição',
+                                    'apos_etapa_anterior'  => "Tempo após a Mensagem #{$index}",
+                                    'inscricao_incompleta' => 'Tempo sem concluir (0 = imediato)',
+                                    'apos_liberacao_fase'  => 'Tempo após a liberação da fase (0 = na hora)',
+                                    'antes_inicio_ciclo'   => 'Antecedência antes do início do ciclo',
+                                    'apos_fim_ciclo'       => 'Tempo após o encerramento do ciclo',
+                                    'apos_fim_matricula'   => 'Tempo após o fim do período de matrícula',
+                                    'antes_inicio_fase'    => 'Antecedência antes do início da etapa',
+                                    default                => 'Tempo de espera',
+                                };
+
+                                $prefixoTempo = in_array($agendAtual, ['antes_inicio_ciclo', 'antes_inicio_fase'], true)
+                                    ? 'Enviar'
+                                    : 'Esperar';
+
+                                $sufixoTempo = in_array($agendAtual, ['antes_inicio_ciclo', 'antes_inicio_fase'], true)
+                                    ? 'antes'
+                                    : '';
+
                                 $templatesEtapa = $templates->filter(function ($t) use ($canalEtapaAtual) {
                                     $ct = $t->canal ?? 'email';
                                     return match ($canalEtapaAtual) {
@@ -402,17 +481,10 @@
                                     };
                                 });
 
-                                $resumoQuando = match ($agendAtual) {
-                                    'imediato'            => 'Assim que entrar na lista',
-                                    'apos_inscricao'      => 'Aguardar ' . ($etapa['atraso_valor'] ?? 1) . ' ' . ($etapa['atraso_unidade'] ?? 'dias') . ' após a inscrição',
-                                    'apos_etapa_anterior' => 'Aguardar ' . ($etapa['atraso_valor'] ?? 1) . ' ' . ($etapa['atraso_unidade'] ?? 'dias') . ' após a Mensagem #' . $index,
-                                    default               => !empty($etapa['data_disparo'])
-                                        ? 'Em ' . \Carbon\Carbon::parse($etapa['data_disparo'])->format('d/m/Y \à\s H:i')
-                                        : 'Data e hora fixa',
-                                };
+                                $resumoQuando = $descreverQuando($etapa, $index, false);
                             @endphp
 
-                            {{-- CONECTOR VISUAL ENTRE ETAPAS (TORNA O FLUXO ÓBVIO) --}}
+                            {{-- CONECTOR VISUAL ENTRE ETAPAS --}}
                             @if($index > 0)
                                 <div class="flex flex-col items-center py-2">
                                     <div class="w-px h-3 bg-gray-300 dark:bg-gray-600"></div>
@@ -480,23 +552,47 @@
                                             Quando e para quem enviar
                                         </span>
 
-                                        <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+                                        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
                                             <div class="{{ $agendAtual === 'imediato' ? 'md:col-span-12' : 'md:col-span-6' }}">
                                                 <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
                                                     Quando disparar?
                                                 </label>
                                                 <select wire:model.live="etapas.{{ $index }}.tipo_agendamento" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-2 px-2.5">
-                                                    <option value="data_fixa">Em uma data e hora marcada</option>
-                                                    @if($index > 0)
-                                                        <option value="apos_etapa_anterior">Após um tempo da Mensagem #{{ $index }}</option>
-                                                    @endif
+                                                    <optgroup label="Geral">
+                                                        <option value="data_fixa">Em uma data e hora marcada</option>
+                                                        <option value="imediato">Assim que a pessoa entrar na lista (imediato)</option>
+                                                        @if($index > 0)
+                                                            <option value="apos_etapa_anterior">Após um tempo da Mensagem #{{ $index }}</option>
+                                                        @endif
+                                                    </optgroup>
+
                                                     @if(in_array($publico_alvo, ['inscricoes', 'formulario_publico'], true))
-                                                        <option value="apos_inscricao">Após um tempo da data da inscrição</option>
+                                                        <optgroup label="Inscrição / Preenchimento">
+                                                            <option value="inscricao_incompleta">Inscrição incompleta (não finalizada)</option>
+                                                            <option value="apos_inscricao">X dias/horas após a data da inscrição</option>
+                                                        </optgroup>
                                                     @endif
-                                                    <option value="imediato">Assim que a pessoa entrar na lista (imediato)</option>
+
+                                                    @if(in_array($publico_alvo, ['inscricoes', 'estudantes', 'usuarios', 'lista_manual'], true))
+                                                        <optgroup label="Ciclo e Matrícula">
+                                                            <option value="antes_inicio_ciclo">X dias/horas antes do início do ciclo</option>
+                                                            <option value="apos_fim_ciclo">X dias/horas após o encerramento do ciclo</option>
+                                                            <option value="inicio_periodo_matricula">No início do período de matrícula do ciclo</option>
+                                                            <option value="fim_periodo_matricula">No fim do período de matrícula do ciclo</option>
+                                                            <option value="apos_fim_matricula">X dias/horas após o fim da matrícula</option>
+                                                        </optgroup>
+                                                    @endif
+
+                                                    @if(in_array($publico_alvo, ['inscricoes', 'formulario_publico'], true))
+                                                        <optgroup label="Fases / Etapas do Ciclo">
+                                                            <option value="apos_liberacao_fase">Após liberação de uma nova fase do ciclo</option>
+                                                            <option value="antes_inicio_fase">X dias/horas antes do início de uma etapa do ciclo</option>
+                                                        </optgroup>
+                                                    @endif
                                                 </select>
                                             </div>
 
+                                            {{-- PARÂMETROS DINÂMICOS DO AGENDAMENTO --}}
                                             @if($agendAtual === 'data_fixa')
                                                 <div class="md:col-span-6">
                                                     <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -505,23 +601,90 @@
                                                     <input type="datetime-local" wire:model="etapas.{{ $index }}.data_disparo" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-2 px-2.5">
                                                     @error("etapas.{$index}.data_disparo") <span class="text-[11px] text-red-600 block mt-1">{{ $message }}</span> @enderror
                                                 </div>
-                                            @elseif(in_array($agendAtual, ['apos_etapa_anterior', 'apos_inscricao'], true))
+                                            @elseif($usaAtrasoObrigatorio || $usaAtrasoOpcional)
                                                 <div class="md:col-span-6">
                                                     <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                                                        Tempo de espera <span class="text-red-500">*</span>
+                                                        {{ $labelTempo }} @if($usaAtrasoObrigatorio)<span class="text-red-500">*</span>@endif
                                                     </label>
                                                     <div class="flex items-center gap-2">
-                                                        <span class="text-xs text-gray-500">Esperar</span>
-                                                        <input type="number" min="1" max="365" wire:model="etapas.{{ $index }}.atraso_valor" class="w-20 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs text-center py-2">
-                                                        <select wire:model="etapas.{{ $index }}.atraso_unidade" class="flex-1 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-2 px-2.5">
+                                                        <span class="text-xs text-gray-500 shrink-0">{{ $prefixoTempo }}</span>
+                                                        <input type="number"
+                                                               min="{{ $usaAtrasoOpcional ? 0 : 1 }}"
+                                                               max="365"
+                                                               wire:model.live="etapas.{{ $index }}.atraso_valor"
+                                                               class="w-20 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs text-center py-2">
+                                                        <select wire:model.live="etapas.{{ $index }}.atraso_unidade" class="flex-1 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-2 px-2.5">
                                                             <option value="dias">dia(s)</option>
                                                             <option value="horas">hora(s)</option>
                                                         </select>
+                                                        @if($sufixoTempo !== '')
+                                                            <span class="text-xs text-gray-500 shrink-0">{{ $sufixoTempo }}</span>
+                                                        @endif
                                                     </div>
                                                     @error("etapas.{$index}.atraso_valor") <span class="text-[11px] text-red-600 block mt-1">{{ $message }}</span> @enderror
                                                 </div>
+                                            @elseif(in_array($agendAtual, ['inicio_periodo_matricula', 'fim_periodo_matricula'], true))
+                                                <div class="md:col-span-6 md:pt-5">
+                                                    @php
+                                                        $dtMatRef = $agendAtual === 'inicio_periodo_matricula'
+                                                            ? $cicloSelecionadoObj?->data_inicio_matricula
+                                                            : $cicloSelecionadoObj?->data_fim_matricula;
+                                                    @endphp
+                                                    <div class="p-2.5 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] text-gray-600 dark:text-gray-300 flex items-center gap-2">
+                                                        <i class="ph ph-calendar-check text-purpura-600 text-sm shrink-0"></i>
+                                                        <span>
+                                                            @if($dtMatRef)
+                                                                Disparo previsto em <strong>{{ \Carbon\Carbon::parse($dtMatRef)->format('d/m/Y \à\s H:i') }}</strong> (data do ciclo).
+                                                            @else
+                                                                Segue automaticamente a data de <strong>{{ $agendAtual === 'inicio_periodo_matricula' ? 'início' : 'fim' }} de matrícula</strong> do ciclo.
+                                                            @endif
+                                                        </span>
+                                                    </div>
+                                                </div>
                                             @endif
                                         </div>
+
+                                        {{-- SELETOR DE FASE / ETAPA DO CICLO (QUANDO APLICÁVEL) --}}
+                                        @if($usaSeletorFase)
+                                            <div class="p-3 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 space-y-1.5">
+                                                <label class="block text-xs font-medium text-gray-700 dark:text-gray-300">
+                                                    {{ $agendAtual === 'antes_inicio_fase' ? 'Qual fase ou etapa do ciclo monitorar?' : 'Qual fase de liberação?' }}
+                                                    @if($agendAtual === 'antes_inicio_fase')<span class="text-red-500">*</span>@endif
+                                                </label>
+                                                <select wire:model.live="etapas.{{ $index }}.fase_referencia" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white text-xs py-2 px-2.5">
+                                                    @if($agendAtual === 'apos_liberacao_fase')
+                                                        <option value="">Qualquer nova fase liberada no ciclo</option>
+                                                    @else
+                                                        <option value="">Escolha a fase ou etapa do ciclo...</option>
+                                                    @endif
+
+                                                    @if(!empty($opcoesFasesRef['fases_formulario']))
+                                                        <optgroup label="Fases do Formulário (Liberação)">
+                                                            @foreach($opcoesFasesRef['fases_formulario'] as $refKey => $refLabel)
+                                                                <option value="{{ $refKey }}">{{ $refLabel }}</option>
+                                                            @endforeach
+                                                        </optgroup>
+                                                    @endif
+
+                                                    @if($agendAtual === 'antes_inicio_fase' && !empty($opcoesFasesRef['datas_ciclo']))
+                                                        <optgroup label="Etapas / Intervalos de Datas do Ciclo">
+                                                            @foreach($opcoesFasesRef['datas_ciclo'] as $refKey => $refLabel)
+                                                                <option value="{{ $refKey }}">{{ $refLabel }}</option>
+                                                            @endforeach
+                                                        </optgroup>
+                                                    @endif
+                                                </select>
+                                                @error("etapas.{$index}.fase_referencia")
+                                                    <span class="text-[11px] text-red-600 block">{{ $message }}</span>
+                                                @enderror
+
+                                                @if(empty($opcoesFasesRef['fases_formulario']) && ($agendAtual !== 'antes_inicio_fase' || empty($opcoesFasesRef['datas_ciclo'])))
+                                                    <p class="text-[11px] text-amber-600 flex items-center gap-1 pt-0.5">
+                                                        <i class="ph ph-info"></i> Nenhuma fase ou data cadastrada para o ciclo selecionado ainda.
+                                                    </p>
+                                                @endif
+                                            </div>
+                                        @endif
 
                                         {{-- CONDIÇÃO BASEADA NA MENSAGEM ANTERIOR --}}
                                         @if($index > 0)
@@ -634,7 +797,7 @@
                                             </div>
                                         </div>
 
-                                        {{-- MAPEAMENTO DE VARIÁVEIS (RECOLHIDO POR PADRÃO PARA NÃO ASSUSTAR O USUÁRIO) --}}
+                                        {{-- MAPEAMENTO DE VARIÁVEIS (RECOLHIDO POR PADRÃO) --}}
                                         @if(count($varsMapEtapa) > 0)
                                             <div x-data="{ verVars: false }" class="pt-2 border-t border-gray-100 dark:border-gray-800">
                                                 <button type="button" @click="verVars = !verVars" class="text-[11px] font-medium text-gray-500 hover:text-purpura-600 inline-flex items-center gap-1.5">
@@ -723,14 +886,7 @@
                                     'ambos'    => 'E-mail + WPP',
                                     default    => 'E-mail',
                                 };
-                                $rQuando = match ($rEtapa['tipo_agendamento'] ?? 'data_fixa') {
-                                    'imediato'            => 'Imediato',
-                                    'apos_inscricao'      => '+' . ($rEtapa['atraso_valor'] ?? 1) . ' ' . ($rEtapa['atraso_unidade'] ?? 'dias') . ' da inscrição',
-                                    'apos_etapa_anterior' => '+' . ($rEtapa['atraso_valor'] ?? 1) . ' ' . ($rEtapa['atraso_unidade'] ?? 'dias') . ' da #' . $rIndex,
-                                    default               => !empty($rEtapa['data_disparo'])
-                                        ? \Carbon\Carbon::parse($rEtapa['data_disparo'])->format('d/m H:i')
-                                        : 'Data a definir',
-                                };
+                                $rQuando = $descreverQuando($rEtapa, $rIndex, true);
                             @endphp
                             <li class="flex items-start gap-2.5 text-xs">
                                 <span class="w-5 h-5 rounded-full bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-[10px] font-bold text-gray-700 dark:text-gray-300 flex items-center justify-center shrink-0 mt-0.5">
