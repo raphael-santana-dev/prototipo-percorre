@@ -34,16 +34,19 @@ class CursoManager extends Component
     public string $nome = '';
     public string $resumo = '';
     public string $aplicacao = '';
+    public string $dica_curso = '';
     public string $status = 'Ativo';
     public bool $permite_estado_diferente = false;
 
     public string $filtroBusca = '';
     public string $buscaProfessorModal = '';
 
-    // Matriz Contextual do Curso:
-    // $unidadesSelecionadas    = ['1', '2']
-    // $turnosSelecionados      = ['1-3', '1-4', '2-1']     -> "{unidadeId}-{turnoId}"
-    // $professoresSelecionados = ['1-3-10', '1-3-12']      -> "{unidadeId}-{turnoId}-{userId}"
+    /**
+     * Exemplos do formato salvo nos arrays abaixo:
+     * - $unidadesSelecionadas:    ['1', '2']
+     * - $turnosSelecionados:      ['1-3', '1-4']      ("{unidadeId}-{turnoId}")
+     * - $professoresSelecionados: ['1-3-10', '1-3-12'] ("{unidadeId}-{turnoId}-{userId}")
+     */
     public array $unidadesSelecionadas = [];
     public array $turnosSelecionados = [];
     public array $professoresSelecionados = [];
@@ -56,8 +59,7 @@ class CursoManager extends Component
     public function mount()
     {
         $this->autorizarTela('instituicao.cursos.listar', 'gerenciamento de cursos');
-        $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
+        $this->breadcrumbs = BreadcrumbHelper::generate();$this->permiteGrid = true;
     }
 
     public function toggleStatus($id): void
@@ -76,14 +78,14 @@ class CursoManager extends Component
 
     public function setActiveUnidade(int $id): void
     {
-        $this->activeUnidadeId = $id;
+        $this->activeUnidadeId =$id;
         $this->activeTurnoId   = null;
         $this->buscaProfessorModal = '';
     }
 
     public function setActiveTurno(int $id): void
     {
-        $this->activeTurnoId = $id;
+        $this->activeTurnoId =$id;
     }
 
     /**
@@ -91,20 +93,20 @@ class CursoManager extends Component
      */
     public function updatedUnidadesSelecionadas(): void
     {
-        $this->unidadesSelecionadas = array_values(array_unique(array_map('strval', $this->unidadesSelecionadas)));
+        $this->unidadesSelecionadas = array_values(array_unique(array_map('strval',$this->unidadesSelecionadas)));
 
         $this->turnosSelecionados = array_values(array_filter($this->turnosSelecionados, function ($combo) {
-            [$uId] = explode('-', (string) $combo, 2);
-            return in_array((string) $uId, $this->unidadesSelecionadas, true);
+            [$uId] = explode('-', (string)$combo, 2);
+            return in_array((string) $uId,$this->unidadesSelecionadas, true);
         }));
 
         $this->professoresSelecionados = array_values(array_filter($this->professoresSelecionados, function ($combo) {
-            [$uId] = explode('-', (string) $combo, 2);
-            return in_array((string) $uId, $this->unidadesSelecionadas, true);
+            [$uId] = explode('-', (string)$combo, 2);
+            return in_array((string) $uId,$this->unidadesSelecionadas, true);
         }));
 
         if (!empty($this->unidadesSelecionadas) && !$this->activeUnidadeId) {
-            $this->activeUnidadeId = (int) $this->unidadesSelecionadas[0];
+            $this->activeUnidadeId = (int)$this->unidadesSelecionadas[0];
         }
     }
 
@@ -114,13 +116,13 @@ class CursoManager extends Component
      */
     public function updatedTurnosSelecionados(): void
     {
-        $this->turnosSelecionados = array_values(array_unique(array_map('strval', $this->turnosSelecionados)));
+        $this->turnosSelecionados = array_values(array_unique(array_map('strval',$this->turnosSelecionados)));
 
-        foreach ($this->turnosSelecionados as $combo) {
+        foreach ($this->turnosSelecionados as$combo) {
             if (str_contains($combo, '-')) {
-                [$uId] = explode('-', $combo, 2);
-                if (!in_array((string) $uId, $this->unidadesSelecionadas, true)) {
-                    $this->unidadesSelecionadas[] = (string) $uId;
+                [$uId] = explode('-',$combo, 2);
+                if (!in_array((string) $uId,$this->unidadesSelecionadas, true)) {
+                    $this->unidadesSelecionadas[] = (string)$uId;
                 }
             }
         }
@@ -128,7 +130,7 @@ class CursoManager extends Component
         $this->unidadesSelecionadas = array_values(array_unique($this->unidadesSelecionadas));
 
         $this->professoresSelecionados = array_values(array_filter($this->professoresSelecionados, function ($combo) {
-            $p = explode('-', (string) $combo);
+            $p = explode('-', (string)$combo);
             return count($p) === 3 && in_array("{$p[0]}-{$p[1]}", $this->turnosSelecionados, true);
         }));
     }
@@ -139,19 +141,18 @@ class CursoManager extends Component
      */
     public function updatedProfessoresSelecionados(): void
     {
-        $this->professoresSelecionados = array_values(array_unique(array_map('strval', $this->professoresSelecionados)));
+        $this->professoresSelecionados = array_values(array_unique(array_map('strval',$this->professoresSelecionados)));
 
-        foreach ($this->professoresSelecionados as $combo) {
-            $p = explode('-', (string) $combo);
-            if (count($p) === 3) {
-                [$uId, $tId] = $p;
+        foreach ($this->professoresSelecionados as$combo) {
+            $p = explode('-', (string)$combo);
+            if (count($p) === 3) { [$uId, $tId] =$p;
                 $chaveTurno = "{$uId}-{$tId}";
 
-                if (!in_array((string) $uId, $this->unidadesSelecionadas, true)) {
-                    $this->unidadesSelecionadas[] = (string) $uId;
+                if (!in_array((string) $uId,$this->unidadesSelecionadas, true)) {
+                    $this->unidadesSelecionadas[] = (string)$uId;
                 }
-                if (!in_array($chaveTurno, $this->turnosSelecionados, true)) {
-                    $this->turnosSelecionados[] = $chaveTurno;
+                if (!in_array($chaveTurno,$this->turnosSelecionados, true)) {
+                    $this->turnosSelecionados[] =$chaveTurno;
                 }
             }
         }
@@ -160,10 +161,10 @@ class CursoManager extends Component
         $this->turnosSelecionados   = array_values(array_unique($this->turnosSelecionados));
     }
 
-    public function contarProfessoresNoTurno(int $unidadeId, int $turnoId): int
+    public function contarProfessoresNoTurno(int $unidadeId, int$turnoId): int
     {
         $prefixo = "{$unidadeId}-{$turnoId}-";
-        return count(array_filter($this->professoresSelecionados, fn($v) => str_starts_with((string) $v, $prefixo)));
+        return count(array_filter($this->professoresSelecionados, fn($v) => str_starts_with((string) $v,$prefixo)));
     }
 
     /**
@@ -173,35 +174,32 @@ class CursoManager extends Component
     {
         if (!$this->activeUnidadeId || empty($this->unidadesSelecionadas)) return;
 
-        $uAtiva = (string) $this->activeUnidadeId;
+        $uAtiva = (string)$this->activeUnidadeId;
         $turnosDaAtiva = [];
 
-        foreach ($this->turnosSelecionados as $combo) {
+        foreach ($this->turnosSelecionados as$combo) {
             if (str_starts_with((string) $combo, "{$uAtiva}-")) {
-                [, $tId] = explode('-', (string) $combo, 2);
-                $turnosDaAtiva[] = $tId;
+                [, $tId] = explode('-', (string)$combo, 2);
+                $turnosDaAtiva[] =$tId;
             }
         }
 
-        if (empty($turnosDaAtiva)) {
-            $this->dispatch('erro', msg: 'Marque pelo menos um turno nesta unidade antes de replicar.');
+        if (empty($turnosDaAtiva)) {$this->dispatch('erro', msg: 'Marque pelo menos um turno nesta unidade antes de replicar.');
             return;
         }
 
-        foreach ($this->unidadesSelecionadas as $uId) {
-            foreach ($turnosDaAtiva as $tId) {
-                $this->turnosSelecionados[] = "{$uId}-{$tId}";
+        foreach ($this->unidadesSelecionadas as$uId) {
+            foreach ($turnosDaAtiva as $tId) {$this->turnosSelecionados[] = "{$uId}-{$tId}";
             }
         }
 
-        $this->turnosSelecionados = array_values(array_unique($this->turnosSelecionados));
-        $this->dispatch('sucesso', msg: 'Turnos replicados para todas as unidades selecionadas!');
+        $this->turnosSelecionados = array_values(array_unique($this->turnosSelecionados));$this->dispatch('sucesso', msg: 'Turnos replicados para todas as unidades selecionadas!');
     }
 
     public function contarTurnosNaUnidade(int $unidadeId): int
     {
         $prefixo = "{$unidadeId}-";
-        return count(array_filter($this->turnosSelecionados, fn($v) => str_starts_with((string) $v, $prefixo)));
+        return count(array_filter($this->turnosSelecionados, fn($v) => str_starts_with((string) $v,$prefixo)));
     }
 
     public function openModal(): void
@@ -210,10 +208,9 @@ class CursoManager extends Component
             return;
         }
 
-        $this->resetInputFields();
-        $primeiraUnidade = Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->first();
+        $this->resetInputFields();$primeiraUnidade = Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->first();
         if ($primeiraUnidade) {
-            $this->activeUnidadeId = $primeiraUnidade->id;
+            $this->activeUnidadeId =$primeiraUnidade->id;
         }
         $this->showModal = true;
     }
@@ -226,8 +223,8 @@ class CursoManager extends Component
 
     public function save(CursoService $service)
     {
-        $chave = $this->isEditMode ? 'instituicao.cursos.editar' : 'instituicao.cursos.criar';
-        if (!$this->autorizarAcao($chave, $this->isEditMode ? 'atualizar curso' : 'cadastrar curso')) {
+        $chave =$this->isEditMode ? 'instituicao.cursos.editar' : 'instituicao.cursos.criar';
+        if (!$this->autorizarAcao($chave,$this->isEditMode ? 'atualizar curso' : 'cadastrar curso')) {
             return;
         }
 
@@ -235,16 +232,15 @@ class CursoManager extends Component
             'nome'                     => 'required|string|max:255',
             'resumo'                   => 'nullable|string|max:5000',
             'aplicacao'                => 'nullable|string|max:5000',
+            'dica_curso'               => 'nullable|string|max:5000',
             'status'                   => 'required',
             'permite_estado_diferente' => 'boolean',
         ]);
 
-        $statusFinal = $this->status;
-        if ($this->isEditMode) {
-            $podeStatus = feature('instituicao.cursos.status')
+        $statusFinal =$this->status;
+        if ($this->isEditMode) {$podeStatus = feature('instituicao.cursos.status')
                 && (auth()->user()->hasRole('dev') || auth()->user()->can('instituicao.cursos.status'));
-            if (!$podeStatus) {
-                $statusFinal = $service->buscarPorId($this->cursoId)->status;
+            if (!$podeStatus) {$statusFinal = $service->buscarPorId($this->cursoId)->status;
             }
         }
 
@@ -261,38 +257,38 @@ class CursoManager extends Component
         if (Schema::hasColumn('cursos', 'aplicacao')) {
             $dados['aplicacao'] = trim($this->aplicacao) !== '' ? trim($this->aplicacao) : null;
         }
+        if (Schema::hasColumn('cursos', 'dica_curso')) {
+            $dados['dica_curso'] = trim($this->dica_curso) !== '' ? trim($this->dica_curso) : null;
+        }
 
-        DB::transaction(function () use ($service, $dados) {
-            if ($this->isEditMode) {
-                $service->atualizarCurso($this->cursoId, $dados);
-                $cursoId = $this->cursoId;
+        DB::transaction(function () use ($service,$dados) {
+            if ($this->isEditMode) {$service->atualizarCurso($this->cursoId,$dados);
+                $cursoId =$this->cursoId;
             } else {
                 $cursoCriado = $service->criarCurso($dados);
-                $cursoId = $cursoCriado->id;
+                $cursoId =$cursoCriado->id;
             }
 
-            $unidadesIdsLimpos   = array_values(array_unique(array_map('intval', $this->unidadesSelecionadas)));
-            $turnosUnicosDoCurso = [];
-            $agora               = now();
+            $unidadesIdsLimpos   = array_values(array_unique(array_map('intval',$this->unidadesSelecionadas)));
+            $turnosUnicosDoCurso = [];$agora               = now();
 
             if (Schema::hasTable('unidade_curso_turno')) {
                 DB::table('unidade_curso_turno')->where('curso_id', $cursoId)->delete();
 
                 $inserts = [];
-                foreach ($this->turnosSelecionados as $combo) {
-                    $partes = explode('-', (string) $combo);
+                foreach ($this->turnosSelecionados as$combo) {
+                    $partes = explode('-', (string)$combo);
                     if (count($partes) === 2) {
-                        $uId = (int) $partes[0];
-                        $tId = (int) $partes[1];
-                        if (in_array($uId, $unidadesIdsLimpos, true)) {
-                            $inserts[] = [
+                        $uId = (int)$partes[0];
+                        $tId = (int)$partes[1];
+                        if (in_array($uId, $unidadesIdsLimpos, true)) {$inserts[] = [
                                 'unidade_id' => $uId,
                                 'curso_id'   => $cursoId,
                                 'turno_id'   => $tId,
                                 'created_at' => $agora,
                                 'updated_at' => $agora,
                             ];
-                            $turnosUnicosDoCurso[] = $tId;
+                            $turnosUnicosDoCurso[] =$tId;
                         }
                     }
                 }
@@ -303,17 +299,27 @@ class CursoManager extends Component
             }
 
             if (Schema::hasTable('curso_unidade_turno_professor')) {
+                $combosAntigos = DB::table('curso_unidade_turno_professor')
+                    ->where('curso_id', $cursoId)
+                    ->get()
+                    ->map(fn($r) => "{$r->unidade_id}-{$r->turno_id}-{$r->user_id}")
+                    ->unique()
+                    ->values()
+                    ->toArray();
+
                 DB::table('curso_unidade_turno_professor')->where('curso_id', $cursoId)->delete();
 
-                $insertsProf = [];
-                foreach (array_unique($this->professoresSelecionados) as $comboProf) {
-                    $p = explode('-', (string) $comboProf);
+                $insertsProf = [];$combosNovos = [];
+                foreach (array_unique($this->professoresSelecionados) as$comboProf) {
+                    $p = explode('-', (string)$comboProf);
                     if (count($p) === 3) {
-                        $uId    = (int) $p[0];
-                        $tId    = (int) $p[1];
-                        $userId = (int) $p[2];
+                        $uId    = (int)$p[0];
+                        $tId    = (int)$p[1];
+                        $userId = (int)$p[2];
 
                         if (in_array($uId, $unidadesIdsLimpos, true) && in_array("{$uId}-{$tId}", $this->turnosSelecionados, true)) {
+                            $chaveLimpa = "{$uId}-{$tId}-{$userId}";
+                            $combosNovos[] =$chaveLimpa;
                             $insertsProf[] = [
                                 'curso_id'   => $cursoId,
                                 'unidade_id' => $uId,
@@ -329,18 +335,100 @@ class CursoManager extends Component
                 if (!empty($insertsProf)) {
                     DB::table('curso_unidade_turno_professor')->insertOrIgnore($insertsProf);
                 }
+
+                $this->sincronizarEscopoProfessoresUsuario($cursoId,$combosAntigos, array_values(array_unique($combosNovos)),$agora);
             }
 
             $service->sincronizarRelacionamentos(
-                $cursoId,
-                $unidadesIdsLimpos,
+                $cursoId,$unidadesIdsLimpos,
                 array_values(array_unique($turnosUnicosDoCurso))
             );
         });
 
         $this->showModal = false;
         $this->resetInputFields();
-        $this->dispatch('sucesso', msg: $this->isEditMode ? 'Curso atualizado com sucesso!' : 'Curso cadastrado com sucesso!');
+        $this->dispatch('sucesso', msg:$this->isEditMode ? 'Curso atualizado com sucesso!' : 'Curso cadastrado com sucesso!');
+    }
+
+    /**
+     * Sincroniza os professores vinculados ao curso com o escopo de acesso do usuário
+     * (user_vinculos_academicos + pivôs unidade_user, curso_user e turno_user),
+     * sem afetar vínculos de outros usuários ou datas de expiração existentes.
+     */
+    private function sincronizarEscopoProfessoresUsuario(int $cursoId, array $combosAntigos, array $combosNovos, $agora): void
+    {
+        $temVinculosTable    = Schema::hasTable('user_vinculos_academicos');
+        $temVinculosTs       = $temVinculosTable && Schema::hasColumn('user_vinculos_academicos', 'created_at');
+        $temVinculosExpires  = $temVinculosTable && Schema::hasColumn('user_vinculos_academicos', 'expires_at');
+        $temUnidadeUser      = Schema::hasTable('unidade_user');
+        $temCursoUser        = Schema::hasTable('curso_user');
+        $temTurnoUser        = Schema::hasTable('turno_user');
+
+        // 1. Garante no escopo do usuário todos os vínculos ativos de professor para este curso
+        foreach ($combosNovos as $combo) {
+            [$uId, $tId, $userId] = array_map('intval', explode('-', $combo));
+
+            if ($temVinculosTable) {
+                $existe = DB::table('user_vinculos_academicos')
+                    ->where('user_id', $userId)
+                    ->where('unidade_id', $uId)
+                    ->where('curso_id', $cursoId)
+                    ->where('turno_id', $tId)
+                    ->exists();
+
+                if (!$existe) {
+                    $row = [
+                        'user_id'    => $userId,
+                        'unidade_id' => $uId,
+                        'curso_id'   => $cursoId,
+                        'turno_id'   => $tId,
+                    ];
+                    if ($temVinculosExpires) {
+                        $row['expires_at'] = null;
+                    }
+                    if ($temVinculosTs) {
+                        $row['created_at'] = $agora;
+                        $row['updated_at'] = $agora;
+                    }
+                    DB::table('user_vinculos_academicos')->insert($row);
+                }
+            }
+
+            if ($temUnidadeUser && !DB::table('unidade_user')->where('user_id', $userId)->where('unidade_id', $uId)->exists()) {
+                DB::table('unidade_user')->insert(['user_id' => $userId, 'unidade_id' => $uId]);
+            }
+            if ($temCursoUser && !DB::table('curso_user')->where('user_id', $userId)->where('curso_id', $cursoId)->exists()) {
+                DB::table('curso_user')->insert(['user_id' => $userId, 'curso_id' => $cursoId]);
+            }
+            if ($temTurnoUser && !DB::table('turno_user')->where('user_id', $userId)->where('turno_id', $tId)->exists()) {
+                DB::table('turno_user')->insert(['user_id' => $userId, 'turno_id' => $tId]);
+            }
+        }
+
+        // 2. Remove do escopo apenas as combinações que pertenciam a professores desvinculados deste curso
+        $removidos = array_values(array_diff($combosAntigos, $combosNovos));
+        foreach ($removidos as $comboRem) {
+            [$uId, $tId, $userId] = array_map('intval', explode('-', $comboRem));
+
+            if ($temVinculosTable) {
+                DB::table('user_vinculos_academicos')
+                    ->where('user_id', $userId)
+                    ->where('unidade_id', $uId)
+                    ->where('curso_id', $cursoId)
+                    ->where('turno_id', $tId)
+                    ->delete();
+
+                if ($temCursoUser && !DB::table('user_vinculos_academicos')->where('user_id', $userId)->where('curso_id', $cursoId)->exists()) {
+                    DB::table('curso_user')->where('user_id', $userId)->where('curso_id', $cursoId)->delete();
+                }
+                if ($temUnidadeUser && !DB::table('user_vinculos_academicos')->where('user_id', $userId)->where('unidade_id', $uId)->exists()) {
+                    DB::table('unidade_user')->where('user_id', $userId)->where('unidade_id', $uId)->delete();
+                }
+                if ($temTurnoUser && !DB::table('user_vinculos_academicos')->where('user_id', $userId)->where('turno_id', $tId)->exists()) {
+                    DB::table('turno_user')->where('user_id', $userId)->where('turno_id', $tId)->delete();
+                }
+            }
+        }
     }
 
     public function edit(CursoService $service, int $id)
@@ -357,6 +445,7 @@ class CursoManager extends Component
         $this->nome                     = $curso->nome;
         $this->resumo                   = (string) ($curso->resumo ?? '');
         $this->aplicacao                = (string) ($curso->aplicacao ?? '');
+        $this->dica_curso               = (string) ($curso->dica_curso ?? '');
         $this->status                   = in_array($curso->status, ['1', 1, true, 'Ativo', 'ativo'], true) ? 'Ativo' : 'Inativo';
         $this->permite_estado_diferente = (bool) $curso->permite_estado_diferente;
         $this->unidadesSelecionadas     = $curso->unidades->pluck('id')->map(fn($v) => (string) $v)->toArray();
@@ -416,20 +505,34 @@ class CursoManager extends Component
             return;
         }
 
-        if (Schema::hasTable('curso_unidade_turno_professor')) {
-            DB::table('curso_unidade_turno_professor')->where('curso_id', $id)->delete();
-        }
-        if (Schema::hasTable('unidade_curso_turno')) {
-            DB::table('unidade_curso_turno')->where('curso_id', $id)->delete();
-        }
-        $service->deletarCurso($id);
+        DB::transaction(function () use ($service, $id) {
+            if (Schema::hasTable('curso_unidade_turno_professor')) {
+                $combosAntigos = DB::table('curso_unidade_turno_professor')
+                    ->where('curso_id', $id)
+                    ->get()
+                    ->map(fn($r) => "{$r->unidade_id}-{$r->turno_id}-{$r->user_id}")
+                    ->unique()
+                    ->values()
+                    ->toArray();
+
+                DB::table('curso_unidade_turno_professor')->where('curso_id', $id)->delete();
+                $this->sincronizarEscopoProfessoresUsuario($id, $combosAntigos, [], now());
+            }
+
+            if (Schema::hasTable('unidade_curso_turno')) {
+                DB::table('unidade_curso_turno')->where('curso_id', $id)->delete();
+            }
+
+            $service->deletarCurso($id);
+        });
+
         $this->dispatch('sucesso', msg: 'Curso removido com sucesso.');
     }
 
     private function resetInputFields()
     {
         $this->reset([
-            'cursoId', 'nome', 'resumo', 'aplicacao', 'isEditMode',
+            'cursoId', 'nome', 'resumo', 'aplicacao', 'dica_curso', 'isEditMode',
             'unidadesSelecionadas', 'turnosSelecionados', 'professoresSelecionados',
             'activeUnidadeId', 'activeTurnoId', 'buscaProfessorModal',
         ]);
@@ -503,6 +606,7 @@ class CursoManager extends Component
             'data'     => [
                 'Resumo do Curso'                => !empty(trim((string) $curso->resumo)) ? '<p class="text-xs text-gray-700 dark:text-gray-300 whitespace-pre-line">' . e($curso->resumo) . '</p>' : '<span class="text-xs text-gray-400 italic">Não informado</span>',
                 'Aplicação do Curso'             => !empty(trim((string) $curso->aplicacao)) ? '<p class="text-xs text-gray-700 dark:text-gray-300 whitespace-pre-line">' . e($curso->aplicacao) . '</p>' : '<span class="text-xs text-gray-400 italic">Não informada</span>',
+                'Dica do Curso'                  => !empty(trim((string) $curso->dica_curso)) ? '<p class="text-xs text-gray-700 dark:text-gray-300 whitespace-pre-line">' . e($curso->dica_curso) . '</p>' : '<span class="text-xs text-gray-400 italic">Não informada</span>',
                 'Restrição Geográfica'           => $curso->permite_estado_diferente ? 'Aceita alunos de outros Estados' : 'Apenas residentes do Estado local',
                 'Unidades, Turnos e Professores' => $htmlOferta,
             ],

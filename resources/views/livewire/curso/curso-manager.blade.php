@@ -162,7 +162,7 @@
     @if($showModal)
         <x-modal
             title="{{ $isEditMode ? 'Editar Curso' : 'Novo Curso' }}"
-            subtitle="Configure informações, resumo, aplicação e vincule turnos e professores por unidade."
+            subtitle="Configure informações, resumo, aplicação, dica do curso e vincule turnos e professores por unidade."
             max-width="5xl"
             close-method="$set('showModal', false)">
 
@@ -183,8 +183,8 @@
                     </div>
                 </div>
 
-                {{-- RESUMO E APLICAÇÃO DO CURSO --}}
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {{-- RESUMO, APLICAÇÃO E DICA DO CURSO --}}
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div>
                         <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
                             Resumo do Curso <span class="text-gray-400 font-normal">(opcional)</span>
@@ -206,6 +206,17 @@
                                   class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white"></textarea>
                         @error('aplicacao') <span class="text-xs text-red-600 mt-1 block">{{ $message }}</span> @enderror
                     </div>
+
+                    <div>
+                        <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            Dica do Curso <span class="text-gray-400 font-normal">(opcional)</span>
+                        </label>
+                        <textarea wire:model="dica_curso"
+                                  rows="3"
+                                  placeholder="Dica prática, orientação ou destaque para candidatos e alunos..."
+                                  class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white"></textarea>
+                        @error('dica_curso') <span class="text-xs text-red-600 mt-1 block">{{ $message }}</span> @enderror
+                    </div>
                 </div>
 
                 {{-- MATRIZ CONTEXTUAL: 1. UNIDADES -> 2. TURNOS -> 3. PROFESSORES --}}
@@ -216,7 +227,7 @@
                                 Oferta e Corpo Docente (Unidade → Turno → Professor)
                             </h4>
                             <p class="text-xs text-gray-500">
-                                Selecione a unidade, marque os turnos e clique em um turno para vincular o(s) professor(es) responsável(is).
+                                Selecione a unidade, marque os turnos e clique em um turno para vincular o(s) professor(es) (sincroniza automaticamente com o escopo de acesso do usuário).
                             </p>
                         </div>
                         <span class="px-2.5 py-0.5 rounded text-xs font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600">
