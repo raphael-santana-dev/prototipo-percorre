@@ -528,6 +528,17 @@ class EsteiraForm extends Component
             ],
         ]);
 
+        $etapasMemoria = collect($this->etapas)->map(function (array $et, int $idx) {
+            $etapaObj = new EsteiraEtapa();
+            $etapaObj->ordem         = $idx + 1;
+            $etapaObj->canal_disparo = !empty($et['canal_disparo']) ? (string) $et['canal_disparo'] : 'email';
+            $etapaObj->template_id   = !empty($et['template_id']) ? (int) $et['template_id'] : null;
+
+            return $etapaObj;
+        });
+
+        $temp->setRelation('etapas', $etapasMemoria);
+
         return EsteiraComunicacaoService::contarPublicoElegivel($temp);
     }
 

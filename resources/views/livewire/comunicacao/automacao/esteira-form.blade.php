@@ -218,11 +218,11 @@
                     @elseif($publico_alvo === 'lista_manual')
                         <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700">
                             <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                                E-mails dos destinatários <span class="text-gray-400 font-normal">(um por linha ou separados por vírgula)</span>
+                                E-mails ou telefones com DDD <span class="text-gray-400 font-normal">(um por linha ou separados por vírgula)</span>
                             </label>
                             <textarea wire:model.live.debounce.500ms="emails_manuais_texto"
                                       rows="4"
-                                      placeholder="maria@email.com&#10;joao@email.com"
+                                      placeholder="maria@email.com&#10;11999998888"
                                       class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs font-mono p-3"></textarea>
                         </div>
                     @endif
