@@ -25,6 +25,113 @@ use Carbon\Carbon;
 class EsteiraComunicacaoService
 {
     /**
+     * Normaliza e valida um endereço de e-mail.
+     */
+    private static function normalizarEmail(?string $email): string
+    {
+        $limpo = strtolower(trim((string) $email));
+        return filter_var($limpo, FILTER_VALIDATE_EMAIL) ? $limpo : '';
+    }
+
+    /**
+     * Extrai apenas dígitos de um número de telefone/celular.
+     */
+    private static function normalizarTelefone(?string $telefone): string
+    {
+        return preg_replace('/\D/', '', (string) $telefone) ?: '';
+    }
+
+    /**
+     * Identifica quais canais (email e/ou whatsapp) a esteira utiliza em suas etapas.
+     */
+    private static function obterCanaisDaEsteira(EsteiraComunicacao $esteira): array
+    {
+        $etapas = $esteira->relationLoaded('etapas')
+            ? $esteira->etapas
+            : ($esteira->exists ? $esteira->etapas()->with('template')->get() : collect());
+
+        if ($etapas->isEmpty()) {
+            return ['email' => true, 'whatsapp' => false];
+        }
+
+        $suportaEmail    = false;
+        $suportaWhatsapp = false;
+
+        foreach ($etapas as $etapa) {
+            $canal = $etapa->canal_disparo ?: ($etapa->template->canal ?? 'email');
+            if (in_array($canal, ['email', 'ambos'], true)) {
+                $suportaEmail = true;
+            }
+            if (in_array($canal, ['whatsapp', 'ambos'], true)) {
+                $suportaWhatsapp = true;
+            }
+        }
+
+        return [
+            'email'    => $suportaEmail,
+            'whatsapp' => $suportaWhatsapp,
+        ];
+    }
+
+    /**
+     * Verifica se o destinatário possui meio de contato compatível com o canal da etapa.
+     */
+    private static function contatoCompativelComCanalEtapa(array $item, string $canalEtapa): bool
+    {
+        $emailValido    = self::normalizarEmail($item['email'] ?? null) !== '';
+        $telefoneLimpo  = self::normalizarTelefone($item['telefone'] ?? ($item['inscricao']?->celular ?? null));
+        $telefoneValido = strlen($telefoneLimpo) >= 10;
+
+        return match ($canalEtapa) {
+            'whatsapp' => $telefoneValido,
+            'ambos'    => $emailValido || $telefoneValido,
+            default    => $emailValido,
+        };
+    }
+
+    /**
+     * Extrai a chave única do destinatário (e-mail válido quando houver, ou telefone normalizado).
+     */
+    private static function resolverChaveDestinatario(array $item): string
+    {
+        $emailValido = self::normalizarEmail($item['email'] ?? null);
+        if ($emailValido !== '') {
+            return $emailValido;
+        }
+
+        $telefoneLimpo = self::normalizarTelefone($item['telefone'] ?? ($item['inscricao']?->celular ?? null));
+        return strlen($telefoneLimpo) >= 10 ? $telefoneLimpo : '';
+    }
+
+    /**
+     * Tenta extrair um número de telefone válido dos dados dinâmicos de um formulário.
+     */
+    private static function extrairTelefoneDeRespostas(array $dadosResp, array $camposTelefone = []): string
+    {
+        $chavesPadrao = ['_telefone_coletado', 'celular', 'whatsapp', 'telefone', 'fone', 'phone'];
+
+        foreach (array_unique(array_merge($chavesPadrao, $camposTelefone)) as $chave) {
+            if (!empty($dadosResp[$chave]) && !is_array($dadosResp[$chave])) {
+                $digitos = self::normalizarTelefone((string) $dadosResp[$chave]);
+                if (strlen($digitos) >= 10) {
+                    return $digitos;
+                }
+            }
+        }
+
+        foreach ($dadosResp as $k => $v) {
+            if (is_scalar($v) && preg_match('/(cel|tel|whats|fone|phone)/i', (string) $k)) {
+                $digitos = self::normalizarTelefone((string) $v);
+                if (strlen($digitos) >= 10) {
+                    return $digitos;
+                }
+            }
+        }
+
+        return '';
+    }
+
+    /**
      * Processa todas as esteiras ativas e suas respectivas etapas em ordem.
      */
     public static function processarEsteirasAtivas(): int
@@ -67,9 +174,16 @@ class EsteiraComunicacaoService
                     continue;
                 }
 
+                $canalEtapa = $etapa->canal_disparo ?: ($etapa->template->canal ?? 'email');
+
                 foreach ($universo as $item) {
-                    $email = strtolower(trim((string) ($item['email'] ?? '')));
-                    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    // Valida o destino conforme o canal real da etapa (libera contatos sem e-mail para WhatsApp)
+                    if (!self::contatoCompativelComCanalEtapa($item, $canalEtapa)) {
+                        continue;
+                    }
+
+                    $chaveDestinatario = self::resolverChaveDestinatario($item);
+                    if ($chaveDestinatario === '') {
                         continue;
                     }
 
@@ -78,7 +192,7 @@ class EsteiraComunicacaoService
                     // 1. Verifica se esta etapa já foi processada para este destinatário
                     $jaProcessado = EsteiraDisparo::where('esteira_id', $esteira->id)
                         ->where('etapa_id', $etapa->id)
-                        ->where('destinatario_email', $email)
+                        ->where('destinatario_email', $chaveDestinatario)
                         ->where('entidade_id', $entidadeId)
                         ->exists();
 
@@ -95,7 +209,7 @@ class EsteiraComunicacaoService
                     if ($etapa->ordem > 1 && $etapaAnterior) {
                         $disparoAnterior = EsteiraDisparo::where('esteira_id', $esteira->id)
                             ->where('etapa_id', $etapaAnterior->id)
-                            ->where('destinatario_email', $email)
+                            ->where('destinatario_email', $chaveDestinatario)
                             ->where('entidade_id', $entidadeId)
                             ->where('status', 'enviado')
                             ->first();
@@ -117,13 +231,13 @@ class EsteiraComunicacaoService
                             }
                         }
 
-                        // Verifica Filtro de Engajamento da Etapa Anterior (Abertura / Clique / Link Específico)
+                        // Verifica Filtro de Engajamento da Etapa Anterior (Abertura / Leitura WhatsApp / Clique / Link Específico)
                         $avaliacaoEng = self::avaliarEngajamentoAnterior($etapa, $etapaAnterior, $disparoAnterior);
                         if (!$avaliacaoEng['atende']) {
                             EsteiraDisparo::create([
                                 'esteira_id'         => $esteira->id,
                                 'etapa_id'           => $etapa->id,
-                                'destinatario_email' => $email,
+                                'destinatario_email' => $chaveDestinatario,
                                 'destinatario_nome'  => $item['nome'] ?? null,
                                 'entidade_tipo'      => $item['entidade_tipo'],
                                 'entidade_id'        => $entidadeId,
@@ -140,7 +254,7 @@ class EsteiraComunicacaoService
                         EsteiraDisparo::create([
                             'esteira_id'         => $esteira->id,
                             'etapa_id'           => $etapa->id,
-                            'destinatario_email' => $email,
+                            'destinatario_email' => $chaveDestinatario,
                             'destinatario_nome'  => $item['nome'] ?? null,
                             'entidade_tipo'      => $item['entidade_tipo'],
                             'entidade_id'        => $entidadeId,
@@ -154,13 +268,11 @@ class EsteiraComunicacaoService
                     // 4. Verifica se atende às condições da Esteira e da Etapa atual
                     if ($etapa->ordem === 1 || $esteira->revalidar_condicoes_no_envio) {
                         if (!self::atendeCondicoes($esteira, $etapa, $item)) {
-                            // Na etapa 1, se não atende, apenas não entra na fila ainda.
-                            // Nas etapas > 1, se já estava na esteira e deixou de atender (ex: já entregou documentos), registra como ignorado.
                             if ($etapa->ordem > 1) {
                                 EsteiraDisparo::create([
                                     'esteira_id'         => $esteira->id,
                                     'etapa_id'           => $etapa->id,
-                                    'destinatario_email' => $email,
+                                    'destinatario_email' => $chaveDestinatario,
                                     'destinatario_nome'  => $item['nome'] ?? null,
                                     'entidade_tipo'      => $item['entidade_tipo'],
                                     'entidade_id'        => $entidadeId,
@@ -174,7 +286,7 @@ class EsteiraComunicacaoService
                     }
 
                     // 5. Executa o Disparo da Etapa
-                    self::executarDisparoEtapa($esteira, $etapa, $item, $email, $entidadeId);
+                    self::executarDisparoEtapa($esteira, $etapa, $item, $chaveDestinatario, $entidadeId);
                     $totalEnviados++;
                 }
 
@@ -198,17 +310,45 @@ class EsteiraComunicacaoService
     }
 
     /**
-     * Levanta a base de possíveis destinatários conforme o tipo de público escolhido.
+     * Levanta a base de possíveis destinatários conforme o tipo de público e os canais configurados.
      */
     public static function obterUniversoBase(EsteiraComunicacao $esteira): Collection
     {
         $condicoes = is_array($esteira->condicoes) ? $esteira->condicoes : [];
+        $canais    = self::obterCanaisDaEsteira($esteira);
+        $usaEmail  = $canais['email'];
+        $usaWpp    = $canais['whatsapp'];
         $resultado = collect();
 
+        $temContatoElegivel = static function (string $emailLimpo, string $telefoneLimpo) use ($usaEmail, $usaWpp): bool {
+            $okEmail = $emailLimpo !== '';
+            $okWpp   = strlen($telefoneLimpo) >= 10;
+
+            if ($usaEmail && $usaWpp) {
+                return $okEmail || $okWpp;
+            }
+            if ($usaWpp && !$usaEmail) {
+                return $okWpp;
+            }
+            return $okEmail;
+        };
+
         if ($esteira->publico_alvo === 'inscricoes') {
-            $query = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo', 'statusInscricao'])
-                ->whereNotNull('email')
-                ->where('email', '!=', '');
+            $query = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo', 'statusInscricao']);
+
+            if ($usaEmail && $usaWpp) {
+                $query->where(function ($q) {
+                    $q->where(function ($e) {
+                        $e->whereNotNull('email')->where('email', '!=', '');
+                    })->orWhere(function ($c) {
+                        $c->whereNotNull('celular')->where('celular', '!=', '');
+                    });
+                });
+            } elseif ($usaWpp && !$usaEmail) {
+                $query->whereNotNull('celular')->where('celular', '!=', '');
+            } else {
+                $query->whereNotNull('email')->where('email', '!=', '');
+            }
 
             if ($esteira->ciclo_id) {
                 $query->where('ciclo_id', $esteira->ciclo_id);
@@ -219,119 +359,193 @@ class EsteiraComunicacaoService
             }
 
             foreach ($query->get() as $insc) {
+                $emailLimpo    = self::normalizarEmail($insc->email);
+                $telefoneLimpo = self::normalizarTelefone($insc->celular);
+
+                if (!$temContatoElegivel($emailLimpo, $telefoneLimpo)) {
+                    continue;
+                }
+
                 $resultado->push([
-                    'entidade_tipo'   => 'inscricao',
-                    'entidade_id'     => $insc->id,
-                    'email'           => $insc->email,
-                    'nome'            => $insc->nome,
+                    'entidade_tipo'         => 'inscricao',
+                    'entidade_id'           => $insc->id,
+                    'email'                 => $emailLimpo,
+                    'telefone'              => $telefoneLimpo,
+                    'nome'                  => $insc->nome,
                     'inscricao'             => $insc,
                     'data_referencia'       => $insc->data_inscricao ? Carbon::parse($insc->data_inscricao) : $insc->created_at,
                     'data_ultima_atividade' => $insc->updated_at ?? $insc->created_at,
                     'status_id'             => (string) $insc->status_inscricao_id,
-                    'unidade_id'      => (string) $insc->unidade_id,
-                    'curso_id'        => (string) $insc->curso_id,
-                    'turno_id'        => (string) $insc->turno_id,
-                    'etapa_atual'     => (int) $insc->etapa_atual,
-                    'dados_dinamicos' => is_array($insc->dados_dinamicos) ? $insc->dados_dinamicos : (json_decode($insc->dados_dinamicos ?? '{}', true) ?: []),
+                    'unidade_id'            => (string) $insc->unidade_id,
+                    'curso_id'              => (string) $insc->curso_id,
+                    'turno_id'              => (string) $insc->turno_id,
+                    'etapa_atual'           => (int) $insc->etapa_atual,
+                    'dados_dinamicos'       => is_array($insc->dados_dinamicos) ? $insc->dados_dinamicos : (json_decode($insc->dados_dinamicos ?? '{}', true) ?: []),
                 ]);
             }
         } elseif ($esteira->publico_alvo === 'formulario_publico' && $esteira->formulario_id) {
-            $formulario = $esteira->formulario;
+            $formulario      = $esteira->formulario;
             $totalEtapasForm = max(1, CampoFormulario::where('formulario_id', $esteira->formulario_id)->where('tipo', '!=', 'config')->max('etapa') ?? 1);
-            $camposEmail = CampoFormulario::where('formulario_id', $esteira->formulario_id)->where('subtipo', 'email')->pluck('name')->toArray();
+            $camposEmail     = CampoFormulario::where('formulario_id', $esteira->formulario_id)->where('subtipo', 'email')->pluck('name')->toArray();
+            $camposTelefone  = CampoFormulario::where('formulario_id', $esteira->formulario_id)
+                ->where(function ($q) {
+                    $q->whereIn('subtipo', ['telefone', 'celular', 'whatsapp', 'phone', 'tel'])
+                      ->orWhere('tipo', 'tel');
+                })
+                ->pluck('name')
+                ->toArray();
 
             $respostas = RespostaFormulario::where('formulario_id', $esteira->formulario_id)->get();
 
             foreach ($respostas as $resp) {
                 $dadosResp = is_array($resp->respostas) ? $resp->respostas : (json_decode($resp->respostas ?? '{}', true) ?: []);
-                $email = $dadosResp['_email_coletado'] ?? null;
+                $email     = self::normalizarEmail($dadosResp['_email_coletado'] ?? null);
 
-                if (!$email) {
+                if ($email === '') {
                     foreach ($camposEmail as $cName) {
-                        if (!empty($dadosResp[$cName]) && filter_var($dadosResp[$cName], FILTER_VALIDATE_EMAIL)) {
-                            $email = $dadosResp[$cName];
+                        $candidatoEmail = self::normalizarEmail($dadosResp[$cName] ?? null);
+                        if ($candidatoEmail !== '') {
+                            $email = $candidatoEmail;
                             break;
                         }
                     }
                 }
-                if (!$email && $resp->user_id) {
-                    $email = User::find($resp->user_id)?->email;
+                if ($email === '' && $resp->user_id) {
+                    $email = self::normalizarEmail(User::find($resp->user_id)?->email);
                 }
 
-                if (!$email) continue;
+                $telefoneLimpo = self::extrairTelefoneDeRespostas($dadosResp, $camposTelefone);
 
-                $nomeResp = $dadosResp['nome'] ?? $dadosResp['nome_completo'] ?? 'Participante';
+                if (!$temContatoElegivel($email, $telefoneLimpo)) {
+                    continue;
+                }
+
+                $nomeResp  = $dadosResp['nome'] ?? $dadosResp['nome_completo'] ?? 'Participante';
                 $concluido = ((int) $resp->etapa_parada >= $totalEtapasForm);
 
                 $resultado->push([
-                    'entidade_tipo'     => 'resposta_formulario',
-                    'entidade_id'       => $resp->id,
-                    'email'             => $email,
-                    'nome'              => $nomeResp,
+                    'entidade_tipo'         => 'resposta_formulario',
+                    'entidade_id'           => $resp->id,
+                    'email'                 => $email,
+                    'telefone'              => $telefoneLimpo,
+                    'nome'                  => $nomeResp,
                     'inscricao'             => null,
                     'data_referencia'       => $resp->created_at,
                     'data_ultima_atividade' => $resp->updated_at ?? $resp->created_at,
                     'etapa_atual'           => $concluido ? 99 : (int) ($resp->etapa_parada ?: 1),
-                    'dados_dinamicos'   => $dadosResp,
-                    'titulo_formulario' => $formulario->titulo ?? 'Formulário',
-                    'url_formulario'    => $formulario ? url('/f/' . $formulario->slug) : url('/'),
+                    'dados_dinamicos'       => $dadosResp,
+                    'titulo_formulario'     => $formulario->titulo ?? 'Formulário',
+                    'url_formulario'        => $formulario ? url('/f/' . $formulario->slug) : url('/'),
                 ]);
             }
         } elseif ($esteira->publico_alvo === 'estudantes') {
-            $query = Student::where('is_active', true)->whereNotNull('email');
+            $query = Student::where('is_active', true);
+            if (!$usaWpp) {
+                $query->whereNotNull('email')->where('email', '!=', '');
+            }
             if (!empty($condicoes['unidades_ids'])) {
                 $query->whereIn('unidade_id', (array) $condicoes['unidades_ids']);
             }
             if (!empty($condicoes['ids_especificos'])) {
                 $query->whereIn('id', (array) $condicoes['ids_especificos']);
             }
+
             foreach ($query->get() as $st) {
+                $inscVinculada = Inscricao::where('student_id', $st->id)->latest()->first();
+                $emailLimpo    = self::normalizarEmail($st->email ?? $inscVinculada?->email);
+                $telefoneLimpo = self::normalizarTelefone($st->celular ?? $st->telefone ?? $inscVinculada?->celular);
+
+                if (!$temContatoElegivel($emailLimpo, $telefoneLimpo)) {
+                    continue;
+                }
+
                 $resultado->push([
                     'entidade_tipo'   => 'student',
                     'entidade_id'     => $st->id,
-                    'email'           => $st->email,
+                    'email'           => $emailLimpo,
+                    'telefone'        => $telefoneLimpo,
                     'nome'            => $st->name,
-                    'inscricao'       => Inscricao::where('student_id', $st->id)->latest()->first(),
+                    'inscricao'       => $inscVinculada,
                     'unidade_id'      => (string) $st->unidade_id,
                     'dados_dinamicos' => [],
                 ]);
             }
         } elseif ($esteira->publico_alvo === 'usuarios') {
-            $query = User::whereNotNull('email');
+            $query = User::query();
+            if (!$usaWpp) {
+                $query->whereNotNull('email')->where('email', '!=', '');
+            }
             if (!empty($condicoes['ids_especificos'])) {
                 $query->whereIn('id', (array) $condicoes['ids_especificos']);
             }
+
             foreach ($query->get() as $u) {
+                $emailLimpo    = self::normalizarEmail($u->email);
+                $telefoneLimpo = self::normalizarTelefone($u->celular ?? $u->telefone ?? null);
+
+                if (!$temContatoElegivel($emailLimpo, $telefoneLimpo)) {
+                    continue;
+                }
+
                 $resultado->push([
                     'entidade_tipo'   => 'user',
                     'entidade_id'     => $u->id,
-                    'email'           => $u->email,
+                    'email'           => $emailLimpo,
+                    'telefone'        => $telefoneLimpo,
                     'nome'            => $u->name,
                     'inscricao'       => null,
                     'dados_dinamicos' => [],
                 ]);
             }
         } elseif ($esteira->publico_alvo === 'lista_manual') {
-            $emailsManuais = $condicoes['emails_manuais'] ?? [];
-            foreach ($emailsManuais as $idx => $em) {
-                $emLimpo = trim((string) $em);
-                if (filter_var($emLimpo, FILTER_VALIDATE_EMAIL)) {
-                    $resultado->push([
-                        'entidade_tipo'   => 'manual',
-                        'entidade_id'     => $idx + 1,
-                        'email'           => $emLimpo,
-                        'nome'            => explode('@', $emLimpo)[0],
-                        'inscricao'       => Inscricao::where('email', $emLimpo)->latest()->first(),
-                        'dados_dinamicos' => [],
-                    ]);
+            $entradasManuais = $condicoes['emails_manuais'] ?? [];
+            foreach ($entradasManuais as $idx => $entrada) {
+                $entradaLimpa  = trim((string) $entrada);
+                $emailLimpo    = self::normalizarEmail($entradaLimpa);
+                $telefoneLimpo = $emailLimpo === '' ? self::normalizarTelefone($entradaLimpa) : '';
+
+                $inscLocalizada = null;
+                if ($emailLimpo !== '') {
+                    $inscLocalizada = Inscricao::whereRaw('LOWER(email) = ?', [$emailLimpo])->latest()->first();
+                    if ($inscLocalizada && $telefoneLimpo === '') {
+                        $telefoneLimpo = self::normalizarTelefone($inscLocalizada->celular);
+                    }
+                } elseif (strlen($telefoneLimpo) >= 10) {
+                    $digSemDdi = (str_starts_with($telefoneLimpo, '55') && strlen($telefoneLimpo) >= 12)
+                        ? substr($telefoneLimpo, 2)
+                        : $telefoneLimpo;
+                    $ddd    = substr($digSemDdi, 0, 2);
+                    $final8 = substr($digSemDdi, -8);
+
+                    $inscLocalizada = Inscricao::whereNotNull('celular')
+                        ->whereRaw("REGEXP_REPLACE(celular, '[^0-9]', '', 'g') LIKE ?", ["%{$ddd}%{$final8}"])
+                        ->latest()
+                        ->first();
                 }
+
+                if (!$temContatoElegivel($emailLimpo, $telefoneLimpo)) {
+                    continue;
+                }
+
+                $nomeManual = $inscLocalizada?->nome
+                    ?: ($emailLimpo !== '' ? explode('@', $emailLimpo)[0] : $telefoneLimpo);
+
+                $resultado->push([
+                    'entidade_tipo'   => 'manual',
+                    'entidade_id'     => $idx + 1,
+                    'email'           => $emailLimpo,
+                    'telefone'        => $telefoneLimpo,
+                    'nome'            => $nomeManual,
+                    'inscricao'       => $inscLocalizada,
+                    'dados_dinamicos' => [],
+                ]);
             }
         }
 
         return $resultado;
     }
 
-   /**
+    /**
      * Resolve o Ciclo de referência para cálculos de data (inscrição -> esteira -> ciclo ativo).
      */
     private static function resolverCicloReferencia(EsteiraComunicacao $esteira, array $item): ?\App\Models\Ciclo
@@ -433,7 +647,6 @@ class EsteiraComunicacaoService
             case 'imediato':
             case 'data_fixa':
             case 'apos_etapa_anterior':
-                // Já tratados no fluxo principal de processarEsteirasAtivas()
                 return true;
 
             case 'apos_inscricao':
@@ -564,12 +777,10 @@ class EsteiraComunicacaoService
     {
         $saida = is_array($esteira->condicao_saida) ? $esteira->condicao_saida : [];
 
-        // Sair se concluir o preenchimento do formulário/inscrição
         if (!empty($saida['sair_ao_concluir_formulario']) && ($item['etapa_atual'] ?? 1) == 99) {
             return true;
         }
 
-        // Sair se atingir determinados Status de Inscrição (ex: Matriculado / Desistente)
         if (!empty($saida['status_saida_ids']) && $item['entidade_tipo'] === 'inscricao') {
             $statusSaida = array_map('strval', (array) $saida['status_saida_ids']);
             if (in_array((string) ($item['status_id'] ?? ''), $statusSaida, true)) {
@@ -591,29 +802,26 @@ class EsteiraComunicacaoService
 
         if ($totalEtapas === 0) {
             return [
-                'estado' => 'sem_etapas',
-                'label'  => 'Sem Etapas',
-                'detalhe'=> 'Nenhuma etapa configurada',
-                'cor'    => 'bg-gray-100 text-gray-600 border-gray-200',
-                'icone'  => 'ph-minus-circle',
+                'estado'  => 'sem_etapas',
+                'label'   => 'Sem Etapas',
+                'detalhe' => 'Nenhuma etapa configurada',
+                'cor'     => 'bg-gray-100 text-gray-600 border-gray-200',
+                'icone'   => 'ph-minus-circle',
             ];
         }
 
-        // Conta disparos enviados por etapa
         $disparosPorEtapa = EsteiraDisparo::where('esteira_id', $esteira->id)
             ->selectRaw('etapa_id, count(*) as total, sum(case when status = \'enviado\' then 1 else 0 end) as enviados')
             ->groupBy('etapa_id')
             ->get()
             ->keyBy('etapa_id');
 
-        $totalProcessadosGeral = $disparosPorEtapa->sum('total');
-        $ultimaEtapa = $etapas->last();
+        $totalProcessadosGeral  = $disparosPorEtapa->sum('total');
+        $ultimaEtapa            = $etapas->last();
         $processadosUltimaEtapa = (int) ($disparosPorEtapa[$ultimaEtapa->id]->total ?? 0);
 
-        // Verifica quantos destinatários elegíveis existem no universo hoje
         $elegiveisAtuais = self::contarPublicoElegivel($esteira);
 
-        // Se a última etapa já foi processada para todos os elegíveis (ou se a data fixa da última etapa já passou e já houve disparos)
         $ultimaDataFixaPassou = $ultimaEtapa->tipo_agendamento === 'data_fixa'
             && $ultimaEtapa->data_disparo
             && now()->gt($ultimaEtapa->data_disparo);
@@ -628,7 +836,6 @@ class EsteiraComunicacaoService
             ];
         }
 
-        // Descobre qual é a etapa atual em andamento (a primeira etapa que ainda possui destinatários pendentes)
         $etapaAtualObj = $etapas->first();
         foreach ($etapas as $et) {
             $procEtapa = (int) ($disparosPorEtapa[$et->id]->total ?? 0);
@@ -679,22 +886,41 @@ class EsteiraComunicacaoService
         $alvoLink         = $filtroLinkAlvo === '__custom__' ? $filtroLinkCustom : $filtroLinkAlvo;
 
         // 1. Localiza o Comunicado e os ComunicacaoLogs exatos da etapa anterior
-        $comunicado = null;
-        $logs       = collect();
+        $comunicado   = null;
+        $logs         = collect();
+        $janelaInicio = $disparoAnterior->enviado_em
+            ? $disparoAnterior->enviado_em->copy()->subMinutes(5)
+            : null;
 
         if ($disparoAnterior->comunicado_id) {
             $comunicado = Comunicado::find($disparoAnterior->comunicado_id);
             $logs       = ComunicacaoLog::where('comunicado_id', $disparoAnterior->comunicado_id)->get();
         } else {
-            // Fallback seguro para disparos antigos sem comunicado_id vinculado
-            $emailLower  = strtolower(trim((string) $disparoAnterior->destinatario_email));
-            $gatilhoAnt  = "esteira.{$disparoAnterior->esteira_id}.etapa.{$etapaAnterior->ordem}";
-            $janelaInicio = $disparoAnterior->enviado_em
-                ? $disparoAnterior->enviado_em->copy()->subMinutes(5)
-                : null;
+            // Fallback seguro para disparos sem comunicado_id (suporta e-mail, inscricao_id e telefone)
+            $chaveLower = strtolower(trim((string) $disparoAnterior->destinatario_email));
+            $gatilhoAnt = "esteira.{$disparoAnterior->esteira_id}.etapa.{$etapaAnterior->ordem}";
+            $digitosChave = self::normalizarTelefone($chaveLower);
+
+            $dddChave    = '';
+            $final8Chave = '';
+            if (strlen($digitosChave) >= 10 && !filter_var($chaveLower, FILTER_VALIDATE_EMAIL)) {
+                $semDdi = (str_starts_with($digitosChave, '55') && strlen($digitosChave) >= 12)
+                    ? substr($digitosChave, 2)
+                    : $digitosChave;
+                $dddChave    = substr($semDdi, 0, 2);
+                $final8Chave = substr($semDdi, -8);
+            }
 
             $logEncontrado = ComunicacaoLog::query()
-                ->whereRaw('LOWER(destinatario) = ?', [$emailLower])
+                ->where(function ($q) use ($chaveLower, $disparoAnterior, $dddChave, $final8Chave) {
+                    $q->whereRaw('LOWER(destinatario) = ?', [$chaveLower]);
+                    if ($disparoAnterior->entidade_tipo === 'inscricao' && $disparoAnterior->entidade_id) {
+                        $q->orWhere('inscricao_id', $disparoAnterior->entidade_id);
+                    }
+                    if ($dddChave !== '' && $final8Chave !== '') {
+                        $q->orWhereRaw("REGEXP_REPLACE(destinatario, '[^0-9]', '', 'g') LIKE ?", ["%{$dddChave}%{$final8Chave}"]);
+                    }
+                })
                 ->where(function ($q) use ($gatilhoAnt, $etapaAnterior) {
                     $q->where('gatilho', $gatilhoAnt)
                       ->orWhere('template_id', $etapaAnterior->template_id);
@@ -712,7 +938,15 @@ class EsteiraComunicacaoService
                 }
             } else {
                 $comunicado = Comunicado::where('template_id', $etapaAnterior->template_id)
-                    ->where('destinatarios', 'ilike', '%' . $emailLower . '%')
+                    ->where(function ($q) use ($chaveLower, $disparoAnterior, $final8Chave) {
+                        $q->where('destinatarios', 'ilike', '%' . $chaveLower . '%');
+                        if ($disparoAnterior->entidade_tipo === 'inscricao' && $disparoAnterior->entidade_id) {
+                            $q->orWhere('inscricao_id', $disparoAnterior->entidade_id);
+                        }
+                        if ($final8Chave !== '') {
+                            $q->orWhere('destinatarios', 'ilike', '%' . $final8Chave . '%');
+                        }
+                    })
                     ->when($janelaInicio, fn($q) => $q->where('created_at', '>=', $janelaInicio))
                     ->latest('id')
                     ->first();
@@ -734,7 +968,7 @@ class EsteiraComunicacaoService
         }
 
         // 2. Carrega eventos individuais de abertura e clique (comunicacao_log_eventos)
-        $logIds = $logs->pluck('id')->filter()->values()->toArray();
+        $logIds  = $logs->pluck('id')->filter()->values()->toArray();
         $eventos = collect();
 
         if (Schema::hasTable('comunicacao_log_eventos') && ($comunicado || !empty($logIds))) {
@@ -752,14 +986,17 @@ class EsteiraComunicacaoService
                 ->get();
         }
 
-        // 3. Avalia abertura (E-mail + confirmação de leitura WhatsApp Suri quando existir)
-        $abriuEmail = ($comunicado && ((int) $comunicado->aberturas_count > 0 || $comunicado->aberto_em !== null))
-            || $logs->contains(fn($l) => (int) $l->aberturas_count > 0 || $l->aberto_em !== null)
+        // 3. Avalia abertura (E-mail + status/abertura sincronizados do WhatsApp Suri)
+        $abriuEmailOuLog = ($comunicado && ((int) $comunicado->aberturas_count > 0 || $comunicado->aberto_em !== null))
+            || $logs->contains(fn($l) => $l->status === 'lido' || (int) $l->aberturas_count > 0 || $l->aberto_em !== null)
             || $eventos->contains(fn($ev) => in_array($ev->tipo, ['abertura', 'clique'], true));
 
         $leuWhatsapp = false;
-        if (!$abriuEmail && Schema::hasTable('suri_mensagens') && Schema::hasColumn('comunicacao_logs', 'suri_message_id')) {
-            $suriIds = $logs->pluck('suri_message_id')->filter()->values()->toArray();
+        if (!$abriuEmailOuLog && Schema::hasTable('suri_mensagens')) {
+            $suriIds = Schema::hasColumn('comunicacao_logs', 'suri_message_id')
+                ? $logs->pluck('suri_message_id')->filter()->values()->toArray()
+                : [];
+
             if (!empty($suriIds)) {
                 $leuWhatsapp = SuriMensagem::whereIn('external_id', $suriIds)
                     ->where(function ($q) {
@@ -767,9 +1004,19 @@ class EsteiraComunicacaoService
                     })
                     ->exists();
             }
+
+            if (!$leuWhatsapp && $disparoAnterior->entidade_tipo === 'inscricao' && $disparoAnterior->entidade_id) {
+                $leuWhatsapp = SuriMensagem::where('inscricao_id', $disparoAnterior->entidade_id)
+                    ->where('direcao', 'out')
+                    ->when($janelaInicio, fn($q) => $q->where('created_at', '>=', $janelaInicio))
+                    ->where(function ($q) {
+                        $q->where('status', 'read')->orWhereNotNull('read_at');
+                    })
+                    ->exists();
+            }
         }
 
-        $abriu = $abriuEmail || $leuWhatsapp;
+        $abriu = $abriuEmailOuLog || $leuWhatsapp;
 
         // 4. Avalia clique (geral ou em link específico)
         $eventosClique = $eventos->where('tipo', 'clique');
@@ -818,34 +1065,38 @@ class EsteiraComunicacaoService
     /**
      * Realiza o disparo da etapa e registra na tabela de auditoria da esteira.
      */
-    /**
-     * Realiza o disparo da etapa e registra na tabela de auditoria da esteira.
-     */
     private static function executarDisparoEtapa(
         EsteiraComunicacao $esteira,
         EsteiraEtapa $etapa,
         array $item,
-        string $email,
+        string $chaveDestinatario,
         int $entidadeId
     ): void {
-        $inscricao = $item['inscricao'] ?? null;
-        
+        $inscricao     = $item['inscricao'] ?? null;
+        $emailValido   = self::normalizarEmail($item['email'] ?? null);
+        $telefoneLimpo = self::normalizarTelefone($item['telefone'] ?? ($inscricao?->celular ?? null));
+
         // Mescla as respostas do formulário/inscrição com as variáveis de contexto da Esteira
         $contextoEnvio = array_merge($item['dados_dinamicos'] ?? [], [
-            'nome'              => $item['nome'] ?? 'Candidato',
-            'primeiro_nome'     => explode(' ', trim((string) ($item['nome'] ?? 'Candidato')))[0],
-            'nome_esteira'      => $esteira->nome,
-            'nome_etapa'        => $etapa->nome,
-            'titulo_formulario' => $item['titulo_formulario'] ?? ($esteira->formulario->titulo ?? ''),
-            'url_formulario'    => $item['url_formulario'] ?? '',
-            'variaveis_mapeadas' => $etapa->condicoes_etapa['variaveis_map'] ?? []
+            'nome'               => $item['nome'] ?? 'Candidato',
+            'primeiro_nome'      => explode(' ', trim((string) ($item['nome'] ?? 'Candidato')))[0],
+            'nome_esteira'       => $esteira->nome,
+            'nome_etapa'         => $etapa->nome,
+            'titulo_formulario'  => $item['titulo_formulario'] ?? ($esteira->formulario->titulo ?? ''),
+            'url_formulario'     => $item['url_formulario'] ?? '',
+            'variaveis_mapeadas' => $etapa->condicoes_etapa['variaveis_map'] ?? [],
         ]);
 
+        if ($telefoneLimpo !== '') {
+            $contextoEnvio['celular']  = $telefoneLimpo;
+            $contextoEnvio['telefone'] = $telefoneLimpo;
+        }
+
         // Se a ação configurada nesta etapa exigir a criação do acesso ao Portal do Aluno
-        if ($etapa->tipo_acao === 'criar_aluno_enviar_email' && $inscricao) {
+        if ($etapa->tipo_acao === 'criar_aluno_enviar_email' && $inscricao && !empty($inscricao->email)) {
             if (!$inscricao->student_id) {
                 $senhaPlana = Str::random(8);
-                $estudante = Student::firstOrCreate(
+                $estudante  = Student::firstOrCreate(
                     ['email' => $inscricao->email],
                     [
                         'name'                 => $inscricao->nome,
@@ -855,15 +1106,14 @@ class EsteiraComunicacaoService
                         'unidade_id'           => $inscricao->unidade_id,
                     ]
                 );
-                
+
                 $inscricao->update(['student_id' => $estudante->id]);
-                
-                // Injeta as variáveis de login no e-mail
+
                 $contextoEnvio['senha_provisoria'] = $senhaPlana;
-                $contextoEnvio['link_login'] = url('/login');
+                $contextoEnvio['link_login']       = url('/login');
             } else {
                 $contextoEnvio['senha_provisoria'] = '******** (Você já possui cadastro no sistema)';
-                $contextoEnvio['link_login'] = url('/login');
+                $contextoEnvio['link_login']       = url('/login');
             }
         }
 
@@ -871,7 +1121,7 @@ class EsteiraComunicacaoService
         $disparo = EsteiraDisparo::create([
             'esteira_id'         => $esteira->id,
             'etapa_id'           => $etapa->id,
-            'destinatario_email' => $email,
+            'destinatario_email' => $chaveDestinatario,
             'destinatario_nome'  => $item['nome'] ?? null,
             'entidade_tipo'      => $item['entidade_tipo'],
             'entidade_id'        => $entidadeId,
@@ -882,15 +1132,12 @@ class EsteiraComunicacaoService
 
         $contextoEnvio['esteira_disparo_id'] = $disparo->id;
 
-        // Cria um identificador único de gatilho para a auditoria do job
         $eventoGatilho = "esteira.{$esteira->id}.etapa.{$etapa->ordem}";
-
-        // Enfileira o disparo utilizando a estrutura existente de comunicação
-        $canalEtapa = $etapa->canal_disparo ?? ($etapa->template->canal ?? 'email');
+        $canalEtapa    = $etapa->canal_disparo ?? ($etapa->template->canal ?? 'email');
 
         DispararAutomacaoJob::dispatch(
             $etapa->template,
-            $email,
+            $emailValido,
             $inscricao,
             $contextoEnvio,
             $eventoGatilho,
@@ -938,7 +1185,6 @@ class EsteiraComunicacaoService
                 return false;
             }
             $chaveCompostaCurso = "{$uItem}-{$cItem}";
-            // Suporta tanto chave composta "unidadeId-cursoId" quanto legado "cursoId"
             $cursoValido = in_array($chaveCompostaCurso, $cursosPermitidos, true)
                 || in_array($cItem, $cursosPermitidos, true);
 
@@ -980,10 +1226,10 @@ class EsteiraComunicacaoService
                 $campo = trim((string) ($regra['campo'] ?? ''));
                 if ($campo === '') continue;
 
-                $operador = $regra['operador'] ?? '=';
+                $operador      = $regra['operador'] ?? '=';
                 $valorEsperado = mb_strtolower(trim((string) ($regra['valor'] ?? '')), 'UTF-8');
                 $valorAtualRaw = $respostas[$campo] ?? '';
-                $valorAtual = is_array($valorAtualRaw)
+                $valorAtual    = is_array($valorAtualRaw)
                     ? mb_strtolower(implode(',', $valorAtualRaw), 'UTF-8')
                     : mb_strtolower(trim((string) $valorAtualRaw), 'UTF-8');
 
@@ -1018,7 +1264,7 @@ class EsteiraComunicacaoService
             return false;
         }
 
-        $inscricao = null;
+        $inscricao      = null;
         $dadosDinamicos = [];
 
         if ($disparo->entidade_tipo === 'inscricao' && $disparo->entidade_id) {
@@ -1039,7 +1285,21 @@ class EsteiraComunicacaoService
             $inscricao = Inscricao::where('student_id', $disparo->entidade_id)->latest()->first();
         }
 
-        $nome = $disparo->destinatario_nome ?: ($inscricao->nome ?? 'Candidato');
+        $destSalvo     = trim((string) $disparo->destinatario_email);
+        $emailValido   = self::normalizarEmail($destSalvo);
+        $telefoneLimpo = self::normalizarTelefone($inscricao?->celular ?? null);
+
+        if ($telefoneLimpo === '' && !empty($dadosDinamicos)) {
+            $telefoneLimpo = self::extrairTelefoneDeRespostas($dadosDinamicos);
+        }
+        if ($telefoneLimpo === '' && $emailValido === '') {
+            $digitosDest = self::normalizarTelefone($destSalvo);
+            if (strlen($digitosDest) >= 10) {
+                $telefoneLimpo = $digitosDest;
+            }
+        }
+
+        $nome          = $disparo->destinatario_nome ?: ($inscricao->nome ?? 'Candidato');
         $contextoEnvio = array_merge($dadosDinamicos, [
             'nome'              => $nome,
             'primeiro_nome'     => explode(' ', trim((string) $nome))[0],
@@ -1049,10 +1309,15 @@ class EsteiraComunicacaoService
             'url_formulario'    => $esteira->formulario ? url('/f/' . $esteira->formulario->slug) : url('/'),
         ]);
 
-        if ($etapa->tipo_acao === 'criar_aluno_enviar_email' && $inscricao) {
+        if ($telefoneLimpo !== '') {
+            $contextoEnvio['celular']  = $telefoneLimpo;
+            $contextoEnvio['telefone'] = $telefoneLimpo;
+        }
+
+        if ($etapa->tipo_acao === 'criar_aluno_enviar_email' && $inscricao && !empty($inscricao->email)) {
             if (!$inscricao->student_id) {
                 $senhaPlana = Str::random(8);
-                $estudante = Student::firstOrCreate(
+                $estudante  = Student::firstOrCreate(
                     ['email' => $inscricao->email],
                     [
                         'name'                 => $inscricao->nome,
@@ -1064,10 +1329,10 @@ class EsteiraComunicacaoService
                 );
                 $inscricao->update(['student_id' => $estudante->id]);
                 $contextoEnvio['senha_provisoria'] = $senhaPlana;
-                $contextoEnvio['link_login'] = url('/login');
+                $contextoEnvio['link_login']       = url('/login');
             } else {
                 $contextoEnvio['senha_provisoria'] = '******** (Você já possui cadastro no sistema)';
-                $contextoEnvio['link_login'] = url('/login');
+                $contextoEnvio['link_login']       = url('/login');
             }
         }
 
@@ -1085,7 +1350,7 @@ class EsteiraComunicacaoService
 
         DispararAutomacaoJob::dispatch(
             $etapa->template,
-            $disparo->destinatario_email,
+            $emailValido,
             $inscricao,
             $contextoEnvio,
             $eventoGatilho,
@@ -1101,14 +1366,14 @@ class EsteiraComunicacaoService
      */
     public static function cancelarProximasEtapasDestinatario(int $esteiraId, string $email, ?int $entidadeId = null, ?string $nome = null, ?string $entidadeTipo = null): int
     {
-        $esteira = EsteiraComunicacao::with('etapas')->findOrFail($esteiraId);
-        $emailLimpo = strtolower(trim($email));
+        $esteira    = EsteiraComunicacao::with('etapas')->findOrFail($esteiraId);
+        $chaveLimpa = strtolower(trim($email));
         $bloqueados = 0;
 
         foreach ($esteira->etapas as $etapa) {
             $query = EsteiraDisparo::where('esteira_id', $esteira->id)
                 ->where('etapa_id', $etapa->id)
-                ->where('destinatario_email', $emailLimpo);
+                ->where('destinatario_email', $chaveLimpa);
 
             if ($entidadeId !== null) {
                 $query->where('entidade_id', $entidadeId);
@@ -1120,7 +1385,7 @@ class EsteiraComunicacaoService
                 EsteiraDisparo::create([
                     'esteira_id'         => $esteira->id,
                     'etapa_id'           => $etapa->id,
-                    'destinatario_email' => $emailLimpo,
+                    'destinatario_email' => $chaveLimpa,
                     'destinatario_nome'  => $nome,
                     'entidade_tipo'      => $entidadeTipo ?? 'manual',
                     'entidade_id'        => $entidadeId ?? 0,
