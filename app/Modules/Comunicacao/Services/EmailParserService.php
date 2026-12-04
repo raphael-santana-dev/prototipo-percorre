@@ -141,6 +141,7 @@ class EmailParserService
             '{{curso_resumo}}'    => 'Resumo descritivo do curso',
             '{{curso_aplicacao}}' => 'Aplicação / área de atuação do curso',
             '{{curso_status}}'    => 'Status do curso (Ativo/Inativo)',
+            '{{dica_curso}}'      => 'Dica do curso (campo adicional)',
             '{{modelo}}'          => 'Modelo de ensino (Presencial/EAD)',
             '{{turno}}'           => 'Nome do turno (Manhã, Tarde, Noite)',
             '{{turno_inicio}}'    => 'Horário de início das aulas do turno',
@@ -374,6 +375,7 @@ class EmailParserService
             'turma_vagas'     => 'ofertas_vagas.vagas (Vagas da Turma)',
             'turma_idade_min' => 'ofertas_vagas.idade_min (Idade Mínima)',
             'turma_idade_max' => 'ofertas_vagas.idade_max (Idade Máxima)',
+            'dica_curso'      => 'cursos.dica_curso (Dica do Curso)',
         ];
 
         $colunas['Unidade / Polo'] = [
@@ -742,6 +744,7 @@ class EmailParserService
             'curso_resumo'              => $cursoObj ? (string) ($cursoObj->resumo ?? '') : '',
             'curso_aplicacao'           => $cursoObj ? (string) ($cursoObj->aplicacao ?? '') : '',
             'curso_status'              => $cursoObj ? (string) ($cursoObj->status ?? '') : '',
+            'dica_curso'                 => $cursoObj ? (string) ($cursoObj->dica_curso ?? '') : '',
             'modelo'                    => (string) ($dinamicos['modelo'] ?? 'Presencial'),
             'turno'                     => $turnoObj ? (string) $turnoObj->nome : 'Turno não definido',
             'turno_inicio'              => $turnoInicio,
