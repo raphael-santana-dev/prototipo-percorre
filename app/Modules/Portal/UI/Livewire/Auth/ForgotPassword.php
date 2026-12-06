@@ -15,33 +15,37 @@ class ForgotPassword extends Component
     public string $status = '';
     public string $errorMessage = '';
 
-    public function enviarLink()
+    public function enviarLink(): void
     {
+        $this->email = trim($this->email);
+
         $this->validate([
-            'email' => 'required|email'
+            'email' => 'required|email',
         ]);
 
         $this->status = '';
         $this->errorMessage = '';
 
-        $email = $this->email;
+        $tentativasEmail = array_values(array_unique([
+            $this->email,
+            mb_strtolower($this->email, 'UTF-8'),
+        ]));
 
-        $response = Password::broker('users')->sendResetLink(['email' => $email]);
-        if ($response == Password::RESET_LINK_SENT) {
-            $this->status = trans($response);
-            return;
-        }
+        foreach ($tentativasEmail as $emailBusca) {
+            foreach (['users', 'students', 'company_users'] as $broker) {
+                $response = Password::broker($broker)->sendResetLink(['email' => $emailBusca]);
 
-        $response = Password::broker('students')->sendResetLink(['email' => $email]);
-        if ($response == Password::RESET_LINK_SENT) {
-            $this->status = trans($response);
-            return;
-        }
+                if ($response === Password::RESET_LINK_SENT) {
+                    $this->status = trans($response);
+                    return;
+                }
 
-        $response = Password::broker('company_users')->sendResetLink(['email' => $email]);
-        if ($response == Password::RESET_LINK_SENT) {
-            $this->status = trans($response);
-            return;
+                // Se o cadastro existe neste broker mas houve throttling ou outro erro, exibe o motivo real
+                if ($response !== Password::INVALID_USER) {
+                    $this->errorMessage = trans($response);
+                    return;
+                }
+            }
         }
 
         $this->errorMessage = 'Não encontramos nenhum cadastro com este e-mail em nossos sistemas.';
