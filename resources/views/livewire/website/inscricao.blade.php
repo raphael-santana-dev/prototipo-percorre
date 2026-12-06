@@ -159,34 +159,7 @@
                 @if($etapaAtual <= $totalEtapas)
                     
                     @php
-                        $totalExibido = $totalEtapas;
-                        
-                        if (!$temVagasDisponiveis && !empty($data_nascimento) && !empty($estado)) {
-                            $totalExibido = 1;
-                        } else {
-                            if ($cicloAtivoId) {
-                                $fasesFuturas = \App\Models\FormularioFase::where('ciclo_id', $cicloAtivoId)
-                                    ->where('data_liberacao', '>', now())
-                                    ->get();
-                                
-                                $paginasBloqueadas = [];
-                                foreach ($fasesFuturas as $fase) {
-                                    $paginas = is_string($fase->paginas) ? json_decode($fase->paginas, true) : $fase->paginas;
-                                    if (is_array($paginas)) {
-                                        $paginasBloqueadas = array_merge($paginasBloqueadas, $paginas);
-                                    }
-                                }
-                                
-                                if (!empty($paginasBloqueadas)) {
-                                    $primeiraBloqueada = min($paginasBloqueadas);
-                                    if ($primeiraBloqueada <= $totalEtapas && $primeiraBloqueada > 1) {
-                                        $totalExibido = $primeiraBloqueada - 1;
-                                    }
-                                }
-                            }
-                        }
-
-                        $totalExibido = max(1, max($etapaAtual, $totalExibido));
+                        $totalExibido = $this->totalEtapasVisiveis;
                     @endphp
 
                     <div class="mb-8 progresso-container flex flex-col items-center sm:items-start">
@@ -210,8 +183,15 @@
                                 <div>
                                     <p class="text-sm font-extrabold mb-1">Acesso Temporariamente Restrito</p>
                                     <p class="font-medium leading-relaxed">
-                                        Esta fase <strong>({{ $this->bloqueioFaseAtual->nome }})</strong> 
-                                        somente será liberada em <strong>{{ \Carbon\Carbon::parse($this->bloqueioFaseAtual->data_liberacao)->format('d/m/Y \à\s H:i') }}</strong>. 
+                                        @if(($this->bloqueioFaseAtual['tipo'] ?? '') === 'futura')
+                                            Esta fase <strong>({{ $this->bloqueioFaseAtual['nome'] }})</strong>
+                                            somente será liberada em <strong>{{ $this->bloqueioFaseAtual['data_liberacao'] }}</strong>.
+                                        @elseif(($this->bloqueioFaseAtual['tipo'] ?? '') === 'encerrada')
+                                            O prazo da fase <strong>({{ $this->bloqueioFaseAtual['nome'] }})</strong>
+                                            foi encerrado em <strong>{{ $this->bloqueioFaseAtual['data_encerramento'] }}</strong>.
+                                        @else
+                                            Esta página ainda não foi liberada nas configurações de fases deste ciclo.
+                                        @endif
                                         Os campos abaixo encontram-se em modo de visualização.
                                     </p>
                                 </div>
@@ -345,8 +325,15 @@
                                                 <span class="block font-extrabold">Etapa validada e guardada com segurança!</span>
                                             @endif
                                             <span>
-                                                A fase seguinte <strong>({{ $this->bloqueioFaseSeguinte->nome }})</strong> 
-                                                será liberada em <strong>{{ \Carbon\Carbon::parse($this->bloqueioFaseSeguinte->data_liberacao)->format('d/m/Y \à\s H:i') }}</strong>. 
+                                                @if(($this->bloqueioFaseSeguinte['tipo'] ?? '') === 'futura')
+                                                    A fase seguinte <strong>({{ $this->bloqueioFaseSeguinte['nome'] }})</strong>
+                                                    será liberada em <strong>{{ $this->bloqueioFaseSeguinte['data_liberacao'] }}</strong>.
+                                                @elseif(($this->bloqueioFaseSeguinte['tipo'] ?? '') === 'encerrada')
+                                                    O prazo da fase seguinte <strong>({{ $this->bloqueioFaseSeguinte['nome'] }})</strong>
+                                                    foi encerrado em <strong>{{ $this->bloqueioFaseSeguinte['data_encerramento'] }}</strong>.
+                                                @else
+                                                    As próximas páginas deste formulário ainda não foram liberadas.
+                                                @endif
                                                 Você poderá continuar de qualquer dispositivo (computador ou celular) informando seu CPF e Data de Nascimento ou através do link que enviaremos no seu e-mail/WhatsApp.
                                             </span>
                                         </div>
