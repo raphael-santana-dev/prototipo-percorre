@@ -7,10 +7,12 @@ use Livewire\Attributes\Layout;
 use Livewire\WithFileUploads;
 use Illuminate\Validation\Rule;
 use App\Models\Formulario;
+use App\Models\FormularioFase;
 use App\Models\RespostaFormulario;
 use App\Models\Curso;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\Turno\Domain\Models\Turno;
+use Carbon\Carbon;
 
 #[Layout('components.layouts.public')]
 class FormularioPublico extends Component
@@ -24,7 +26,7 @@ class FormularioPublico extends Component
     public $camposDinamicos = [];
     public $respostas = [];
     public array $uploads = [];
-    
+
     public array $unidadesDisponiveis = [];
     public array $cursosDisponiveis = [];
     public array $turnosDisponiveis = [];
@@ -37,7 +39,15 @@ class FormularioPublico extends Component
     public string $mensagemBloqueio = '';
     public string $iconeBloqueio = 'ph-lock-key';
     public bool $exibirBotaoLogin = false;
-    
+
+    // Controle de Fases Temporais (formulario_fases)
+    public bool $possuiFasesConfiguradas = false;
+    public array $paginasLiberadas = [];
+    public bool $aguardandoProximaFase = false;
+    public string $mensagemEsperaFase = '';
+    public ?string $proximaFaseNome = null;
+    public ?string $proximaFaseData = null;
+
     public bool $isPreview = false;
     public bool $isTeste = false;
     public bool $isEmbed = false;
@@ -69,6 +79,162 @@ class FormularioPublico extends Component
         return null;
     }
 
+    protected function deveAplicarRestricaoFases(): bool
+    {
+        return $this->possuiFasesConfiguradas
+            && !$this->isPreview
+            && !$this->isTeste
+            && !$this->isAssistido;
+    }
+
+    /**
+     * Carrega as fases configuradas para este formulário e calcula exatamente
+     * quais páginas estão liberadas no instante atual (whitelist).
+     */
+    protected function carregarEstadoFases(): array
+    {
+        $fases = FormularioFase::where('formulario_id', $this->formulario->id)
+            ->orderBy('data_liberacao', 'asc')
+            ->get();
+
+        if ($fases->isEmpty()) {
+            $this->possuiFasesConfiguradas = false;
+            $this->paginasLiberadas        = [];
+            $this->proximaFaseNome         = null;
+            $this->proximaFaseData         = null;
+
+            return [
+                'fases'             => $fases,
+                'fases_ativas'      => collect(),
+                'fases_futuras'     => collect(),
+                'paginas_liberadas' => [],
+            ];
+        }
+
+        $agora = now();
+        $this->possuiFasesConfiguradas = true;
+
+        $fasesAtivas  = collect();
+        $fasesFuturas = collect();
+        $paginas      = [];
+
+        foreach ($fases as $fase) {
+            $inicio = $fase->data_liberacao ? Carbon::parse($fase->data_liberacao) : null;
+            $fim    = $fase->data_encerramento ? Carbon::parse($fase->data_encerramento) : null;
+
+            if ($inicio && $agora->lt($inicio)) {
+                $fasesFuturas->push($fase);
+                continue;
+            }
+
+            if ($fim && $agora->gt($fim)) {
+                continue;
+            }
+
+            $fasesAtivas->push($fase);
+
+            $pagsFase = is_string($fase->paginas) ? json_decode($fase->paginas, true) : ($fase->paginas ?? []);
+            if (is_array($pagsFase)) {
+                foreach ($pagsFase as $p) {
+                    $pInt = (int) $p;
+                    if ($pInt >= 1 && $pInt <= $this->totalEtapas) {
+                        $paginas[] = $pInt;
+                    }
+                }
+            }
+        }
+
+        $paginas = array_values(array_unique($paginas));
+        sort($paginas);
+
+        $this->paginasLiberadas = $paginas;
+
+        $proximaFutura = $fasesFuturas->first();
+        $this->proximaFaseNome = $proximaFutura?->nome;
+        $this->proximaFaseData = $proximaFutura && $proximaFutura->data_liberacao
+            ? Carbon::parse($proximaFutura->data_liberacao)->format('d/m/Y \à\s H:i')
+            : null;
+
+        return [
+            'fases'             => $fases,
+            'fases_ativas'      => $fasesAtivas,
+            'fases_futuras'     => $fasesFuturas,
+            'paginas_liberadas' => $paginas,
+        ];
+    }
+
+    /**
+     * Retorna o número da próxima página liberada após $etapaReferencia (ou null se bloqueada/inexistente).
+     */
+    public function obterProximaPaginaLiberada(?int $etapaReferencia = null): ?int
+    {
+        $ref = $etapaReferencia ?? $this->etapaAtual;
+
+        if ($ref >= $this->totalEtapas) {
+            return null;
+        }
+
+        if (!$this->deveAplicarRestricaoFases()) {
+            return $ref + 1;
+        }
+
+        foreach ($this->paginasLiberadas as $p) {
+            if ($p > $ref) {
+                return $p;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Retorna o número da página anterior liberada antes de $etapaReferencia (ou null se não puder voltar).
+     */
+    public function obterPaginaAnteriorLiberada(?int $etapaReferencia = null): ?int
+    {
+        $ref = $etapaReferencia ?? $this->etapaAtual;
+
+        if ($ref <= 1) {
+            return null;
+        }
+
+        if (!$this->deveAplicarRestricaoFases()) {
+            return $ref - 1;
+        }
+
+        $anteriores = array_values(array_filter($this->paginasLiberadas, fn($p) => $p < $ref));
+        return !empty($anteriores) ? end($anteriores) : null;
+    }
+
+    /**
+     * Monta a mensagem amigável de retenção quando a página seguinte ainda não está liberada.
+     */
+    protected function montarMensagemEsperaProximaFase(int $etapaConcluida, array $estadoFases): string
+    {
+        $fasesFuturas = $estadoFases['fases_futuras'] ?? collect();
+        $proximaFaseAlvo = null;
+
+        foreach ($fasesFuturas as $ff) {
+            $pags = is_string($ff->paginas) ? json_decode($ff->paginas, true) : ($ff->paginas ?? []);
+            $pagsInt = is_array($pags) ? array_map('intval', $pags) : [];
+            if (!empty(array_filter($pagsInt, fn($p) => $p > $etapaConcluida))) {
+                $proximaFaseAlvo = $ff;
+                break;
+            }
+        }
+
+        if (!$proximaFaseAlvo) {
+            $proximaFaseAlvo = $fasesFuturas->first();
+        }
+
+        if ($proximaFaseAlvo && $proximaFaseAlvo->data_liberacao) {
+            $dataFmt = Carbon::parse($proximaFaseAlvo->data_liberacao)->format('d/m/Y \à\s H:i');
+            return "As suas respostas desta fase foram salvas com sucesso! A próxima fase (\"{$proximaFaseAlvo->nome}\") será liberada em {$dataFmt}.";
+        }
+
+        return 'As suas respostas desta fase foram salvas com sucesso! As próximas páginas do formulário ainda não foram liberadas.';
+    }
+
     public function mount($slug)
     {
         $querPreview = filter_var(request()->query('preview', false), FILTER_VALIDATE_BOOLEAN);
@@ -78,8 +244,8 @@ class FormularioPublico extends Component
         $this->isAssistido = filter_var(request()->query('assistido', false), FILTER_VALIDATE_BOOLEAN);
 
         $temPermissaoTeste = auth('web')->check() && (
-            auth('web')->user()->hasAnyRole(['dev', 'admin']) || 
-            auth('web')->user()->can('formulario.testar') || 
+            auth('web')->user()->hasAnyRole(['dev', 'admin']) ||
+            auth('web')->user()->can('formulario.testar') ||
             auth('web')->user()->can('formulario.criar') ||
             auth('web')->user()->can('inscricao.criar')
         );
@@ -88,14 +254,14 @@ class FormularioPublico extends Component
             abort(403, 'Acesso restrito: Você não possui permissão para testar formulários em modo Sandbox.');
         }
 
-        $query = Formulario::with(['campos' => function($query) {
+        $query = Formulario::with(['campos' => function ($query) {
             $query->orderBy('etapa', 'asc')->orderBy('ordem', 'asc');
         }])->where('slug', $slug);
 
         if (!$querPreview && !$querTeste && !$this->isAssistido) {
             $query->where('status', true);
         }
-        
+
         $this->formulario = $query->firstOrFail();
 
         $isRascunhoReal = (bool) ($this->formulario->is_rascunho ?? false) && !$this->formulario->status;
@@ -111,7 +277,7 @@ class FormularioPublico extends Component
         $this->isTeste   = $querTeste;
 
         $this->camposDinamicos = $this->formulario->campos;
-        
+
         $cfg = $this->camposDinamicos->firstWhere('name', '_form_config');
         if ($cfg && $cfg->configuracoes) {
             $this->formSettings = is_string($cfg->configuracoes) ? json_decode($cfg->configuracoes, true) : $cfg->configuracoes;
@@ -119,7 +285,7 @@ class FormularioPublico extends Component
 
         if (!$this->isPreview && !$this->isTeste && !$this->isAssistido) {
             $agora = now();
-            
+
             if ($this->formulario->data_inicio && $agora->lt($this->formulario->data_inicio)) {
                 $this->bloquearAcesso('Este formulário estará disponível a partir de ' . $this->formulario->data_inicio->format('d/m/Y \à\s H:i') . '.', 'ph-calendar-plus');
                 return;
@@ -147,10 +313,10 @@ class FormularioPublico extends Component
                     $users = is_array($this->formulario->users_permitidos) ? $this->formulario->users_permitidos : [];
 
                     if (!empty($roles) && $user->hasAnyRole($roles)) $liberado = true;
-                    if (!empty($users) && in_array((string)$user->id, $users)) $liberado = true;
-                    
+                    if (!empty($users) && in_array((string) $user->id, $users)) $liberado = true;
+
                     if (empty($roles) && empty($users) && !$this->formulario->apenas_estudantes) {
-                        $liberado = true; 
+                        $liberado = true;
                     }
                 }
             }
@@ -162,19 +328,19 @@ class FormularioPublico extends Component
                     $matriculas = $student->matriculas;
 
                     $unidades = is_array($this->formulario->unidades_permitidas) ? $this->formulario->unidades_permitidas : [];
-                    $cursos = is_array($this->formulario->cursos_permitidos) ? $this->formulario->cursos_permitidos : [];
-                    $turnos = $this->formulario->turnos_permitidas ? $this->formulario->turnos_permitidas : [];
+                    $cursos   = is_array($this->formulario->cursos_permitidos) ? $this->formulario->cursos_permitidos : [];
+                    $turnos   = $this->formulario->turnos_permitidas ? $this->formulario->turnos_permitidas : [];
 
                     if (empty($unidades) && empty($cursos) && empty($turnos)) {
                         $liberado = true;
                     } else {
-                        $unidadesAluno = $matriculas->pluck('unidade_id')->map(fn($v) => (string)$v)->toArray();
-                        $cursosAluno = $matriculas->pluck('curso_id')->map(fn($v) => (string)$v)->toArray();
-                        $turnosAluno = $matriculas->pluck('turno_id')->map(fn($v) => (string)$v)->toArray();
+                        $unidadesAluno = $matriculas->pluck('unidade_id')->map(fn($v) => (string) $v)->toArray();
+                        $cursosAluno   = $matriculas->pluck('curso_id')->map(fn($v) => (string) $v)->toArray();
+                        $turnosAluno   = $matriculas->pluck('turno_id')->map(fn($v) => (string) $v)->toArray();
 
                         $passouUnidade = empty($unidades) || !empty(array_intersect($unidades, $unidadesAluno));
-                        $passouCurso = empty($cursos) || !empty(array_intersect($cursos, $cursosAluno));
-                        $passouTurno = empty($turnos) || !empty(array_intersect($turnos, $turnosAluno));
+                        $passouCurso   = empty($cursos) || !empty(array_intersect($cursos, $cursosAluno));
+                        $passouTurno   = empty($turnos) || !empty(array_intersect($turnos, $turnosAluno));
 
                         if ($passouUnidade && $passouCurso && $passouTurno) {
                             $liberado = true;
@@ -190,16 +356,36 @@ class FormularioPublico extends Component
         }
 
         $this->totalEtapas = max(1, $this->camposDinamicos->where('tipo', '!=', 'config')->max('etapa') ?? 1);
+
+        // Avalia fases temporais configuradas para este formulário
+        $estadoFases = $this->carregarEstadoFases();
+        if ($this->deveAplicarRestricaoFases()) {
+            if (empty($this->paginasLiberadas)) {
+                $proxFutura = $estadoFases['fases_futuras']->first();
+                if ($proxFutura && $proxFutura->data_liberacao) {
+                    $this->bloquearAcesso(
+                        'A fase "' . $proxFutura->nome . '" estará disponível a partir de ' . Carbon::parse($proxFutura->data_liberacao)->format('d/m/Y \à\s H:i') . '.',
+                        'ph-calendar-plus'
+                    );
+                } else {
+                    $this->bloquearAcesso('Todas as fases configuradas para este formulário já foram encerradas.', 'ph-clock-countdown');
+                }
+                return;
+            }
+
+            $this->etapaAtual = $this->paginasLiberadas[0];
+        }
+
         $this->carregarOpcoesSistemaInicial();
-        
+
         if ($this->formulario->exigir_email) {
             $emailAutofill = '';
             if (auth('web')->check()) $emailAutofill = auth('web')->user()->email;
             elseif (auth('student')->check()) $emailAutofill = auth('student')->user()->email;
-            
+
             $this->respostas['_email_coletado'] = $emailAutofill;
         }
-        
+
         foreach ($this->camposDinamicos->whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link']) as $campo) {
             if (!isset($this->respostas[$campo->name])) {
                 $cfgCampo = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
@@ -219,23 +405,85 @@ class FormularioPublico extends Component
                     ->first();
                 if ($respBanco) {
                     $this->veioPorLinkRetomada = true;
-                    $this->respostaId = $respBanco->id;
-                    $this->resumeToken = $this->gerarResumeTokenSeguro($respBanco->id);
-                    $this->etapaAtual = min($this->totalEtapas, max(1, (int) ($respBanco->etapa_parada ?? 1)));
+                    $this->respostaId          = $respBanco->id;
+                    $this->resumeToken         = $this->gerarResumeTokenSeguro($respBanco->id);
+
                     $salvas = is_string($respBanco->respostas) ? json_decode($respBanco->respostas, true) : ($respBanco->respostas ?? []);
                     if (is_array($salvas)) {
                         foreach ($salvas as $k => $v) {
                             if ($v !== '' && $v !== null) $this->respostas[$k] = $v;
                         }
                     }
+
+                    $etapaSalva = min($this->totalEtapas, max(1, (int) ($respBanco->etapa_parada ?? 1)));
+
+                    if ($this->deveAplicarRestricaoFases()) {
+                        $estavaRetido = !empty($salvas['_aguardando_proxima_fase']);
+                        $proximaLiberada = $this->obterProximaPaginaLiberada($etapaSalva);
+
+                        if ($estavaRetido && $proximaLiberada !== null) {
+                            // A próxima fase já foi liberada: avança automaticamente para ela
+                            $this->etapaAtual = $proximaLiberada;
+                            unset($this->respostas['_aguardando_proxima_fase']);
+                        } elseif (in_array($etapaSalva, $this->paginasLiberadas, true)) {
+                            $this->etapaAtual = $etapaSalva;
+                            if ($estavaRetido) {
+                                $this->aguardandoProximaFase = true;
+                                $this->mensagemEsperaFase    = $this->montarMensagemEsperaProximaFase($etapaSalva, $estadoFases);
+                            }
+                        } else {
+                            // Etapa salva pertence a uma fase encerrada: avança para a primeira página liberada posterior
+                            $proximaAberta = collect($this->paginasLiberadas)->first(fn($p) => $p > $etapaSalva);
+                            if ($proximaAberta) {
+                                $this->etapaAtual = (int) $proximaAberta;
+                                unset($this->respostas['_aguardando_proxima_fase']);
+                            } else {
+                                $this->etapaAtual            = $this->paginasLiberadas[0];
+                                $this->aguardandoProximaFase = true;
+                                $this->mensagemEsperaFase    = $this->montarMensagemEsperaProximaFase($etapaSalva, $estadoFases);
+                            }
+                        }
+                    } else {
+                        $this->etapaAtual = $etapaSalva;
+                    }
                 }
             }
         }
     }
 
+    public function updatedEtapaAtual($valor): void
+    {
+        if (!$this->deveAplicarRestricaoFases()) {
+            return;
+        }
+
+        $this->carregarEstadoFases();
+        if (!in_array((int) $valor, $this->paginasLiberadas, true)) {
+            $this->etapaAtual = $this->paginasLiberadas[0] ?? 1;
+        }
+    }
+
+    public function voltarEtapa(): void
+    {
+        $anterior = $this->obterPaginaAnteriorLiberada();
+        if ($anterior !== null) {
+            $this->aguardandoProximaFase = false;
+            $this->etapaAtual            = $anterior;
+        }
+    }
+
+    public function revisarFaseAtual(): void
+    {
+        $this->carregarEstadoFases();
+        if (!$this->deveAplicarRestricaoFases() || in_array($this->etapaAtual, $this->paginasLiberadas, true)) {
+            $this->aguardandoProximaFase = false;
+            unset($this->respostas['_aguardando_proxima_fase']);
+        }
+    }
+
     public function restaurarRascunhoLocal(array $dados)
     {
-        if (request()->query('preview') || $this->bloqueado || $this->finalizado) {
+        if (request()->query('preview') || $this->bloqueado || $this->finalizado || $this->aguardandoProximaFase) {
             return;
         }
 
@@ -250,7 +498,7 @@ class FormularioPublico extends Component
                 ->first();
 
             if ($respBanco) {
-                $this->respostaId = $respBanco->id;
+                $this->respostaId  = $respBanco->id;
                 $this->resumeToken = $this->gerarResumeTokenSeguro($respBanco->id);
             }
         }
@@ -264,7 +512,19 @@ class FormularioPublico extends Component
         }
 
         if (!empty($dados['etapaAtual']) && is_numeric($dados['etapaAtual']) && $dados['etapaAtual'] <= $this->totalEtapas) {
-            $this->etapaAtual = (int) $dados['etapaAtual'];
+            $etapaLocal = (int) $dados['etapaAtual'];
+
+            if ($this->deveAplicarRestricaoFases()) {
+                $this->carregarEstadoFases();
+                if (in_array($etapaLocal, $this->paginasLiberadas, true)) {
+                    $this->etapaAtual = $etapaLocal;
+                } else {
+                    $proxima = collect($this->paginasLiberadas)->first(fn($p) => $p >= $etapaLocal);
+                    $this->etapaAtual = $proxima ? (int) $proxima : ($this->paginasLiberadas[0] ?? 1);
+                }
+            } else {
+                $this->etapaAtual = $etapaLocal;
+            }
         }
 
         $unidadeSelecionadaForm = null;
@@ -291,7 +551,7 @@ class FormularioPublico extends Component
 
     public function salvarRascunhoSilencioso()
     {
-        if ($this->isPreview || $this->isTeste || $this->bloqueado || $this->finalizado) {
+        if ($this->isPreview || $this->isTeste || $this->bloqueado || $this->finalizado || $this->aguardandoProximaFase) {
             return;
         }
 
@@ -307,21 +567,21 @@ class FormularioPublico extends Component
             ['id' => $this->respostaId],
             [
                 'formulario_id' => $this->formulario->id,
-                'user_id' => auth('web')->id() ?? auth('student')->id() ?? null,
-                'respostas' => $this->respostas,
-                'etapa_parada' => $this->etapaAtual,
+                'user_id'       => auth('web')->id() ?? auth('student')->id() ?? null,
+                'respostas'     => $this->respostas,
+                'etapa_parada'  => $this->etapaAtual,
             ]
         );
 
-        $this->respostaId = $registro->id;
+        $this->respostaId  = $registro->id;
         $this->resumeToken = $this->gerarResumeTokenSeguro($registro->id);
     }
 
     private function bloquearAcesso(string $mensagem, string $icone, bool $exibeBotaoLogin = false)
     {
-        $this->bloqueado = true;
+        $this->bloqueado        = true;
         $this->mensagemBloqueio = $mensagem;
-        $this->iconeBloqueio = $icone;
+        $this->iconeBloqueio    = $icone;
         $this->exibirBotaoLogin = $exibeBotaoLogin;
     }
 
@@ -333,13 +593,11 @@ class FormularioPublico extends Component
 
             if ($campo->subtipo === 'unidade') {
                 $this->unidadesDisponiveis = Unidade::whereIn('status', ['Ativa', 'ativa', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray();
-            } 
-            elseif ($campo->subtipo === 'curso') {
+            } elseif ($campo->subtipo === 'curso') {
                 if (!$aplicarRegras) {
                     $this->cursosDisponiveis = Curso::whereIn('status', ['Ativo', 'ativo', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray();
                 }
-            } 
-            elseif ($campo->subtipo === 'turno') {
+            } elseif ($campo->subtipo === 'turno') {
                 if (!$aplicarRegras) {
                     if (class_exists(Turno::class)) {
                         $this->turnosDisponiveis = Turno::whereIn('status', ['Ativo', 'ativo', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray();
@@ -360,7 +618,6 @@ class FormularioPublico extends Component
         }
 
         foreach ($this->camposDinamicos->where('etapa', $etapa)->whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link']) as $campo) {
-            
             if (!$this->campoEstaVisivel($campo)) {
                 continue;
             }
@@ -373,8 +630,8 @@ class FormularioPublico extends Component
             }
 
             if ($campo->tipo === 'matriz') {
-                $cfg = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
-                $linhas = $cfg['linhas'] ?? [];
+                $cfg       = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
+                $linhas    = $cfg['linhas'] ?? [];
                 $qtdLinhas = count($linhas);
 
                 if ($campo->obrigatorio && $qtdLinhas > 0) {
@@ -399,10 +656,10 @@ class FormularioPublico extends Component
             }
 
             if ($campo->tipo === 'file') {
-                $cfg = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
+                $cfg             = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
                 $aceitaMultiplos = !empty($cfg['aceita_multiplos']);
-                $maxKb = ((int)($cfg['max_size_mb'] ?? 10)) * 1024;
-                $exts = !empty($cfg['extensoes_permitidas']) ? str_replace(' ', '', $cfg['extensoes_permitidas']) : null;
+                $maxKb           = ((int) ($cfg['max_size_mb'] ?? 10)) * 1024;
+                $exts            = !empty($cfg['extensoes_permitidas']) ? str_replace(' ', '', $cfg['extensoes_permitidas']) : null;
 
                 $baseRule = ['file', "max:{$maxKb}"];
                 if ($exts) {
@@ -431,7 +688,7 @@ class FormularioPublico extends Component
 
             if ($campo->tipo === 'social') {
                 $cfgSocial = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
-                $redes = $cfgSocial['redes_permitidas'] ?? [];
+                $redes     = $cfgSocial['redes_permitidas'] ?? [];
                 if ($campo->obrigatorio && !empty($redes)) {
                     $regras['respostas.' . $campo->name] = [
                         'required',
@@ -502,19 +759,19 @@ class FormularioPublico extends Component
 
             if ($campo->subtipo === 'number') $ruleStr[] = 'numeric';
             if ($campo->subtipo === 'date') $ruleStr[] = 'date';
-            if ($campo->tamanho_min !== null) $ruleStr[] = 'min:'.$campo->tamanho_min;
-            if ($campo->tamanho_max !== null) $ruleStr[] = 'max:'.$campo->tamanho_max;
+            if ($campo->tamanho_min !== null) $ruleStr[] = 'min:' . $campo->tamanho_min;
+            if ($campo->tamanho_max !== null) $ruleStr[] = 'max:' . $campo->tamanho_max;
 
             if (!empty($campo->regras_validacao)) {
                 $regrasPersonalizadas = explode('|', $campo->regras_validacao);
                 $ruleStr = array_merge($ruleStr, $regrasPersonalizadas);
             }
-            
+
             if (!empty($ruleStr)) {
                 $regras['respostas.' . $campo->name] = $ruleStr;
             }
         }
-        
+
         return $regras;
     }
 
@@ -579,11 +836,10 @@ class FormularioPublico extends Component
                         if ($cursoField) $this->respostas[$cursoField->name] = '';
                         $turnoField = $this->camposDinamicos->where('tipo', 'system')->firstWhere('subtipo', 'turno');
                         if ($turnoField) $this->respostas[$turnoField->name] = '';
-                    } 
-                    elseif ($campoAlterado->subtipo === 'curso') {
+                    } elseif ($campoAlterado->subtipo === 'curso') {
                         $this->turnosDisponiveis = [];
                         if ($valorId) {
-                            $parentUniKey = $cfg['combo_parent_unidade'] ?? null;
+                            $parentUniKey  = $cfg['combo_parent_unidade'] ?? null;
                             $uniIdContexto = ($parentUniKey && !empty($this->respostas[$parentUniKey]))
                                 ? (int) $this->respostas[$parentUniKey]
                                 : null;
@@ -678,10 +934,41 @@ class FormularioPublico extends Component
             }
         }
 
+        // Reavalia fases em tempo real antes de avançar
+        $estadoFases = $this->carregarEstadoFases();
+
         if ($this->etapaAtual < $this->totalEtapas) {
-            $this->etapaAtual++;
+            $proximaPagina = $this->obterProximaPaginaLiberada($this->etapaAtual);
+
+            if ($this->deveAplicarRestricaoFases() && $proximaPagina === null) {
+                // Próxima página ainda não foi liberada por nenhuma fase ativa: salva e retém o respondente
+                $this->respostas['_aguardando_proxima_fase'] = true;
+
+                if (!$this->isTeste) {
+                    $registro = RespostaFormulario::updateOrCreate(
+                        ['id' => $this->respostaId],
+                        [
+                            'formulario_id' => $this->formulario->id,
+                            'user_id'       => auth('web')->id() ?? auth('student')->id() ?? null,
+                            'respostas'     => $this->respostas,
+                            'etapa_parada'  => $this->etapaAtual,
+                        ]
+                    );
+                    $this->respostaId  = $registro->id;
+                    $this->resumeToken = $this->gerarResumeTokenSeguro($registro->id);
+                }
+
+                $this->mensagemEsperaFase    = $this->montarMensagemEsperaProximaFase($this->etapaAtual, $estadoFases);
+                $this->aguardandoProximaFase = true;
+                return;
+            }
+
+            unset($this->respostas['_aguardando_proxima_fase']);
+            $this->etapaAtual = $proximaPagina ?? ($this->etapaAtual + 1);
             $this->salvarRascunhoSilencioso();
         } else {
+            unset($this->respostas['_aguardando_proxima_fase']);
+
             if (!$this->isTeste) {
                 $registro = RespostaFormulario::updateOrCreate(
                     ['id' => $this->respostaId],
@@ -692,7 +979,8 @@ class FormularioPublico extends Component
                         'etapa_parada'  => $this->etapaAtual
                     ]
                 );
-                $this->respostaId = $registro->id;
+                $this->respostaId  = $registro->id;
+                $this->resumeToken = $this->gerarResumeTokenSeguro($registro->id);
             }
             $this->finalizado = true;
             $this->dispatch('limpar-storage-formulario');

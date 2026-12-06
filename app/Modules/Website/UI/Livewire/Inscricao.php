@@ -366,44 +366,169 @@ class Inscricao extends Component
         }
     }
 
-    #[Computed]
-    public function bloqueioFaseAtual()
+    protected function estadoFasesCiclo(): array
     {
-        if ($this->isPreview || !$this->cicloAtivoId || $this->etapaAtual === 1) {
-            return null;
+        if (!$this->cicloAtivoId) {
+            return [
+                'possui_fases'      => false,
+                'paginas_liberadas' => range(1, max(1, $this->totalEtapas)),
+                'fases_ativas'      => collect(),
+                'fases_futuras'     => collect(),
+                'fases_encerradas'  => collect(),
+            ];
         }
-        $fasesFuturas = \App\Models\FormularioFase::where('ciclo_id', $this->cicloAtivoId)
-            ->where('data_liberacao', '>', now())
+
+        $fases = \App\Models\FormularioFase::where('ciclo_id', $this->cicloAtivoId)
+            ->orderBy('data_liberacao', 'asc')
             ->get();
 
-        foreach ($fasesFuturas as $fase) {
-            $paginas = is_string($fase->paginas) ? json_decode($fase->paginas, true) : $fase->paginas;
-            if (is_array($paginas) && in_array($this->etapaAtual, $paginas)) {
-                return $fase;
+        if ($fases->isEmpty()) {
+            return [
+                'possui_fases'      => false,
+                'paginas_liberadas' => range(1, max(1, $this->totalEtapas)),
+                'fases_ativas'      => collect(),
+                'fases_futuras'     => collect(),
+                'fases_encerradas'  => collect(),
+            ];
+        }
+
+        $agora            = now();
+        $fasesAtivas      = collect();
+        $fasesFuturas     = collect();
+        $fasesEncerradas  = collect();
+        $paginasLiberadas = [];
+
+        foreach ($fases as $fase) {
+            $inicio = $fase->data_liberacao ? Carbon::parse($fase->data_liberacao) : null;
+            $fim    = $fase->data_encerramento ? Carbon::parse($fase->data_encerramento) : null;
+
+            if ($inicio && $agora->lt($inicio)) {
+                $fasesFuturas->push($fase);
+                continue;
+            }
+
+            if ($fim && $agora->gt($fim)) {
+                $fasesEncerradas->push($fase);
+                continue;
+            }
+
+            $fasesAtivas->push($fase);
+
+            $pags = is_string($fase->paginas) ? json_decode($fase->paginas, true) : ($fase->paginas ?? []);
+            if (is_array($pags)) {
+                foreach ($pags as $p) {
+                    $pInt = (int) $p;
+                    if ($pInt >= 1 && $pInt <= $this->totalEtapas) {
+                        $paginasLiberadas[] = $pInt;
+                    }
+                }
             }
         }
-        return null;
+
+        $paginasLiberadas = array_values(array_unique($paginasLiberadas));
+        sort($paginasLiberadas);
+
+        return [
+            'possui_fases'      => true,
+            'paginas_liberadas' => $paginasLiberadas,
+            'fases_ativas'      => $fasesAtivas,
+            'fases_futuras'     => $fasesFuturas,
+            'fases_encerradas'  => $fasesEncerradas,
+        ];
+    }
+
+    protected function obterMotivoBloqueioEtapa(int $numeroEtapa): ?array
+    {
+        if ($this->isPreview || $this->isAssistido || !$this->cicloAtivoId) {
+            return null;
+        }
+
+        $estado = $this->estadoFasesCiclo();
+        if (!$estado['possui_fases']) {
+            return null;
+        }
+
+        if (in_array($numeroEtapa, $estado['paginas_liberadas'], true)) {
+            return null;
+        }
+
+        foreach ($estado['fases_futuras'] as $fase) {
+            $pags = is_string($fase->paginas) ? json_decode($fase->paginas, true) : ($fase->paginas ?? []);
+            if (is_array($pags) && in_array($numeroEtapa, array_map('intval', $pags), true)) {
+                return [
+                    'tipo'           => 'futura',
+                    'nome'           => $fase->nome,
+                    'data_liberacao' => $fase->data_liberacao ? Carbon::parse($fase->data_liberacao)->format('d/m/Y \à\s H:i') : null,
+                ];
+            }
+        }
+
+        foreach ($estado['fases_encerradas'] as $fase) {
+            $pags = is_string($fase->paginas) ? json_decode($fase->paginas, true) : ($fase->paginas ?? []);
+            if (is_array($pags) && in_array($numeroEtapa, array_map('intval', $pags), true)) {
+                return [
+                    'tipo'              => 'encerrada',
+                    'nome'              => $fase->nome,
+                    'data_encerramento' => $fase->data_encerramento ? Carbon::parse($fase->data_encerramento)->format('d/m/Y \à\s H:i') : null,
+                ];
+            }
+        }
+
+        return [
+            'tipo'           => 'nao_liberada',
+            'nome'           => 'Próxima Fase',
+            'data_liberacao' => null,
+        ];
     }
 
     #[Computed]
-    public function bloqueioFaseSeguinte()
+    public function bloqueioFaseAtual(): ?array
     {
-        if ($this->isPreview || !$this->cicloAtivoId || $this->etapaAtual >= $this->totalEtapas) {
+        return $this->obterMotivoBloqueioEtapa($this->etapaAtual);
+    }
+
+    #[Computed]
+    public function bloqueioFaseSeguinte(): ?array
+    {
+        if ($this->etapaAtual >= $this->totalEtapas) {
             return null;
         }
-        
-        $proximaEtapa = $this->etapaAtual + 1;
-        $fasesFuturas = \App\Models\FormularioFase::where('ciclo_id', $this->cicloAtivoId)
-            ->where('data_liberacao', '>', now())
-            ->get();
 
-        foreach ($fasesFuturas as $fase) {
-            $paginas = is_string($fase->paginas) ? json_decode($fase->paginas, true) : $fase->paginas;
-            if (is_array($paginas) && in_array($proximaEtapa, $paginas)) {
-                return $fase;
-            }
+        return $this->obterMotivoBloqueioEtapa($this->etapaAtual + 1);
+    }
+
+    #[Computed]
+    public function totalEtapasVisiveis(): int
+    {
+        if (!$this->temVagasDisponiveis && !empty($this->data_nascimento) && !empty($this->estado)) {
+            return 1;
         }
-        return null;
+
+        if ($this->isPreview || $this->isAssistido || !$this->cicloAtivoId) {
+            return max(1, $this->totalEtapas);
+        }
+
+        $estado = $this->estadoFasesCiclo();
+        if (!$estado['possui_fases']) {
+            return max(1, $this->totalEtapas);
+        }
+
+        $maxLiberada = !empty($estado['paginas_liberadas']) ? max($estado['paginas_liberadas']) : 1;
+
+        return max(1, max($this->etapaAtual, $maxLiberada));
+    }
+
+    public function updatedEtapaAtual($valor): void
+    {
+        $etapaInt = (int) $valor;
+        if ($this->isPreview || $this->isAssistido || in_array($etapaInt, [99, 100], true)) {
+            return;
+        }
+
+        if ($this->etapaEstaBloqueadaPorFase($etapaInt)) {
+            $estado = $this->estadoFasesCiclo();
+            $this->etapaAtual = $estado['paginas_liberadas'][0] ?? 1;
+        }
     }
 
     public function restaurarRascunhoLocal(array $dados)
@@ -492,22 +617,7 @@ class Inscricao extends Component
 
     protected function etapaEstaBloqueadaPorFase(int $numeroEtapa): bool
     {
-        if ($this->isPreview || !$this->cicloAtivoId || $numeroEtapa <= 1) {
-            return false;
-        }
-
-        $fasesFuturas = \App\Models\FormularioFase::where('ciclo_id', $this->cicloAtivoId)
-            ->where('data_liberacao', '>', now())
-            ->get();
-
-        foreach ($fasesFuturas as $fase) {
-            $paginas = is_string($fase->paginas) ? json_decode($fase->paginas, true) : $fase->paginas;
-            if (is_array($paginas) && in_array($numeroEtapa, array_map('intval', $paginas), true)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->obterMotivoBloqueioEtapa($numeroEtapa) !== null;
     }
 
     public function salvarRascunhoSilencioso()
@@ -621,6 +731,9 @@ class Inscricao extends Component
 
         $etapaBanco = (int) ($inscricaoRetomada->etapa_atual ?? 1);
         if (!in_array($etapaBanco, [99, 100], true)) {
+            if ($this->etapaEstaBloqueadaPorFase($etapaBanco)) {
+                $this->faseAtualConcluidaAguardando = true;
+            }
             while ($etapaBanco > 1 && $this->etapaEstaBloqueadaPorFase($etapaBanco)) {
                 $etapaBanco--;
             }
@@ -1012,11 +1125,23 @@ class Inscricao extends Component
             return;
         }
 
+        if ($this->bloqueioFaseAtual) {
+            $this->dispatch('erro', msg: 'Esta fase encontra-se indisponível para preenchimento no momento.');
+            return;
+        }
+
         if ($this->bloqueioFaseSeguinte) {
             $this->salvarRascunhoSilencioso();
-            $dataLiberacaoFmt = \Carbon\Carbon::parse($this->bloqueioFaseSeguinte->data_liberacao)->format('d/m/Y \à\s H:i');
-            $this->dispatch('erro', msg: "A próxima fase ({$this->bloqueioFaseSeguinte->nome}) só será liberada em {$dataLiberacaoFmt}. O seu progresso até aqui está guardado!");
-            return; 
+            $bloqueio = $this->bloqueioFaseSeguinte;
+
+            $msgBloqueio = match ($bloqueio['tipo'] ?? 'nao_liberada') {
+                'futura'    => "A próxima fase ({$bloqueio['nome']}) só será liberada em {$bloqueio['data_liberacao']}. O seu progresso até aqui está guardado!",
+                'encerrada' => "O prazo da fase seguinte ({$bloqueio['nome']}) já foi encerrado. O seu progresso até aqui está guardado.",
+                default     => 'As próximas etapas deste formulário ainda não foram liberadas. O seu progresso até aqui está guardado!',
+            };
+
+            $this->dispatch('erro', msg: $msgBloqueio);
+            return;
         }
 
         $this->limparRespostasCondicionaisInativas();
@@ -1129,6 +1254,11 @@ class Inscricao extends Component
     public function concluirFaseAtualEAguardar(): void
     {
         if ($this->isPreview) return;
+
+        if ($this->bloqueioFaseAtual) {
+            $this->dispatch('erro', msg: 'Esta fase encontra-se indisponível para preenchimento no momento.');
+            return;
+        }
 
         $this->limparRespostasCondicionaisInativas();
         $regrasFinais = array_merge($this->rules(), $this->regrasPorEtapa($this->etapaAtual));
