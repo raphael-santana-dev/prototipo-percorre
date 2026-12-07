@@ -88,7 +88,7 @@ class FormManager extends Component
         ]);
 
         dispatch(new \App\Jobs\ExportarRespostasFormularioJob($tracking->id, $id, []))->afterResponse();
-
+        $this->dispatch('tarefa-iniciada');
         $this->dispatch('sucesso', msg: 'Exportação enviada para o plano de fundo! Acompanhe no Gerenciador (I/O).');
     }
 

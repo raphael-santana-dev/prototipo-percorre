@@ -141,6 +141,7 @@ class FormSpreadsheet extends Component
         ];
 
         dispatch(new \App\Jobs\ExportarRespostasFormularioJob($tracking->id, $this->formulario->id, $filtrosAtuais))->afterResponse();
+        $this->dispatch('tarefa-iniciada');
 
         $this->dispatch('sucesso', msg: 'Exportação processada em background. Acompanhe a aba de Integrações (I/O).');
     }

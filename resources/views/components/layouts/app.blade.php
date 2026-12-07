@@ -366,7 +366,9 @@
                                     <i class="text-lg ph ph-sidebar-simple" x-show="layoutMode === 'left'" x-cloak></i>
                                 </button>
                                 
-                                @livewire(\App\Modules\SystemTasks\UI\Livewire\SystemTaskProgress::class)
+                                @if(feature('tarefas.acessar') && (auth()->user()->hasRole('dev') || auth()->user()->can('tarefas.acessar')))
+                                    @livewire(\App\Modules\SystemTasks\UI\Livewire\SystemTaskProgress::class)
+                                @endif
 
                                 @if(feature('portal.noticias'))
                                     @livewire(\App\Modules\Admin\UI\Livewire\NotificationBadge::class)

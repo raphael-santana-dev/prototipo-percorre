@@ -78,7 +78,7 @@
 
     </x-page-header>
 
-    <div wire:poll.5s>
+    <div @if($temAtivas) wire:poll.5s @endif>
         <x-table 
             :headers="$this->headers" 
             :registros="$registros"
@@ -530,7 +530,7 @@
     @endif
 
     @if($modalMonitoramentoAberto)
-        <div class="fixed inset-0 z-[90] overflow-y-auto" wire:poll.1s="monitorarProgresso">
+        <div class="fixed inset-0 z-[90] overflow-y-auto" wire:poll.2s="monitorarProgresso">
             <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
                 <div class="fixed inset-0 transition-opacity bg-gray-900/90 backdrop-blur-md"></div>
                 <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>

@@ -1,4 +1,4 @@
-<div wire:poll.3s class="relative flex items-center">
+<div @if($temAtivas) wire:poll.3s @endif class="relative flex items-center">
     
     @if($totalAtivas > 0)
         <a href="{{ route('system_tasks.index') }}" class="flex items-center gap-2 px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-full hover:bg-blue-100 transition-colors group">

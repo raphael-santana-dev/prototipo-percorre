@@ -1918,6 +1918,7 @@ class RegistrationManager extends Component
         ]);
 
         dispatch(new \App\Jobs\ExportarInscricoesFiltradasJob($tracking->id, $filtrosAtuais))->afterResponse();
+        $this->dispatch('tarefa-iniciada');
 
         $this->dispatch('sucesso', msg: 'Exportação enviada para o plano de fundo! Acompanhe a geração do arquivo no Gerenciador (I/O).');
     }
@@ -2086,6 +2087,7 @@ class RegistrationManager extends Component
         ]);
 
         dispatch(new \App\Jobs\GerarRankingGlobalJob($tracking->id, $cicloIdReferencia))->afterResponse();
+        $this->dispatch('tarefa-iniciada');
         
         $this->dispatch('sucesso', msg: "O motor de Ranking foi iniciado para o ciclo selecionado. Acompanhe no Gerenciador de Integrações.");
     }
@@ -2162,38 +2164,64 @@ class RegistrationManager extends Component
         $this->cancelarAntiSpam();
     }
 
-    private function executarMudancaStatusFinal($ids, $statusId, bool $forcarReenvio = false)
+    private function executarMudancaStatusFinal(array $ids, int $statusId): void
     {
+        if (!$this->autorizarAcao('inscricao.status.alterar_lote', 'alterar status em lote')) {
+            return;
+        }
+
         $statusNovo = StatusInscricao::find($statusId);
+        if (!$statusNovo) {
+            $this->dispatch('erro', msg: 'Status de destino não encontrado.');
+            return;
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
         $qtd = count($ids);
-        
-        if ($qtd <= 5) {
-            $inscricoes = Inscricao::whereIn('id', $ids)->get();
+
+        if ($qtd === 0) {
+            return;
+        }
+
+        if ($qtd <= 10) {
             $eventoGatilho = 'inscricao.status.' . Str::slug($statusNovo->nome, '_');
 
+            // Só registros que o usuário enxerga (global scopes aplicados pelo model)
+            $inscricoes = Inscricao::whereIn('id', $ids)->get();
+
+            DB::transaction(function () use ($inscricoes, $statusId) {
+                foreach ($inscricoes as $insc) {
+                    $insc->status_inscricao_id = $statusId;
+                    $insc->save();
+                }
+            });
+
+            // Automações depois de gravar, fora da transação
             foreach ($inscricoes as $insc) {
-                $insc->status_inscricao_id = $statusId;
-                $insc->save();
-                \App\Modules\Comunicacao\Services\AutomacaoService::disparar($eventoGatilho, $insc, [], $forcarReenvio);
+                AutomacaoService::disparar($eventoGatilho, $insc);
             }
 
-            $this->desmarcarTodas();
+            $this->reset(['selecionados', 'statusDestinoLote']);
             $this->dispatch('sucesso', msg: 'Status atualizado com sucesso!');
-            
-            if ($qtd === 1) {
-                $this->showQuickView($ids[0]);
-            }
-        } else {
-            $tracking = SystemTask::create([
-                'user_id' => auth()->id(), 'tipo' => 'inscricoes', 'operacao' => 'atualizacao_lote', 'formato' => 'system',
-                'arquivo_nome' => "Alteração de Status: {$qtd} registros para '{$statusNovo->nome}'", 'status' => 'na_fila', 'total_linhas' => $qtd, 'linhas_processadas' => 0,
-            ]);
-
-            dispatch(new \App\Jobs\ProcessarStatusEmLoteJob($tracking->id, $ids, $statusId))->afterResponse();
-            $this->desmarcarTodas();
-            
-            $this->dispatch('sucesso', msg: 'Ação autorizada e enviada para a Nuvem!');
+            return;
         }
+
+        $tracking = SystemTask::create([
+            'user_id'            => auth()->id(),
+            'tipo'               => 'inscricoes',
+            'operacao'           => 'atualizacao_lote',
+            'formato'            => 'system',
+            'arquivo_nome'       => "Alteração de Status via Fluxo: {$qtd} registros para '{$statusNovo->nome}'",
+            'status'             => 'na_fila',
+            'total_linhas'       => $qtd,
+            'linhas_processadas' => 0,
+        ]);
+
+        dispatch(new \App\Jobs\ProcessarStatusEmLoteJob($tracking->id, $ids, $statusId))->afterResponse();
+        $this->dispatch('tarefa-iniciada');
+
+        $this->reset(['selecionados', 'statusDestinoLote']);
+        $this->dispatch('sucesso', msg: "Ação autorizada! {$qtd} registros enviados para processamento.");
     }
 
     public function getHeadersProperty()
@@ -2419,6 +2447,7 @@ class RegistrationManager extends Component
         ]);
 
         dispatch(new \App\Jobs\AvancarStatusNoFunilJob($tracking->id, $this->selecionadas))->afterResponse();
+        $this->dispatch('tarefa-iniciada');
         
         $this->desmarcarTodas();
         $this->dispatch('sucesso', msg: 'Avanço iniciado em background!');

@@ -926,41 +926,64 @@ class KanbanBoard extends Component
         $this->acaoPendenteNomeStatus = '';
     }
 
-    private function executarMudancaStatusFinal($ids, $statusId)
+    private function executarMudancaStatusFinal(array $ids, int $statusId): void
     {
+        if (!$this->autorizarAcao('inscricao.status.alterar_lote', 'alterar status em lote')) {
+            return;
+        }
+
         $statusNovo = StatusInscricao::find($statusId);
+        if (!$statusNovo) {
+            $this->dispatch('erro', msg: 'Status de destino não encontrado.');
+            return;
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
         $qtd = count($ids);
-        
+
+        if ($qtd === 0) {
+            return;
+        }
+
         if ($qtd <= 10) {
-            $inscricoes = Inscricao::whereIn('id', $ids)->get();
             $eventoGatilho = 'inscricao.status.' . Str::slug($statusNovo->nome, '_');
 
+            // Só registros que o usuário enxerga (global scopes aplicados pelo model)
+            $inscricoes = Inscricao::whereIn('id', $ids)->get();
+
+            DB::transaction(function () use ($inscricoes, $statusId) {
+                foreach ($inscricoes as $insc) {
+                    $insc->status_inscricao_id = $statusId;
+                    $insc->save();
+                }
+            });
+
+            // Automações depois de gravar, fora da transação
             foreach ($inscricoes as $insc) {
-                $insc->status_inscricao_id = $statusId;
-                $insc->save();
-                \App\Modules\Comunicacao\Services\AutomacaoService::disparar($eventoGatilho, $insc);
+                AutomacaoService::disparar($eventoGatilho, $insc);
             }
-            
+
             $this->reset(['selecionados', 'statusDestinoLote']);
             $this->dispatch('sucesso', msg: 'Status atualizado com sucesso!');
-        } 
-        else {
-            $tracking = SystemTask::create([
-                'user_id' => auth()->id(), 
-                'tipo' => 'inscricoes', 
-                'operacao' => 'atualizacao_lote', 
-                'formato' => 'system',
-                'arquivo_nome' => "Alteração de Status via Fluxo: {$qtd} registros para '{$statusNovo->nome}'", 
-                'status' => 'na_fila', 
-                'total_linhas' => $qtd, 
-                'linhas_processadas' => 0,
-            ]);
-
-            dispatch(new \App\Jobs\ProcessarStatusEmLoteJob($tracking->id, $ids, $statusId))->afterResponse();
-            
-            $this->reset(['selecionados', 'statusDestinoLote']);
-            $this->dispatch('sucesso', msg: "Ação autorizada! {$qtd} registros enviados para processamento.");
+            return;
         }
+
+        $tracking = SystemTask::create([
+            'user_id'            => auth()->id(),
+            'tipo'               => 'inscricoes',
+            'operacao'           => 'atualizacao_lote',
+            'formato'            => 'system',
+            'arquivo_nome'       => "Alteração de Status via Fluxo: {$qtd} registros para '{$statusNovo->nome}'",
+            'status'             => 'na_fila',
+            'total_linhas'       => $qtd,
+            'linhas_processadas' => 0,
+        ]);
+
+        dispatch(new \App\Jobs\ProcessarStatusEmLoteJob($tracking->id, $ids, $statusId))->afterResponse();
+        $this->dispatch('tarefa-iniciada');
+
+        $this->reset(['selecionados', 'statusDestinoLote']);
+        $this->dispatch('sucesso', msg: "Ação autorizada! {$qtd} registros enviados para processamento.");
     }
 
     public function render()

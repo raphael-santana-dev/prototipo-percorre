@@ -333,6 +333,7 @@ class SystemTaskManager extends Component
             $this->dispatch('sucesso', msg: 'A tarefa foi enviada para processamento!');
 
             dispatch(new \App\Jobs\ProcessarImportacaoUniversalJob($task))->afterResponse();
+            $this->dispatch('tarefa-iniciada');
         }
     }
 
@@ -510,6 +511,7 @@ class SystemTaskManager extends Component
         $this->reset(['camposDinamicosDisponiveis', 'mapeamento', 'cabecalhos', 'arquivo']);
         
         dispatch(new \App\Jobs\ProcessarImportacaoUniversalJob($task));
+        $this->dispatch('tarefa-iniciada');
     }
 
     public function monitorarProgresso()
@@ -813,7 +815,7 @@ class SystemTaskManager extends Component
 
             $this->modalExportacaoAberto = false;
             dispatch(new \App\Jobs\ExportarRespostasFormularioJob($tracking->id, $formulario->id, []))->afterResponse();
-
+            $this->dispatch('tarefa-iniciada');
             $this->dispatch('sucesso', msg: "Exportação das respostas de '{$formulario->titulo}' enviada para a fila!");
             return;
         }
@@ -896,6 +898,7 @@ class SystemTaskManager extends Component
         switch ($task->operacao) {
             case 'importacao':
                 dispatch(new \App\Jobs\ProcessarImportacaoUniversalJob($task));
+                $this->dispatch('tarefa-iniciada');
                 break;
 
             case 'exportacao':
@@ -904,26 +907,32 @@ class SystemTaskManager extends Component
                     $filtros = $task->mapeamento['filtros'] ?? [];
                     if ($formId) {
                         dispatch(new \App\Jobs\ExportarRespostasFormularioJob($task->id, $formId, $filtros));
+                        $this->dispatch('tarefa-iniciada');
                     }
                 } elseif ($task->tipo === 'inscricoes' || str_contains($task->arquivo_nome ?? '', 'Inscrições')) {
                     dispatch(new \App\Jobs\ExportarInscricoesFiltradasJob($task->id, $task->mapeamento['filtros'] ?? []));
+                    $this->dispatch('tarefa-iniciada');
                 } else {
                     dispatch(new \App\Jobs\ProcessarExportacaoUniversalJob($task));
+                    $this->dispatch('tarefa-iniciada');
                 }
                 break;
 
             case 'recalculo':
                 $cicloId = $task->mapeamento['ciclo_id'] ?? null;
                 dispatch(new \App\Jobs\RecalcularPontuacoesGlobaisJob($task->id, $cicloId));
+                $this->dispatch('tarefa-iniciada');
                 break;
 
             case 'ranking':
                 $cicloId = $task->mapeamento['ciclo_id'] ?? null;
                 dispatch(new \App\Jobs\GerarRankingGlobalJob($task->id, $cicloId));
+                $this->dispatch('tarefa-iniciada');
                 break;
 
             default:
                 dispatch(new \App\Jobs\ProcessarImportacaoUniversalJob($task));
+                $this->dispatch('tarefa-iniciada');
                 break;
         }
 
@@ -932,6 +941,7 @@ class SystemTaskManager extends Component
 
     public function render()
     {
+        $temAtivas = SystemTask::whereIn('status', ['mapeamento', 'na_fila', 'processando'])->exists();
         // Exibe todas as tarefas em segundo plano (Inscrições + Respostas de Formulários Públicos)
         $query = SystemTask::with('user');
 
@@ -965,6 +975,7 @@ class SystemTaskManager extends Component
             ->pluck('name', 'id');
 
         return view('livewire.system-tasks.system-task-manager', [
+            'temAtivas' => $temAtivas,
             'registros'           => $query->paginate($this->porPagina),
             'usuariosDisponiveis' => $usuariosDisponiveis,
         ])->layout('components.layouts.app', ['title' => 'Gestor de Processamento (Background)']);

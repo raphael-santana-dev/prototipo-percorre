@@ -160,7 +160,7 @@ class FormDetails extends Component
         ]);
 
         dispatch(new \App\Jobs\ExportarRespostasFormularioJob($tracking->id, $this->formulario->id, $filtrosAtuais))->afterResponse();
-
+        $this->dispatch('tarefa-iniciada');
         $this->dispatch('sucesso', msg: 'Exportação enviada para o plano de fundo! Acompanhe a geração do arquivo no Gestor de Processamento.');
     }
 

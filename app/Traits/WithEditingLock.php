@@ -25,7 +25,7 @@ trait WithEditingLock
     /**
      * Tempo de vida curto (12s) pois o wire:poll.5s renova continuamente enquanto a tela está aberta.
      */
-    protected int $lockTtlSeconds = 12;
+    protected int $lockTtlSeconds = 45;
 
     protected function getLockKey(?string $type = null, ?int $id = null): string
     {
@@ -77,35 +77,47 @@ trait WithEditingLock
         }
 
         $lockKey = $this->getLockKey();
-        $currentLock = Cache::get($lockKey);
+        $ttl = now()->addSeconds($this->lockTtlSeconds);
+        $meuId = (int) auth()->id();
 
-        if ($currentLock && (int) ($currentLock['user_id'] ?? 0) !== (int) auth()->id() && ($currentLock['expires_at'] ?? 0) > now()->timestamp) {
-            $this->isLockedByOther = true;
-            $this->lockOwnerName = (string) ($currentLock['user_name'] ?? 'Outro utilizador');
-            $this->lockOwnerId = (int) ($currentLock['user_id'] ?? 0);
-            $this->lockContextLabel = (string) ($currentLock['context_label'] ?? $this->lockContextLabel ?: 'Em Edição');
+        $payload = [
+            'user_id'       => $meuId,
+            'user_name'     => auth()->user()->name ?? 'Utilizador',
+            'resource_type' => $this->resourceLockType,
+            'resource_id'   => $this->resourceLockId,
+            'context_label' => $this->lockContextLabel ?: $this->resolverLabelPadrao($this->resourceLockType),
+            'updated_at'    => now()->format('H:i:s'),
+            'expires_at'    => now()->addSeconds($this->lockTtlSeconds)->timestamp,
+        ];
 
-            $transferData = Cache::get($this->getTransferKey());
-            if ($transferData && (int) ($transferData['requester_id'] ?? 0) === (int) auth()->id()) {
-                if (($transferData['status'] ?? '') === 'rejected') {
-                    $this->transferRejected = true;
-                } elseif (($transferData['status'] ?? '') === 'accepted') {
-                    $this->takeOverLock();
-                }
-            }
-        } else {
+        // Cache::add só grava se a chave não existir. É atômico: só um usuário consegue.
+        if (Cache::add($lockKey, $payload, $ttl)) {
             $this->isLockedByOther = false;
-            $labelPadrao = $this->lockContextLabel ?: $this->resolverLabelPadrao($this->resourceLockType);
+            return;
+        }
 
-            Cache::put($lockKey, [
-                'user_id'       => auth()->id(),
-                'user_name'     => auth()->user()->name ?? 'Utilizador',
-                'resource_type' => $this->resourceLockType,
-                'resource_id'   => $this->resourceLockId,
-                'context_label' => $labelPadrao,
-                'updated_at'    => now()->format('H:i:s'),
-                'expires_at'    => now()->addSeconds($this->lockTtlSeconds)->timestamp,
-            ], now()->addSeconds($this->lockTtlSeconds));
+        $atual = Cache::get($lockKey) ?? [];
+
+        // Lock já é meu (ping normal): renova
+        if ((int) ($atual['user_id'] ?? 0) === $meuId) {
+            Cache::put($lockKey, array_merge($atual, $payload), $ttl);
+            $this->isLockedByOther = false;
+            return;
+        }
+
+        // Lock de outro usuário
+        $this->isLockedByOther = true;
+        $this->lockOwnerName = (string) ($atual['user_name'] ?? 'Outro utilizador');
+        $this->lockOwnerId = (int) ($atual['user_id'] ?? 0);
+        $this->lockContextLabel = (string) ($atual['context_label'] ?? $this->lockContextLabel ?: 'Em Edição');
+
+        $transferData = Cache::get($this->getTransferKey());
+        if ($transferData && (int) ($transferData['requester_id'] ?? 0) === $meuId) {
+            if (($transferData['status'] ?? '') === 'rejected') {
+                $this->transferRejected = true;
+            } elseif (($transferData['status'] ?? '') === 'accepted') {
+                $this->takeOverLock();
+            }
         }
     }
 
@@ -253,8 +265,6 @@ trait WithEditingLock
                 // Se o próprio usuário já saiu da tela de edição e está apenas olhando a listagem,
                 // limpa o lock residual dele imediatamente para que mais ninguém veja o badge preso
                 if ($ignorarProprioUsuario && $meuId && (int) ($dados['user_id'] ?? 0) === (int) $meuId) {
-                    Cache::forget($lockKey);
-                    Cache::forget("edit_transfer_{$tipoLock}_{$id}");
                     continue;
                 }
 

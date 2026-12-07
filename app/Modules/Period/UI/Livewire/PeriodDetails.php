@@ -341,6 +341,7 @@ class PeriodDetails extends Component
         ]);
 
         dispatch(new \App\Jobs\GerarRankingGlobalJob($tracking->id, $this->ciclo->id))->afterResponse();
+        $this->dispatch('tarefa-iniciada');
         $this->dispatch('sucesso', msg: "O motor de Ranking foi iniciado. Acompanhe a barra de progresso no Gerenciador de Integrações (I/O).");
     }
 
