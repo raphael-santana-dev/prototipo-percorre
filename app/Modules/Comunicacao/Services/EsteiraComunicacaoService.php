@@ -168,8 +168,8 @@ class EsteiraComunicacaoService
                     continue;
                 }
 
-                // Se a etapa é de data fixa e ainda não chegou a data/hora, pula para a próxima
-                if ($etapa->tipo_agendamento === 'data_fixa' && $etapa->data_disparo && $agora->lt($etapa->data_disparo)) {
+                // Se a etapa é de data fixa sem data definida ou ainda no futuro, aguarda
+                if ($etapa->tipo_agendamento === 'data_fixa' && (!$etapa->data_disparo || $agora->lt($etapa->data_disparo))) {
                     $etapaAnterior = $etapa;
                     continue;
                 }
@@ -177,6 +177,11 @@ class EsteiraComunicacaoService
                 $canalEtapa = $etapa->canal_disparo ?: ($etapa->template->canal ?? 'email');
 
                 foreach ($universo as $item) {
+                    // Nunca dispara comunicação de esteira para inscrições marcadas como legado
+                    if (($item['entidade_tipo'] ?? '') === 'inscricao' && (bool) ($item['inscricao']?->legado ?? false)) {
+                        continue;
+                    }
+
                     // Valida o destino conforme o canal real da etapa (libera contatos sem e-mail para WhatsApp)
                     if (!self::contatoCompativelComCanalEtapa($item, $canalEtapa)) {
                         continue;
@@ -310,6 +315,90 @@ class EsteiraComunicacaoService
     }
 
     /**
+     * Simula o público elegível da 1ª etapa separando quem recebe agora,
+     * quem fica aguardando o prazo e quem foi poupado por retroatividade.
+     */
+    public static function simularElegibilidadePrimeiraEtapa(EsteiraComunicacao $esteira): array
+    {
+        $agora = now();
+        $foraHorarioComercial = (bool) $esteira->apenas_horario_comercial && ($agora->hour < 8 || $agora->hour >= 20);
+
+        $etapas = $esteira->relationLoaded('etapas')
+            ? $esteira->etapas->sortBy('ordem')->values()
+            : ($esteira->exists ? $esteira->etapas()->with('template')->orderBy('ordem')->get() : collect());
+
+        $primeiraEtapa = $etapas->first();
+        $universo      = self::obterUniversoBase($esteira);
+
+        $jaProcessadosMap = [];
+        if ($esteira->exists && $primeiraEtapa && !empty($primeiraEtapa->id)) {
+            $registros = EsteiraDisparo::where('esteira_id', $esteira->id)
+                ->where('etapa_id', $primeiraEtapa->id)
+                ->get(['destinatario_email', 'entidade_id']);
+
+            foreach ($registros as $reg) {
+                $jaProcessadosMap[strtolower(trim((string) $reg->destinatario_email)) . '|' . (int) $reg->entidade_id] = true;
+            }
+        }
+
+        $resumo = [
+            'total_elegiveis'        => 0,
+            'recebem_agora'          => 0,
+            'aguardando_prazo'       => 0,
+            'fora_prazo_retroativo'  => 0,
+            'ja_processados'         => 0,
+            'fora_horario_comercial' => $foraHorarioComercial,
+        ];
+
+        $canalPrimeiraEtapa = $primeiraEtapa
+            ? ($primeiraEtapa->canal_disparo ?: ($primeiraEtapa->template->canal ?? 'email'))
+            : 'email';
+
+        foreach ($universo as $item) {
+            if (($item['entidade_tipo'] ?? '') === 'inscricao' && (bool) ($item['inscricao']?->legado ?? false)) {
+                continue;
+            }
+
+            if (self::atingiuCondicaoSaida($esteira, $item) || !self::atendeCondicoes($esteira, $primeiraEtapa, $item)) {
+                continue;
+            }
+
+            $resumo['total_elegiveis']++;
+
+            if (!$primeiraEtapa) {
+                continue;
+            }
+
+            if (!self::contatoCompativelComCanalEtapa($item, $canalPrimeiraEtapa)) {
+                continue;
+            }
+
+            $chaveDest  = self::resolverChaveDestinatario($item);
+            $entidadeId = (int) ($item['entidade_id'] ?? 0);
+
+            if ($chaveDest === '') {
+                continue;
+            }
+
+            if (isset($jaProcessadosMap[$chaveDest . '|' . $entidadeId])) {
+                $resumo['ja_processados']++;
+                continue;
+            }
+
+            $estado = self::classificarAgendamentoEtapa($esteira, $primeiraEtapa, $item, $agora);
+
+            match ($estado) {
+                'pronto'              => $resumo['recebem_agora']++,
+                'aguardando'          => $resumo['aguardando_prazo']++,
+                'expirado_retroativo' => $resumo['fora_prazo_retroativo']++,
+                default               => null,
+            };
+        }
+
+        return $resumo;
+    }
+
+    /**
      * Levanta a base de possíveis destinatários conforme o tipo de público e os canais configurados.
      */
     public static function obterUniversoBase(EsteiraComunicacao $esteira): Collection
@@ -335,6 +424,12 @@ class EsteiraComunicacaoService
 
         if ($esteira->publico_alvo === 'inscricoes') {
             $query = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo', 'statusInscricao']);
+
+            if (Schema::hasColumn('inscricoes', 'legado')) {
+                $query->where(function ($q) {
+                    $q->where('legado', false)->orWhereNull('legado');
+                });
+            }
 
             if ($usaEmail && $usaWpp) {
                 $query->where(function ($q) {
@@ -633,117 +728,195 @@ class EsteiraComunicacaoService
     /**
      * Avalia se o agendamento configurado na etapa já atingiu o momento de disparo para o destinatário.
      */
+    /**
+     * Avalia se o agendamento configurado na etapa já atingiu o momento de disparo para o destinatário.
+     * Por padrão, ignora prazos cujo marco de disparo já havia vencido antes da criação da etapa,
+     * a menos que a opção 'incluir_retroativos' esteja ativada nas condições da esteira.
+     */
+    /**
+     * Classifica o estado de agendamento da etapa para um destinatário:
+     * 'pronto', 'aguardando', 'expirado_retroativo' ou 'nao_aplicavel'.
+     */
+    private static function classificarAgendamentoEtapa(
+        EsteiraComunicacao $esteira,
+        EsteiraEtapa $etapa,
+        array $item,
+        Carbon $agora
+    ): string {
+        $tipo            = (string) ($etapa->tipo_agendamento ?: 'data_fixa');
+        $condEsteira     = is_array($esteira->condicoes) ? $esteira->condicoes : [];
+        $condEtapa       = is_array($etapa->condicoes_etapa) ? $etapa->condicoes_etapa : [];
+        $unidade         = $etapa->atraso_unidade === 'horas' ? 'horas' : 'dias';
+        $incluirRetro    = (bool) ($condEsteira['incluir_retroativos'] ?? false);
+        $criadoEm        = $etapa->created_at ?? $esteira->created_at;
+        $corteRetroativo = $criadoEm ? Carbon::parse($criadoEm)->subMinutes(5) : null;
+
+        $venceuAntesDaCriacao = static function (Carbon $alvo) use ($incluirRetro, $corteRetroativo): bool {
+            return !$incluirRetro && $corteRetroativo !== null && $alvo->lt($corteRetroativo);
+        };
+
+        switch ($tipo) {
+            case 'imediato':
+            case 'apos_etapa_anterior':
+                return 'pronto';
+
+            case 'data_fixa':
+                if (empty($etapa->data_disparo)) {
+                    return 'aguardando';
+                }
+                $dtFixa = $etapa->data_disparo instanceof Carbon
+                    ? $etapa->data_disparo
+                    : Carbon::parse($etapa->data_disparo);
+                return $agora->lt($dtFixa) ? 'aguardando' : 'pronto';
+
+            case 'apos_inscricao':
+                $dataRef = $item['data_referencia'] ?? null;
+                if (!$dataRef) {
+                    return 'nao_aplicavel';
+                }
+                $base   = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
+                $atraso = max(1, (int) $etapa->atraso_valor);
+                $alvo   = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
+
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($alvo) ? 'pronto' : 'aguardando';
+
+            case 'inscricao_incompleta':
+                if ((int) ($item['etapa_atual'] ?? 1) >= 99) {
+                    return 'nao_aplicavel';
+                }
+                $atraso = max(0, (int) ($etapa->atraso_valor ?? 0));
+                if ($atraso === 0) {
+                    return 'pronto';
+                }
+                $dataRef = $item['data_ultima_atividade'] ?? $item['data_referencia'] ?? null;
+                if (!$dataRef) {
+                    return 'nao_aplicavel';
+                }
+                $base = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
+                $alvo = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
+
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($alvo) ? 'pronto' : 'aguardando';
+
+            case 'apos_liberacao_fase':
+                $refFase  = (string) ($condEtapa['fase_referencia'] ?? '');
+                $dataBase = self::resolverDataInicioFaseOuEtapa($esteira, $item, $refFase, $agora, true);
+                if (!$dataBase) {
+                    return 'aguardando';
+                }
+                $atraso = max(0, (int) ($etapa->atraso_valor ?? 0));
+                $alvo   = $atraso > 0
+                    ? ($unidade === 'horas' ? $dataBase->copy()->addHours($atraso) : $dataBase->copy()->addDays($atraso))
+                    : $dataBase->copy();
+
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($alvo) ? 'pronto' : 'aguardando';
+
+            case 'inicio_periodo_matricula':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_inicio_matricula)) {
+                    return 'nao_aplicavel';
+                }
+                $inicio = Carbon::parse($ciclo->data_inicio_matricula);
+                if (!empty($ciclo->data_fim_matricula) && $agora->gt(Carbon::parse($ciclo->data_fim_matricula))) {
+                    return 'expirado_retroativo';
+                }
+                if ($venceuAntesDaCriacao($inicio)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($inicio) ? 'pronto' : 'aguardando';
+
+            case 'fim_periodo_matricula':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_fim_matricula)) {
+                    return 'nao_aplicavel';
+                }
+                $fim = Carbon::parse($ciclo->data_fim_matricula);
+                if ($venceuAntesDaCriacao($fim)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($fim) ? 'pronto' : 'aguardando';
+
+            case 'antes_inicio_ciclo':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_inicio)) {
+                    return 'nao_aplicavel';
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $base  = Carbon::parse($ciclo->data_inicio);
+                if ($agora->gte($base)) {
+                    return 'expirado_retroativo';
+                }
+                $alvo = $unidade === 'horas' ? $base->copy()->subHours($valor) : $base->copy()->subDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($alvo) ? 'pronto' : 'aguardando';
+
+            case 'apos_fim_ciclo':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_fim)) {
+                    return 'nao_aplicavel';
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $base  = Carbon::parse($ciclo->data_fim);
+                $alvo  = $unidade === 'horas' ? $base->copy()->addHours($valor) : $base->copy()->addDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($alvo) ? 'pronto' : 'aguardando';
+
+            case 'apos_fim_matricula':
+                $ciclo = self::resolverCicloReferencia($esteira, $item);
+                if (!$ciclo || empty($ciclo->data_fim_matricula)) {
+                    return 'nao_aplicavel';
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $base  = Carbon::parse($ciclo->data_fim_matricula);
+                $alvo  = $unidade === 'horas' ? $base->copy()->addHours($valor) : $base->copy()->addDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($alvo) ? 'pronto' : 'aguardando';
+
+            case 'antes_inicio_fase':
+                $refFase  = (string) ($condEtapa['fase_referencia'] ?? '');
+                $dataBase = self::resolverDataInicioFaseOuEtapa($esteira, $item, $refFase, $agora, false);
+                if (!$dataBase) {
+                    return 'nao_aplicavel';
+                }
+                if ($agora->gte($dataBase)) {
+                    return 'expirado_retroativo';
+                }
+                $valor = max(1, (int) $etapa->atraso_valor);
+                $alvo  = $unidade === 'horas' ? $dataBase->copy()->subHours($valor) : $dataBase->copy()->subDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return 'expirado_retroativo';
+                }
+                return $agora->gte($alvo) ? 'pronto' : 'aguardando';
+
+            default:
+                return 'pronto';
+        }
+    }
+
+    /**
+     * Avalia se o agendamento configurado na etapa já atingiu o momento de disparo para o destinatário.
+     */
     private static function avaliarAgendamentoEtapa(
         EsteiraComunicacao $esteira,
         EsteiraEtapa $etapa,
         array $item,
         Carbon $agora
     ): bool {
-        $tipo      = (string) ($etapa->tipo_agendamento ?: 'data_fixa');
-        $condEtapa = is_array($etapa->condicoes_etapa) ? $etapa->condicoes_etapa : [];
-        $unidade   = $etapa->atraso_unidade === 'horas' ? 'horas' : 'dias';
-
-        switch ($tipo) {
-            case 'imediato':
-            case 'data_fixa':
-            case 'apos_etapa_anterior':
-                return true;
-
-            case 'apos_inscricao':
-                $dataRef = $item['data_referencia'] ?? null;
-                if (!$dataRef) {
-                    return false;
-                }
-                $base   = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
-                $atraso = max(1, (int) $etapa->atraso_valor);
-                $alvo   = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
-                return $agora->gte($alvo);
-
-            case 'inscricao_incompleta':
-                if ((int) ($item['etapa_atual'] ?? 1) >= 99) {
-                    return false;
-                }
-                $atraso = max(0, (int) ($etapa->atraso_valor ?? 0));
-                if ($atraso === 0) {
-                    return true;
-                }
-                $dataRef = $item['data_ultima_atividade'] ?? $item['data_referencia'] ?? null;
-                if (!$dataRef) {
-                    return false;
-                }
-                $base = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
-                $alvo = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
-                return $agora->gte($alvo);
-
-            case 'apos_liberacao_fase':
-                $refFase  = (string) ($condEtapa['fase_referencia'] ?? '');
-                $dataBase = self::resolverDataInicioFaseOuEtapa($esteira, $item, $refFase, $agora, true);
-                if (!$dataBase) {
-                    return false;
-                }
-                $atraso = max(0, (int) ($etapa->atraso_valor ?? 0));
-                $alvo   = $atraso > 0
-                    ? ($unidade === 'horas' ? $dataBase->copy()->addHours($atraso) : $dataBase->copy()->addDays($atraso))
-                    : $dataBase;
-                return $agora->gte($alvo);
-
-            case 'inicio_periodo_matricula':
-                $ciclo = self::resolverCicloReferencia($esteira, $item);
-                if (!$ciclo || empty($ciclo->data_inicio_matricula)) {
-                    return false;
-                }
-                return $agora->gte(Carbon::parse($ciclo->data_inicio_matricula));
-
-            case 'fim_periodo_matricula':
-                $ciclo = self::resolverCicloReferencia($esteira, $item);
-                if (!$ciclo || empty($ciclo->data_fim_matricula)) {
-                    return false;
-                }
-                return $agora->gte(Carbon::parse($ciclo->data_fim_matricula));
-
-            case 'antes_inicio_ciclo':
-                $ciclo = self::resolverCicloReferencia($esteira, $item);
-                if (!$ciclo || empty($ciclo->data_inicio)) {
-                    return false;
-                }
-                $valor = max(1, (int) $etapa->atraso_valor);
-                $base  = Carbon::parse($ciclo->data_inicio);
-                $alvo  = $unidade === 'horas' ? $base->subHours($valor) : $base->subDays($valor);
-                return $agora->gte($alvo);
-
-            case 'apos_fim_ciclo':
-                $ciclo = self::resolverCicloReferencia($esteira, $item);
-                if (!$ciclo || empty($ciclo->data_fim)) {
-                    return false;
-                }
-                $valor = max(1, (int) $etapa->atraso_valor);
-                $base  = Carbon::parse($ciclo->data_fim);
-                $alvo  = $unidade === 'horas' ? $base->addHours($valor) : $base->addDays($valor);
-                return $agora->gte($alvo);
-
-            case 'apos_fim_matricula':
-                $ciclo = self::resolverCicloReferencia($esteira, $item);
-                if (!$ciclo || empty($ciclo->data_fim_matricula)) {
-                    return false;
-                }
-                $valor = max(1, (int) $etapa->atraso_valor);
-                $base  = Carbon::parse($ciclo->data_fim_matricula);
-                $alvo  = $unidade === 'horas' ? $base->addHours($valor) : $base->addDays($valor);
-                return $agora->gte($alvo);
-
-            case 'antes_inicio_fase':
-                $refFase  = (string) ($condEtapa['fase_referencia'] ?? '');
-                $dataBase = self::resolverDataInicioFaseOuEtapa($esteira, $item, $refFase, $agora, false);
-                if (!$dataBase) {
-                    return false;
-                }
-                $valor = max(1, (int) $etapa->atraso_valor);
-                $alvo  = $unidade === 'horas' ? $dataBase->copy()->subHours($valor) : $dataBase->copy()->subDays($valor);
-                return $agora->gte($alvo);
-
-            default:
-                return true;
-        }
+        return self::classificarAgendamentoEtapa($esteira, $etapa, $item, $agora) === 'pronto';
     }
 
     /**
@@ -1151,6 +1324,10 @@ class EsteiraComunicacaoService
      */
     public static function atendeCondicoes(EsteiraComunicacao $esteira, ?EsteiraEtapa $etapa, array $item): bool
     {
+        if (($item['entidade_tipo'] ?? '') === 'inscricao' && (bool) ($item['inscricao']?->legado ?? false)) {
+            return false;
+        }
+
         $condicoes = is_array($esteira->condicoes) ? $esteira->condicoes : [];
         $condEtapa = ($etapa && is_array($etapa->condicoes_etapa)) ? $etapa->condicoes_etapa : [];
 
@@ -1269,6 +1446,9 @@ class EsteiraComunicacaoService
 
         if ($disparo->entidade_tipo === 'inscricao' && $disparo->entidade_id) {
             $inscricao = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo'])->find($disparo->entidade_id);
+            if ($inscricao && (bool) ($inscricao->legado ?? false)) {
+                return false;
+            }
             if ($inscricao) {
                 $dadosDinamicos = is_array($inscricao->dados_dinamicos)
                     ? $inscricao->dados_dinamicos

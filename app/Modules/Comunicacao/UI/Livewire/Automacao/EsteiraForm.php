@@ -54,6 +54,7 @@ class EsteiraForm extends Component
 
     public bool $revalidar_condicoes_no_envio = true;
     public bool $apenas_horario_comercial = false;
+    public bool $incluir_retroativos = false;
 
     public array $etapas = [];
     public array $breadcrumbs = [];
@@ -96,6 +97,7 @@ class EsteiraForm extends Component
 
             $this->revalidar_condicoes_no_envio = (bool) $esteira->revalidar_condicoes_no_envio;
             $this->apenas_horario_comercial     = (bool) $esteira->apenas_horario_comercial;
+            $this->incluir_retroativos          = (bool) ($cond['incluir_retroativos'] ?? false);
 
             foreach ($esteira->etapas as $et) {
                 $condEtapa = is_array($et->condicoes_etapa) ? $et->condicoes_etapa : [];
@@ -515,31 +517,67 @@ class EsteiraForm extends Component
     }
 
     #[Computed]
-    public function estimativaPublicoAtual(): int
+    public function resumoEstimativaPublico(): array
     {
+        $esteiraExistente = $this->esteiraId
+            ? EsteiraComunicacao::with('etapas')->find($this->esteiraId)
+            : null;
+
         $temp = new EsteiraComunicacao([
-            'publico_alvo'   => $this->publico_alvo,
-            'ciclo_id'       => $this->publico_alvo === 'inscricoes' ? ($this->ciclo_id ?: null) : null,
-            'formulario_id'  => $this->publico_alvo === 'formulario_publico' ? ($this->formulario_id ?: null) : null,
-            'condicoes'      => $this->montarArrayCondicoes(),
-            'condicao_saida' => [
+            'publico_alvo'             => $this->publico_alvo,
+            'ciclo_id'                 => $this->publico_alvo === 'inscricoes' ? ($this->ciclo_id ?: null) : null,
+            'formulario_id'            => $this->publico_alvo === 'formulario_publico' ? ($this->formulario_id ?: null) : null,
+            'apenas_horario_comercial' => $this->apenas_horario_comercial,
+            'condicoes'                => $this->montarArrayCondicoes(),
+            'condicao_saida'           => [
                 'sair_ao_concluir_formulario' => $this->sair_ao_concluir_formulario,
                 'status_saida_ids'            => $this->status_saida_ids,
             ],
         ]);
 
-        $etapasMemoria = collect($this->etapas)->map(function (array $et, int $idx) {
-            $etapaObj = new EsteiraEtapa();
-            $etapaObj->ordem         = $idx + 1;
-            $etapaObj->canal_disparo = !empty($et['canal_disparo']) ? (string) $et['canal_disparo'] : 'email';
-            $etapaObj->template_id   = !empty($et['template_id']) ? (int) $et['template_id'] : null;
+        if ($esteiraExistente) {
+            $temp->id         = $esteiraExistente->id;
+            $temp->exists     = true;
+            $temp->created_at = $esteiraExistente->created_at;
+        } else {
+            $temp->created_at = now();
+        }
+
+        $etapasExistentesMap = $esteiraExistente
+            ? $esteiraExistente->etapas->keyBy('id')
+            : collect();
+
+        $etapasMemoria = collect($this->etapas)->map(function (array $et, int $idx) use ($etapasExistentesMap) {
+            $etapaObj                   = new EsteiraEtapa();
+            $etapaObj->id               = !empty($et['id']) ? (int) $et['id'] : null;
+            $etapaObj->ordem            = $idx + 1;
+            $etapaObj->canal_disparo    = !empty($et['canal_disparo']) ? (string) $et['canal_disparo'] : 'email';
+            $etapaObj->template_id      = !empty($et['template_id']) ? (int) $et['template_id'] : null;
+            $etapaObj->tipo_agendamento = (string) ($et['tipo_agendamento'] ?? 'data_fixa');
+            $etapaObj->data_disparo     = !empty($et['data_disparo']) ? Carbon::parse($et['data_disparo']) : null;
+            $etapaObj->atraso_valor     = isset($et['atraso_valor']) ? (int) $et['atraso_valor'] : 0;
+            $etapaObj->atraso_unidade   = (string) ($et['atraso_unidade'] ?? 'dias');
+            $etapaObj->condicoes_etapa  = [
+                'fase_referencia' => (string) ($et['fase_referencia'] ?? ''),
+            ];
+
+            $existente = ($etapaObj->id && $etapasExistentesMap->has($etapaObj->id))
+                ? $etapasExistentesMap->get($etapaObj->id)
+                : null;
+            $etapaObj->created_at = $existente?->created_at ?? now();
 
             return $etapaObj;
         });
 
         $temp->setRelation('etapas', $etapasMemoria);
 
-        return EsteiraComunicacaoService::contarPublicoElegivel($temp);
+        return EsteiraComunicacaoService::simularElegibilidadePrimeiraEtapa($temp);
+    }
+
+    #[Computed]
+    public function estimativaPublicoAtual(): int
+    {
+        return (int) ($this->resumoEstimativaPublico['total_elegiveis'] ?? 0);
     }
 
     private function montarArrayCondicoes(): array
@@ -554,6 +592,7 @@ class EsteiraForm extends Component
             'progresso_preenchimento' => $this->progresso_preenchimento,
             'regras_dinamicas'        => array_values(array_filter($this->regras_dinamicas, fn($r) => !empty($r['campo']))),
             'emails_manuais'          => $emailsManuais,
+            'incluir_retroativos'     => $this->incluir_retroativos,
         ];
     }
 

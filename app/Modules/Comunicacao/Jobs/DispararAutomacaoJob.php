@@ -93,6 +93,13 @@ class DispararAutomacaoJob implements ShouldQueue
         }
 
         if (!$enviarEmail && !$enviarWpp) {
+            if (!empty($this->dadosExtras['esteira_disparo_id']) && class_exists(\App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::class)) {
+                \App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::where('id', (int) $this->dadosExtras['esteira_disparo_id'])
+                    ->update([
+                        'status'        => 'ignorado_condicao',
+                        'motivo_status' => 'Bloqueado pelo anti-spam: destinatário já havia recebido este template/gatilho.',
+                    ]);
+            }
             return;
         }
 
@@ -109,11 +116,6 @@ class DispararAutomacaoJob implements ShouldQueue
             'data_agendamento' => now(),
             'status'           => 'enviando',
         ]);
-
-        if (!empty($this->dadosExtras['esteira_disparo_id']) && class_exists(\App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::class)) {
-            \App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::where('id', (int) $this->dadosExtras['esteira_disparo_id'])
-                ->update(['comunicado_id' => $comunicado->id]);
-        }
 
         if (!empty($this->dadosExtras['esteira_disparo_id']) && class_exists(\App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::class)) {
             \App\Modules\Comunicacao\Domain\Models\EsteiraDisparo::where('id', (int) $this->dadosExtras['esteira_disparo_id'])

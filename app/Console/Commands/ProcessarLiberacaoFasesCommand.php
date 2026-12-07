@@ -12,6 +12,7 @@ use App\Modules\Comunicacao\Jobs\DispararAutomacaoJob;
 use App\Modules\Comunicacao\Services\AutomacaoService;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class ProcessarLiberacaoFasesCommand extends Command
@@ -62,8 +63,8 @@ class ProcessarLiberacaoFasesCommand extends Command
         $templateDireto = $fase->email_template_id ? EmailTemplate::find($fase->email_template_id) : null;
         $canalDisparo   = $fase->canal_disparo ?: ($templateDireto?->canal ?: 'email');
 
-        // Busca candidatos com e-mail OU celular (necessário quando o disparo é apenas WhatsApp Suri)
-        $inscricoes = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo'])
+        // Busca candidatos com e-mail OU celular (excluindo registros legados)
+        $queryInscricoes = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo'])
             ->where('ciclo_id', $fase->ciclo_id)
             ->where(function ($q) {
                 $q->where(function ($sub) {
@@ -73,8 +74,15 @@ class ProcessarLiberacaoFasesCommand extends Command
                 });
             })
             ->whereNotIn('etapa_atual', [99, 100])
-            ->where('etapa_atual', '<=', $maiorPaginaFase)
-            ->get();
+            ->where('etapa_atual', '<=', $maiorPaginaFase);
+
+        if (Schema::hasColumn('inscricoes', 'legado')) {
+            $queryInscricoes->where(function ($q) {
+                $q->where('legado', false)->orWhereNull('legado');
+            });
+        }
+
+        $inscricoes = $queryInscricoes->get();
 
         if ($inscricoes->isEmpty()) {
             return;
@@ -83,6 +91,10 @@ class ProcessarLiberacaoFasesCommand extends Command
         $gatilhos = $fase->obterGatilhosDisparo();
 
         foreach ($inscricoes as $inscricao) {
+            if ((bool) ($inscricao->legado ?? false)) {
+                continue;
+            }
+
             $emailValido = !empty($inscricao->email) && filter_var($inscricao->email, FILTER_VALIDATE_EMAIL);
             $temCelular  = strlen((string) preg_replace('/\D/', '', (string) $inscricao->celular)) >= 10;
 
@@ -94,22 +106,22 @@ class ProcessarLiberacaoFasesCommand extends Command
             $urlRetomada = route('inscricao.retomar', ['token' => $token]);
 
             $dadosExtras = [
-                'nome'                   => $inscricao->nome,
-                'nome_candidato'         => $inscricao->nome,
-                'email'                  => $emailValido ? $inscricao->email : '',
-                'celular'                => $inscricao->celular,
-                'telefone'               => $inscricao->celular,
-                'nome_fase'              => $fase->nome,
-                'nome_ciclo'             => $fase->ciclo->nome ?? '',
-                'paginas_fase'           => implode(', ', $paginasFase),
-                'data_liberacao'         => $fase->data_liberacao ? $fase->data_liberacao->format('d/m/Y H:i') : '',
-                'data_encerramento'      => $fase->data_encerramento ? $fase->data_encerramento->format('d/m/Y H:i') : 'Sem data limite',
-                'link_retomada'          => $urlRetomada,
-                'link_retomada_url'      => $urlRetomada,
-                'url_formulario'         => $urlRetomada,
-                'email_template_id'      => $fase->email_template_id,
-                'canal_disparo'          => $canalDisparo,
-                'variaveis_mapeadas'     => is_array($fase->variaveis_map) ? $fase->variaveis_map : [],
+                'nome'               => $inscricao->nome,
+                'nome_candidato'     => $inscricao->nome,
+                'email'              => $emailValido ? $inscricao->email : '',
+                'celular'            => $inscricao->celular,
+                'telefone'           => $inscricao->celular,
+                'nome_fase'          => $fase->nome,
+                'nome_ciclo'         => $fase->ciclo->nome ?? '',
+                'paginas_fase'       => implode(', ', $paginasFase),
+                'data_liberacao'     => $fase->data_liberacao ? $fase->data_liberacao->format('d/m/Y H:i') : '',
+                'data_encerramento'  => $fase->data_encerramento ? $fase->data_encerramento->format('d/m/Y H:i') : 'Sem data limite',
+                'link_retomada'      => $urlRetomada,
+                'link_retomada_url'  => $urlRetomada,
+                'url_formulario'     => $urlRetomada,
+                'email_template_id'  => $fase->email_template_id,
+                'canal_disparo'      => $canalDisparo,
+                'variaveis_mapeadas' => is_array($fase->variaveis_map) ? $fase->variaveis_map : [],
             ];
 
             // 1. Dispara automações cadastradas para os gatilhos desta fase
@@ -212,7 +224,7 @@ class ProcessarLiberacaoFasesCommand extends Command
             $nomeDestinatario = $user?->name ?: 'Participante';
             foreach ($camposNomeNames as $nName) {
                 if (!empty(trim((string) ($respostasArr[$nName] ?? '')))) {
-                    $nomeDestinatario = trim((string) $respostasArr[$nName]);
+                    $nomeDestinatario = trim((string) ($respostasArr[$nName]));
                     break;
                 }
             }
@@ -228,22 +240,22 @@ class ProcessarLiberacaoFasesCommand extends Command
             $urlRetomadaIndividual = url('/f/' . $formulario->slug) . '?retomar_token=' . urlencode($tokenForm);
 
             $dadosExtras = [
-                'nome'                   => $nomeDestinatario,
-                'nome_candidato'         => $nomeDestinatario,
-                'email'                  => $emailValido ? $emailDestinatario : '',
-                'celular'                => $telefoneDestinatario,
-                'telefone'               => $telefoneDestinatario,
-                'nome_fase'              => $fase->nome,
-                'titulo_formulario'      => $formulario->titulo,
-                'paginas_fase'           => implode(', ', $paginasFase),
-                'data_liberacao'         => $fase->data_liberacao ? $fase->data_liberacao->format('d/m/Y H:i') : '',
-                'data_encerramento'      => $fase->data_encerramento ? $fase->data_encerramento->format('d/m/Y H:i') : 'Sem data limite',
-                'url_formulario'         => $urlRetomadaIndividual,
-                'link_retomada'          => $urlRetomadaIndividual,
-                'link_retomada_url'      => $urlRetomadaIndividual,
-                'email_template_id'      => $fase->email_template_id,
-                'canal_disparo'          => $canalDisparo,
-                'variaveis_mapeadas'     => is_array($fase->variaveis_map) ? $fase->variaveis_map : [],
+                'nome'               => $nomeDestinatario,
+                'nome_candidato'     => $nomeDestinatario,
+                'email'              => $emailValido ? $emailDestinatario : '',
+                'celular'            => $telefoneDestinatario,
+                'telefone'           => $telefoneDestinatario,
+                'nome_fase'          => $fase->nome,
+                'titulo_formulario'  => $formulario->titulo,
+                'paginas_fase'       => implode(', ', $paginasFase),
+                'data_liberacao'     => $fase->data_liberacao ? $fase->data_liberacao->format('d/m/Y H:i') : '',
+                'data_encerramento'  => $fase->data_encerramento ? $fase->data_encerramento->format('d/m/Y H:i') : 'Sem data limite',
+                'url_formulario'     => $urlRetomadaIndividual,
+                'link_retomada'      => $urlRetomadaIndividual,
+                'link_retomada_url'  => $urlRetomadaIndividual,
+                'email_template_id'  => $fase->email_template_id,
+                'canal_disparo'      => $canalDisparo,
+                'variaveis_mapeadas' => is_array($fase->variaveis_map) ? $fase->variaveis_map : [],
             ];
 
             foreach ($gatilhos as $eventoGatilho) {
@@ -276,6 +288,10 @@ class ProcessarLiberacaoFasesCommand extends Command
         string $prefixoGatilho
     ): void {
         if (!($template->status ?? true)) {
+            return;
+        }
+
+        if ($inscricao && (bool) ($inscricao->legado ?? false)) {
             return;
         }
 
