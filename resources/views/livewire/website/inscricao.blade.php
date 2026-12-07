@@ -313,7 +313,7 @@
                                             class="text-white transition-colors rounded-lg shadow-sm bg-purpura-600 hover:bg-purpura-700 font-bold py-2.5 px-6 flex items-center justify-center gap-2 disabled:opacity-50">
                                         <i class="ph-bold ph-floppy-disk text-base"></i>
                                         <span wire:loading.remove wire:target="concluirFaseAtualEAguardar, uploads">
-                                            {{ $faseAtualConcluidaAguardando ? 'Atualizar Dados desta Fase' : 'Salvar e Concluir Fase Atual' }}
+                                            {{ $faseAtualConcluidaAguardando ? 'Atualizar Dados desta Fase' : 'Tenho Interesse' }}
                                         </span>
                                         <span wire:loading wire:target="concluirFaseAtualEAguardar, uploads">Salvando...</span>
                                     </button>

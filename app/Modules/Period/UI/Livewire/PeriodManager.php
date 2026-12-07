@@ -8,6 +8,7 @@ use Livewire\Attributes\Title;
 use App\Models\Ciclo;
 use App\Models\Curso;
 use App\Models\StatusInscricao;
+use App\Models\Inscricao;
 use App\Models\OfertaVaga;
 use App\Modules\Matricula\Domain\Models\DocumentoExigido;
 use Livewire\WithPagination;
@@ -323,9 +324,7 @@ class PeriodManager extends Component
             'data_fim_matricula'    => !empty($this->data_fim_matricula) ? $this->data_fim_matricula : null,
         ];
 
-        if (\Illuminate\Support\Facades\Schema::hasColumn('ciclos', 'liberar_acesso_estudante')) {
-            $dados['liberar_acesso_estudante'] = (bool) $this->liberar_acesso_estudante;
-        }
+        $dados['liberar_acesso_estudante'] = (bool) $this->liberar_acesso_estudante;
 
         if (\Illuminate\Support\Facades\Schema::hasColumn('ciclos', 'datas_metricas')) {
             $dados['datas_metricas'] = collect($this->datasMetricas)
@@ -383,7 +382,14 @@ class PeriodManager extends Component
 
     private function sincronizarCombinacoesVagas()
     {
-        $cursosDb = Curso::with('turnosVinculados')->get();
+        $cursoIds = collect($this->cursosSelecionados)
+            ->map(fn ($v) => explode('-', (string) $v)[1] ?? null)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $cursosDb = Curso::with('turnosVinculados')->whereIn('id', $cursoIds)->get();
         $unidadesDb = \App\Modules\Unidade\Domain\Models\Unidade::pluck('nome', 'id');
         $turnosDb = \App\Modules\Turno\Domain\Models\Turno::pluck('nome', 'id');
         
@@ -707,15 +713,40 @@ class PeriodManager extends Component
 
     protected function obterQueryFiltrada()
     {
-        $query = Ciclo::with('fases')->withCount('inscricoes');
-        
-        $query->addSelect([
-            'total_vagas' => OfertaVaga::selectRaw('COALESCE(SUM(vagas), 0)')->whereColumn('ciclo_id', 'ciclos.id'),
-            'total_meta' => OfertaVaga::selectRaw('COALESCE(SUM(meta), 0)')->whereColumn('ciclo_id', 'ciclos.id'),
-            'vagas_preenchidas' => \App\Models\Inscricao::selectRaw('COUNT(*)')
-                ->whereColumn('ciclo_id', 'ciclos.id')
-                ->whereHas('statusInscricao', fn($q) => $q->whereIn('nome', ['Aprovado', 'Selecionado']))
-        ]);
+        $idsAprovados = StatusInscricao::whereIn('nome', ['Aprovado', 'Selecionado'])
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $idsAprovadosSql = $idsAprovados ? implode(',', $idsAprovados) : '0';
+
+        // Usa os models para que SoftDeletes e global scopes (FiltraPorVinculo) continuem valendo
+        $inscricoesAgg = Inscricao::query()
+            ->select(
+                'ciclo_id',
+                \Illuminate\Support\Facades\DB::raw('COUNT(*) AS total_inscricoes'),
+                \Illuminate\Support\Facades\DB::raw("SUM(CASE WHEN status_inscricao_id IN ({$idsAprovadosSql}) THEN 1 ELSE 0 END) AS total_preenchidas")
+            )
+            ->groupBy('ciclo_id');
+
+        $ofertasAgg = OfertaVaga::query()
+            ->select(
+                'ciclo_id',
+                \Illuminate\Support\Facades\DB::raw('SUM(vagas) AS total_vagas'),
+                \Illuminate\Support\Facades\DB::raw('SUM(meta) AS total_meta')
+            )
+            ->groupBy('ciclo_id');
+
+        $query = Ciclo::query()
+            ->with('fases')
+            ->leftJoinSub($inscricoesAgg, 'i', 'i.ciclo_id', '=', 'ciclos.id')
+            ->leftJoinSub($ofertasAgg, 'o', 'o.ciclo_id', '=', 'ciclos.id')
+            ->select(
+                'ciclos.*',
+                \Illuminate\Support\Facades\DB::raw('COALESCE(i.total_inscricoes, 0) AS inscricoes_count'),
+                \Illuminate\Support\Facades\DB::raw('COALESCE(i.total_preenchidas, 0) AS vagas_preenchidas'),
+                \Illuminate\Support\Facades\DB::raw('COALESCE(o.total_vagas, 0) AS total_vagas'),
+                \Illuminate\Support\Facades\DB::raw('COALESCE(o.total_meta, 0) AS total_meta')
+            );
         
         if (!empty($this->filtroNome)) {
             $query->where('nome', 'ilike', '%' . $this->filtroNome . '%');
@@ -748,12 +779,20 @@ class PeriodManager extends Component
             $query->orderBy('id', 'desc');
         }
 
+        $dadosModal = $this->modalAberto;
+
         return view('livewire.period.period-manager', [
             'registros' => $query->paginate($this->porPagina),
             'anosDisponiveis' => Ciclo::select('ano')->distinct()->orderBy('ano', 'desc')->pluck('ano'),
-            'unidadesDb' => \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->get(),
-            'cursosDb' => Curso::with(['unidades', 'turnosVinculados'])->whereIn('status', ['Ativo', '1', true])->orderBy('nome')->get(),
-            'statusDisponiveis' => StatusInscricao::orderBy('nome')->get(),
+            'unidadesDb' => $dadosModal
+                ? \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->get()
+                : collect(),
+            'cursosDb' => $dadosModal
+                ? Curso::with(['unidades', 'turnosVinculados'])->whereIn('status', ['Ativo', '1', true])->orderBy('nome')->get()
+                : collect(),
+            'statusDisponiveis' => $dadosModal
+                ? StatusInscricao::orderBy('nome')->get()
+                : collect(),
         ]);
     }
 }

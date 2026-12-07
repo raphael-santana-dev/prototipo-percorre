@@ -4,7 +4,7 @@
     $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
 @endphp
 
-<div class="w-full font-sans relative" wire:poll.8s x-data="{ modalAberto: @entangle('modalAberto') }" x-effect="document.body.classList.toggle('overflow-hidden', modalAberto)">
+<div class="w-full font-sans relative" x-data="{ modalAberto: @entangle('modalAberto') }" x-effect="document.body.classList.toggle('overflow-hidden', modalAberto)">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
     <x-page-header 
         title="Ciclos de Inscrições" 
@@ -784,7 +784,7 @@
                                                 </div>
                                                 <div class="w-full xl:w-20 shrink-0">
                                                     <label class="block text-[10px] font-medium text-gray-500 uppercase mb-1 text-center">Vagas *</label>
-                                                    <input type="number" wire:model.live="ofertasVagas.{{ $index }}.vagas" min="0" class="w-full text-xs rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white py-1.5 font-bold text-center">
+                                                    <input type="number" wire:model.blur="ofertasVagas.{{ $index }}.vagas" min="0" class="w-full text-xs rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white py-1.5 font-bold text-center">
                                                 </div>
                                                 <div class="w-full xl:w-20 shrink-0">
                                                     <label class="block text-[10px] font-medium text-gray-500 uppercase mb-1 text-center">Meta</label>
