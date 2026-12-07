@@ -1311,11 +1311,28 @@ class Inscricao extends Component
             $this->resumeToken = $this->gerarResumeTokenSeguro($this->inscricaoId);
 
             $inscricaoFase = InscricaoModel::with('ciclo')->find($this->inscricaoId);
-            if ($inscricaoFase && (bool) ($inscricaoFase->ciclo?->liberar_acesso_estudante ?? false)) {
-                \App\Modules\Student\Services\StudentAccessService::garantirAcesso(
+            if ($inscricaoFase) {
+                $dadosExtrasFase = [
+                    'link_retomada_url' => route('inscricao.retomar', ['token' => \Illuminate\Support\Facades\Crypt::encrypt($inscricaoFase->id)]),
+                ];
+
+                if ((bool) ($inscricaoFase->ciclo?->liberar_acesso_estudante ?? false)) {
+                    $resAcesso = \App\Modules\Student\Services\StudentAccessService::garantirAcesso(
+                        $inscricaoFase,
+                        marcarMatriculado: false,
+                        dispararNotificacao: true
+                    );
+
+                    if ($resAcesso['ok']) {
+                        $dadosExtrasFase['senha_provisoria'] = $resAcesso['senha_provisoria'] ?? '';
+                        $dadosExtrasFase['link_login']       = route('login');
+                    }
+                }
+
+                \App\Modules\Comunicacao\Services\AutomacaoService::disparar(
+                    'inscricao.finalizada',
                     $inscricaoFase,
-                    marcarMatriculado: false,
-                    dispararNotificacao: true
+                    $dadosExtrasFase
                 );
             }
         }
