@@ -1,71 +1,3 @@
-@if($isEmbed ?? request()->boolean('embed'))
-    <style>
-        header, footer, nav, aside, .navbar, .site-header, .site-footer, .js-topnav, .js-sidebar, .js-public-navbar, .js-public-footer, .js-embed-hide {
-            display: none !important;
-        }
-        body, main {
-            padding-top: 0 !important;
-            margin-top: 0 !important;
-            background: transparent !important;
-        }
-    </style>
-@endif
-
-<style>
-    /* Evita estouro horizontal de fieldset, inputs e selects em telas muito estreitas / iframe */
-    .form-container fieldset {
-        min-width: 0 !important;
-        max-width: 100% !important;
-        width: 100% !important;
-    }
-
-    .form-container input:not([type="checkbox"]):not([type="radio"]),
-    .form-container select,
-    .form-container textarea {
-        min-width: 0 !important;
-        max-width: 100% !important;
-        width: 100% !important;
-        box-sizing: border-box !important;
-    }
-
-    /* Corrige col-span-12 dentro de grid-cols-1 no mobile (remove as 11 colunas/gaps fantasmas) */
-    @media (max-width: 767px) {
-        .form-container .inscricao-grid {
-            grid-template-columns: minmax(0, 1fr) !important;
-        }
-        .form-container .inscricao-grid > * {
-            grid-column: 1 / -1 !important;
-            min-width: 0 !important;
-            max-width: 100% !important;
-        }
-    }
-
-    /* Campos e espaçamentos mais compactos para mobile muito fino e embed estreito */
-    @media (max-width: 480px) {
-        .form-container .card-form {
-            padding: 1rem !important;
-        }
-        .form-container input:not([type="checkbox"]):not([type="radio"]),
-        .form-container select,
-        .form-container textarea {
-            padding: 0.45rem 0.65rem !important;
-            font-size: 0.875rem !important;
-            line-height: 1.25rem !important;
-            min-height: 2.25rem !important;
-        }
-        .form-container label {
-            font-size: 0.8125rem;
-        }
-    }
-
-    html.is-embed .inscricao-wrapper {
-        padding-top: 0.75rem !important;
-        padding-bottom: 0.75rem !important;
-        padding-left: 0.5rem !important;
-        padding-right: 0.5rem !important;
-    }
-</style>
-
 @php
     $formBgUrl = !empty($formSettings['bg_image']) ? asset($formSettings['bg_image']) : null;
     $formBgColor = $formSettings['bg_color'] ?? '#f3f4f6'; 
@@ -175,6 +107,71 @@
      @limpar-storage-inscricao.window="localStorage.removeItem(storageKey)"
      @fase-concluida.window="window.scrollTo({ top: 0, behavior: 'smooth' })"
      @inscricao-concluida.window="window.scrollTo({ top: 0, behavior: 'smooth' })">
+
+    @if($isEmbed ?? request()->boolean('embed'))
+        <style>
+            header, footer, nav, aside, .navbar, .site-header, .site-footer, .js-topnav, .js-sidebar, .js-public-navbar, .js-public-footer, .js-embed-hide {
+                display: none !important;
+            }
+            body, main {
+                padding-top: 0 !important;
+                margin-top: 0 !important;
+                background: transparent !important;
+            }
+        </style>
+    @endif
+
+    <style>
+        .form-container fieldset {
+            min-width: 0 !important;
+            max-width: 100% !important;
+            width: 100% !important;
+        }
+
+        .form-container input:not([type="checkbox"]):not([type="radio"]),
+        .form-container select,
+        .form-container textarea {
+            min-width: 0 !important;
+            max-width: 100% !important;
+            width: 100% !important;
+            box-sizing: border-box !important;
+        }
+
+        @media (max-width: 767px) {
+            .form-container .inscricao-grid {
+                grid-template-columns: minmax(0, 1fr) !important;
+            }
+            .form-container .inscricao-grid > * {
+                grid-column: 1 / -1 !important;
+                min-width: 0 !important;
+                max-width: 100% !important;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .form-container .card-form {
+                padding: 1rem !important;
+            }
+            .form-container input:not([type="checkbox"]):not([type="radio"]),
+            .form-container select,
+            .form-container textarea {
+                padding: 0.45rem 0.65rem !important;
+                font-size: 0.875rem !important;
+                line-height: 1.25rem !important;
+                min-height: 2.25rem !important;
+            }
+            .form-container label {
+                font-size: 0.8125rem;
+            }
+        }
+
+        html.is-embed .inscricao-wrapper {
+            padding-top: 0.75rem !important;
+            padding-bottom: 0.75rem !important;
+            padding-left: 0.5rem !important;
+            padding-right: 0.5rem !important;
+        }
+    </style>
 
     @if($formBgUrl)
         <div class="fixed inset-0 z-0 bg-center bg-no-repeat" style="background-image: url('{{ $formBgUrl }}'); background-size: {{ $bgSize }};"></div>

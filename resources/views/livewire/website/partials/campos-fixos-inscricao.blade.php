@@ -66,11 +66,11 @@
             <label class="block text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">Possui Nome Social? <span class="text-red-500">*</span></label>
             <div class="flex gap-4">
                 <label class="inline-flex items-center cursor-pointer">
-                    <input wire:model.live="possui_nome_social" type="radio" value="sim" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
+                    <input wire:model.live="possui_nome_social" name="possui_nome_social" type="radio" value="sim" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
                     <span class="ml-2 text-gray-700 dark:text-gray-300">Sim</span>
                 </label>
                 <label class="inline-flex items-center cursor-pointer">
-                    <input wire:model.live="possui_nome_social" type="radio" value="nao" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
+                    <input wire:model.live="possui_nome_social" name="possui_nome_social" type="radio" value="nao" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
                     <span class="ml-2 text-gray-700 dark:text-gray-300">Não</span>
                 </label>
             </div>
@@ -122,11 +122,11 @@
             <label class="block text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">Pessoa com Deficiência (PcD)? <span class="text-red-500">*</span></label>
             <div class="flex gap-4">
                 <label class="inline-flex items-center cursor-pointer">
-                    <input wire:model.live="possui_deficiencia" type="radio" value="sim" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
+                    <input wire:model.live="possui_deficiencia" name="possui_deficiencia" type="radio" value="sim" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
                     <span class="ml-2 text-gray-700 dark:text-gray-300">Sim</span>
                 </label>
                 <label class="inline-flex items-center cursor-pointer">
-                    <input wire:model.live="possui_deficiencia" type="radio" value="nao" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
+                    <input wire:model.live="possui_deficiencia" name="possui_deficiencia" type="radio" value="nao" class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
                     <span class="ml-2 text-gray-700 dark:text-gray-300">Não</span>
                 </label>
             </div>
