@@ -128,7 +128,7 @@
                 </a>
                 @endif
                 
-                <a href="{{ route('portal.index') }}" 
+                <!-- <a href="{{ route('portal.index') }}" 
                 x-data="{ hover: false }" 
                 @mouseenter="hover = true; if(sidebarMinimized) { $refs.pop.style.top = ($el.getBoundingClientRect().top + 6) + 'px'; $refs.pop.style.left = $el.getBoundingClientRect().right + 'px'; }" 
                 @mouseleave="hover = false"
@@ -142,7 +142,7 @@
                             Portal Editorial
                         </div>
                     </div>
-                </a>
+                </a> -->
 
                 <a href="{{ route('student.profile') }}" 
                 x-data="{ hover: false }" 
@@ -205,12 +205,12 @@
                                 </span>
                             @endif
 
-                            @feature('sistema.tema')
+                        
                                 <button @click="tema = tema === 'light' ? 'dark' : 'light'" class="flex items-center justify-center p-2 text-white/90 transition-colors rounded-full hover:bg-white/10 dark:text-gray-400 dark:hover:bg-gray-800" title="Alternar Tema">
                                     <i class="text-lg ph ph-moon" x-show="tema === 'light'"></i>
                                     <i class="text-lg ph ph-sun text-ponkan-500" x-show="tema === 'dark'" x-cloak></i>
                                 </button>
-                            @endfeature
+                            
                             
                             <button @click="toggleLayout()" class="hidden md:flex items-center justify-center p-2 text-white/90 transition-colors rounded-full hover:bg-white/10 dark:text-gray-400 dark:hover:bg-gray-800" title="Alterar Posição do Menu">
                                 <i class="text-lg ph ph-layout" x-show="layoutMode === 'top'"></i>
