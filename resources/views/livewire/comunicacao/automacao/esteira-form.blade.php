@@ -26,7 +26,7 @@
         ],
         'lista_manual' => [
             'titulo' => 'Lista manual',
-            'desc'   => 'Colar e-mails manualmente',
+            'desc'   => 'Colar e-mails ou telefones',
             'icone'  => 'ph-envelope-simple',
         ],
     ];
@@ -78,6 +78,8 @@
             default                    => 'Agendamento personalizado',
         };
     };
+
+    $resumoPub = $this->resumoEstimativaPublico;
 @endphp
 
 <div class="w-full relative font-sans">
@@ -277,7 +279,7 @@
                                     @endforeach
                                 </div>
                                 <p class="text-[11px] text-gray-400 mt-1.5">
-                                    {{ count($status_ids) === 0 ? 'Incluindo inscritos em qualquer situação.' : 'Enviando apenas para as situações marcadas acima.' }}
+                                    {{ count($status_ids) === 0 ? 'Incluindo inscritos em qualquer situação (exceto registros Legado).' : 'Enviando apenas para as situações marcadas acima (exceto registros Legado).' }}
                                 </p>
                             </div>
                         @endif
@@ -598,7 +600,7 @@
                                                     <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
                                                         Data e hora do envio <span class="text-red-500">*</span>
                                                     </label>
-                                                    <input type="datetime-local" wire:model="etapas.{{ $index }}.data_disparo" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-2 px-2.5">
+                                                    <input type="datetime-local" wire:model.live.debounce.400ms="etapas.{{ $index }}.data_disparo" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-2 px-2.5">
                                                     @error("etapas.{$index}.data_disparo") <span class="text-[11px] text-red-600 block mt-1">{{ $message }}</span> @enderror
                                                 </div>
                                             @elseif($usaAtrasoObrigatorio || $usaAtrasoOpcional)
@@ -611,7 +613,7 @@
                                                         <input type="number"
                                                                min="{{ $usaAtrasoOpcional ? 0 : 1 }}"
                                                                max="365"
-                                                               wire:model.live="etapas.{{ $index }}.atraso_valor"
+                                                               wire:model.live.debounce.400ms="etapas.{{ $index }}.atraso_valor"
                                                                class="w-20 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs text-center py-2">
                                                         <select wire:model.live="etapas.{{ $index }}.atraso_unidade" class="flex-1 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-xs py-2 px-2.5">
                                                             <option value="dias">dia(s)</option>
@@ -866,11 +868,64 @@
                         </span>
                     </div>
                     <div class="text-3xl font-bold text-gray-900 dark:text-white mt-1.5">
-                        {{ number_format($this->estimativaPublicoAtual, 0, ',', '.') }}
+                        {{ number_format($resumoPub['total_elegiveis'] ?? 0, 0, ',', '.') }}
                     </div>
                     <p class="text-[11px] text-gray-400 mt-1">
-                        Atualizado automaticamente conforme os filtros selecionados.
+                        Atualizado automaticamente conforme filtros e prazo da 1ª mensagem.
                     </p>
+
+                    <div class="mt-3.5 pt-3 border-t border-gray-100 dark:border-gray-700 space-y-1.5 text-xs">
+                        <div class="flex items-center justify-between">
+                            <span class="text-gray-600 dark:text-gray-400 flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                                Recebem agora (1ª msg)
+                            </span>
+                            <span class="font-bold text-emerald-700 dark:text-emerald-400">
+                                {{ number_format($resumoPub['recebem_agora'] ?? 0, 0, ',', '.') }}
+                            </span>
+                        </div>
+
+                        <div class="flex items-center justify-between">
+                            <span class="text-gray-600 dark:text-gray-400 flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+                                Aguardando prazo
+                            </span>
+                            <span class="font-bold text-amber-700 dark:text-amber-400">
+                                {{ number_format($resumoPub['aguardando_prazo'] ?? 0, 0, ',', '.') }}
+                            </span>
+                        </div>
+
+                        @if(($resumoPub['fora_prazo_retroativo'] ?? 0) > 0)
+                            <div class="flex items-center justify-between"
+                                 title="O prazo desta etapa venceu antes da criação da esteira (ative 'Disparar também para prazos já vencidos' se quiser incluí-los)">
+                                <span class="text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
+                                    <span class="w-2 h-2 rounded-full bg-gray-400 shrink-0"></span>
+                                    Poupados (prazo passado)
+                                </span>
+                                <span class="font-semibold text-gray-600 dark:text-gray-300">
+                                    {{ number_format($resumoPub['fora_prazo_retroativo'], 0, ',', '.') }}
+                                </span>
+                            </div>
+                        @endif
+
+                        @if(($resumoPub['ja_processados'] ?? 0) > 0)
+                            <div class="flex items-center justify-between">
+                                <span class="text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
+                                    <span class="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
+                                    Já processados na 1ª msg
+                                </span>
+                                <span class="font-semibold text-blue-700 dark:text-blue-400">
+                                    {{ number_format($resumoPub['ja_processados'], 0, ',', '.') }}
+                                </span>
+                            </div>
+                        @endif
+
+                        @if(($resumoPub['fora_horario_comercial'] ?? false) && ($resumoPub['recebem_agora'] ?? 0) > 0)
+                            <p class="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md px-2.5 py-1.5 mt-2">
+                                Fora do horário comercial (08h–20h): os disparos prontos aguardarão o próximo horário comercial.
+                            </p>
+                        @endif
+                    </div>
                 </div>
 
                 {{-- MAPA RESUMIDO DA SEQUÊNCIA --}}
@@ -930,18 +985,18 @@
                     @endif
 
                     <label class="flex items-start gap-2.5 cursor-pointer">
-                        <input type="checkbox" wire:model="apenas_horario_comercial" class="mt-0.5 rounded text-purpura-600 border-gray-300">
+                        <input type="checkbox" wire:model.live="apenas_horario_comercial" class="mt-0.5 rounded text-purpura-600 border-gray-300">
                         <div class="text-xs">
                             <span class="font-medium text-gray-900 dark:text-white block">Respeitar horário comercial</span>
                             <span class="text-[11px] text-gray-500">Envia mensagens apenas entre 08h e 20h.</span>
                         </div>
                     </label>
 
-                    <label class="flex items-start gap-2.5 p-3 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer">
-                        <input type="checkbox" wire:model="incluir_retroativos" class="mt-0.5 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
+                    <label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition {{ $incluir_retroativos ? 'border-amber-300 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/20' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-900/40' }}">
+                        <input type="checkbox" wire:model.live="incluir_retroativos" class="mt-0.5 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
                         <div class="text-xs">
                             <span class="font-semibold text-gray-900 dark:text-white block">Disparar também para prazos já vencidos (retroativo)</span>
-                            <span class="text-gray-500 dark:text-gray-400">Se desmarcado (padrão), etapas como "3 dias após a inscrição" só disparam para quem atingir esse prazo a partir da criação desta esteira.</span>
+                            <span class="text-[11px] text-gray-500 dark:text-gray-400">Se desmarcado (padrão), etapas como "3 dias após a inscrição" só disparam para quem atingir esse prazo a partir da criação desta esteira.</span>
                         </div>
                     </label>
                 </div>
