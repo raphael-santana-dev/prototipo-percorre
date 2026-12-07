@@ -70,10 +70,10 @@
         </div>
     @endif
 
-    <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
         {{-- COLUNA ESQUERDA (8 COLUNAS): INSCRIÇÃO ATUAL, FORMULÁRIOS E SOLICITAÇÕES --}}
-        <div class="xl:col-span-8 min-w-0 space-y-6">
+        <div class="lg:col-span-8 min-w-0 space-y-6">
 
             {{-- CARD: INSCRIÇÃO ATUAL --}}
             @if($inscricao)
@@ -123,8 +123,8 @@
 
                     {{-- BARRA DE AÇÕES RESPONSIVA (SEM QUEBRA DESALINHADA) --}}
                     <div class="pt-3 border-t border-gray-100 dark:border-gray-700 space-y-3">
-                        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-                            <div class="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between flex-wrap gap-2.5">
+                            <div class="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
                                 <button type="button"
                                         wire:click="abrirDetalhesInscricao({{ $inscricao->id }})"
                                         class="w-full sm:w-auto h-9 px-3.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200 rounded-lg text-xs font-semibold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
@@ -149,7 +149,7 @@
 
                             <button type="button"
                                     wire:click="abrirModalSolicitacao"
-                                    class="w-full md:w-auto h-9 px-3.5 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg text-xs font-semibold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0">
+                                    class="w-full sm:w-auto h-9 px-3.5 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg text-xs font-semibold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0">
                                 <i class="ph ph-arrows-left-right text-sm"></i> Solicitar Troca de Curso/Unidade
                             </button>
                         </div>
@@ -281,7 +281,7 @@
         </div>
 
         {{-- COLUNA DIREITA (4 COLUNAS): HISTÓRICO DE TODAS AS INSCRIÇÕES --}}
-        <div class="xl:col-span-4 min-w-0">
+        <div class="lg:col-span-4 min-w-0">
             <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
                 <div class="px-4 sm:px-5 py-3.5 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
                     <h3 class="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-200">
