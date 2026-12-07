@@ -936,6 +936,14 @@
                             <span class="text-[11px] text-gray-500">Envia mensagens apenas entre 08h e 20h.</span>
                         </div>
                     </label>
+
+                    <label class="flex items-start gap-2.5 p-3 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer">
+                        <input type="checkbox" wire:model="incluir_retroativos" class="mt-0.5 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
+                        <div class="text-xs">
+                            <span class="font-semibold text-gray-900 dark:text-white block">Disparar também para prazos já vencidos (retroativo)</span>
+                            <span class="text-gray-500 dark:text-gray-400">Se desmarcado (padrão), etapas como "3 dias após a inscrição" só disparam para quem atingir esse prazo a partir da criação desta esteira.</span>
+                        </div>
+                    </label>
                 </div>
 
                 {{-- BOTÃO PRINCIPAL --}}

@@ -165,6 +165,13 @@
                                 </select>
                             </div>
                         @endif
+
+                        @if(in_array($filtro_publico, ['unidade', 'curso', 'respostas_formulario'], true))
+                            <div class="md:col-span-2 text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1.5 pt-1">
+                                <i class="ph ph-info text-purpura-600"></i>
+                                <span>Inscrições marcadas como <strong>Legado</strong> são desconsideradas automaticamente neste filtro.</span>
+                            </div>
+                        @endif
                     </div>
                 @endif
 

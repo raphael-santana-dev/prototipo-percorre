@@ -6,6 +6,7 @@ use Livewire\Component;
 use Livewire\WithFileUploads;
 use Livewire\Attributes\Computed;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Models\User;
 use App\Models\Inscricao;
 use App\Modules\Comunicacao\Domain\Models\Comunicado;
@@ -22,15 +23,15 @@ class ComunicadoForm extends Component
     public array $destinatarios = [];
     public array $cc = [];
     public array $bcc = [];
-    
+
     public $anexos_upload = [];
     public string $tipo_envio = 'imediato';
     public string $data_agendamento = '';
 
     public array $breadcrumbs = [];
 
-    public string $modo_selecao = 'manual'; 
-    public string $filtro_publico = ''; 
+    public string $modo_selecao = 'manual';
+    public string $filtro_publico = '';
     public string $filtro_role = '';
     public string $filtro_unidade = '';
     public string $filtro_curso = '';
@@ -122,7 +123,15 @@ class ComunicadoForm extends Component
 
     protected function obterEmailsInscricoesFiltradas(): array
     {
-        $query = Inscricao::query()->whereNotNull('email');
+        $query = Inscricao::query()
+            ->whereNotNull('email')
+            ->where('email', '!=', '');
+
+        if (Schema::hasColumn('inscricoes', 'legado')) {
+            $query->where(function ($q) {
+                $q->where('legado', false)->orWhereNull('legado');
+            });
+        }
 
         if (!empty($this->filtro_ciclo)) {
             $query->where('ciclo_id', $this->filtro_ciclo);
@@ -209,7 +218,7 @@ class ComunicadoForm extends Component
         if (!$this->autorizarAcao('comunicacao.comunicados.cadastrar', 'disparar ou agendar comunicado')) {
             return null;
         }
-        
+
         $this->destinatarios = array_values(array_filter(array_map('trim', $this->destinatarios)));
         $this->cc = array_values(array_filter(array_map('trim', $this->cc)));
         $this->bcc = array_values(array_filter(array_map('trim', $this->bcc)));
@@ -230,7 +239,7 @@ class ComunicadoForm extends Component
             'template_id'     => 'required|exists:email_templates,id',
             'destinatarios'   => 'required|array|min:1',
             'destinatarios.*' => 'email',
-            'anexos_upload.*' => 'max:10240', 
+            'anexos_upload.*' => 'max:10240',
         ];
 
         if ($this->tipo_envio === 'agendado') {
@@ -263,13 +272,23 @@ class ComunicadoForm extends Component
             'bcc'              => $this->bcc,
             'anexos'           => $caminhosAnexos,
             'data_agendamento' => $dataEnvio,
-            'status'           => 'pendente', 
+            'status'           => 'pendente',
         ]);
 
         $template = EmailTemplate::find($this->template_id);
+        $temColunaLegado = Schema::hasColumn('inscricoes', 'legado');
+
         foreach ($this->destinatarios as $email) {
-            $user = User::where('email', $email)->first();
-            $inscricao = Inscricao::where('email', $email)->latest()->first();
+            $emailLower = mb_strtolower(trim($email), 'UTF-8');
+            $user = User::whereRaw('LOWER(email) = ?', [$emailLower])->first();
+
+            $inscricaoQuery = Inscricao::whereRaw('LOWER(email) = ?', [$emailLower]);
+            if ($temColunaLegado) {
+                $inscricaoQuery->where(function ($q) {
+                    $q->where('legado', false)->orWhereNull('legado');
+                });
+            }
+            $inscricao = $inscricaoQuery->latest('id')->first();
 
             \App\Modules\Comunicacao\Domain\Models\ComunicacaoLog::create([
                 'comunicado_id'    => $comunicado->id,
@@ -279,7 +298,7 @@ class ComunicadoForm extends Component
                 'corpo'            => \App\Modules\Comunicacao\Services\EmailParserService::parseTexto($template->corpo, $inscricao, ['user' => $user]),
                 'anexos'           => $caminhosAnexos,
                 'data_agendamento' => $dataEnvio,
-                'status'           => 'pendente'
+                'status'           => 'pendente',
             ]);
         }
 

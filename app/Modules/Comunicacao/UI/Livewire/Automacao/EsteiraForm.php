@@ -54,6 +54,7 @@ class EsteiraForm extends Component
 
     public bool $revalidar_condicoes_no_envio = true;
     public bool $apenas_horario_comercial = false;
+    public bool $incluir_retroativos = false;
 
     public array $etapas = [];
     public array $breadcrumbs = [];
@@ -96,6 +97,7 @@ class EsteiraForm extends Component
 
             $this->revalidar_condicoes_no_envio = (bool) $esteira->revalidar_condicoes_no_envio;
             $this->apenas_horario_comercial     = (bool) $esteira->apenas_horario_comercial;
+            $this->incluir_retroativos          = (bool) ($cond['incluir_retroativos'] ?? false);
 
             foreach ($esteira->etapas as $et) {
                 $condEtapa = is_array($et->condicoes_etapa) ? $et->condicoes_etapa : [];
@@ -554,6 +556,7 @@ class EsteiraForm extends Component
             'progresso_preenchimento' => $this->progresso_preenchimento,
             'regras_dinamicas'        => array_values(array_filter($this->regras_dinamicas, fn($r) => !empty($r['campo']))),
             'emails_manuais'          => $emailsManuais,
+            'incluir_retroativos'     => $this->incluir_retroativos,
         ];
     }
 

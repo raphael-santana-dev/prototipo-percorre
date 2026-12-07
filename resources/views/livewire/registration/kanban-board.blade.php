@@ -3,10 +3,14 @@
     $isDev = $u?->hasRole('dev') ?? false;
     $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
     $podeMoverKanban = $pode('inscricao.inscritos.status');
+    $podeSelecionar  = $pode('inscricao.inscritos.selecionar');
+    $podeVerLaudo    = $pode('inscricao.inscritos.visualizar_laudo');
+    $podeVisualizar  = $pode('inscricao.inscritos.visualizar');
+    $podeDetalhar    = $pode('inscricao.inscritos.detalhar');
 @endphp
 
 <div class="font-sans flex flex-col transition-all duration-300 w-full overflow-hidden relative"
-     x-data="{ modoExpandido: false, navbarOculta: false }"
+     x-data="{ modoExpandido: false, navbarOculta: false, selecionados: $wire.entangle('selecionados') }"
      x-init="
         $watch('modoExpandido', val => document.body.classList.toggle('modo-expandido', val));
         $watch('navbarOculta', val => document.body.classList.toggle('navbar-oculta', val));
@@ -143,7 +147,7 @@
                     </div>
                 </div>
 
-                @if($pode('inscricao.inscritos.selecionar'))
+                @if($podeSelecionar)
                     <div class="flex flex-wrap items-center gap-3 text-sm mt-2 xl:mt-0 w-full xl:w-auto justify-start xl:justify-end shrink-0">
                         <span class="text-[10px] font-bold text-gray-500 uppercase tracking-widest hidden sm:inline-block">Seleção Rápida:</span>
                         <button wire:click="selecionarTop(10)" class="text-purpura-600 font-bold hover:underline">Top 10</button> &middot;
@@ -155,13 +159,13 @@
         </div>
 
         {{-- BARRA ESCURA DE AÇÕES EM LOTE --}}
-        @if($pode('inscricao.inscritos.selecionar') && $podeMoverKanban)
-            <div x-data="{ count: @entangle('selecionados').live }" x-show="count.length > 0" x-cloak 
+        @if($podeSelecionar && $podeMoverKanban)
+            <div x-show="selecionados.length > 0" x-cloak
                  class="bg-gray-900 dark:bg-gray-800 border border-gray-800 dark:border-gray-700 p-3 rounded-lg flex flex-col lg:flex-row justify-between items-center gap-4 shadow-sm w-full transition-all">
-                
+
                 <div class="flex items-center shrink-0">
-                    <span class="font-medium text-white text-sm"><span x-text="count.length"></span> inscrições selecionadas</span>
-                    <button wire:click="$set('selecionados', [])" class="ml-4 text-xs text-gray-400 hover:text-white font-medium transition">Limpar Seleção</button>
+                    <span class="font-medium text-white text-sm"><span x-text="selecionados.length"></span> inscrições selecionadas</span>
+                    <button type="button" @click="selecionados = []" class="ml-4 text-xs text-gray-400 hover:text-white font-medium transition">Limpar Seleção</button>
                 </div>
                 
                 <div class="flex flex-wrap items-center justify-end gap-3 w-full lg:w-auto">
@@ -185,42 +189,13 @@
     {{-- ÁREA DAS COLUNAS DO KANBAN --}}
     <div class="flex-1 flex gap-4 overflow-hidden relative z-10">
         
-        <div class="flex-1 overflow-x-auto overflow-y-hidden custom-scrollbar pb-4"
-             x-data="{
-                 initSortable() {
-                     document.querySelectorAll('.kanban-coluna').forEach(el => {
-                         if (el._sortable) {
-                             el._sortable.destroy();
-                         }
-                         el._sortable = new Sortable(el, {
-                             group: 'crm-pipeline', 
-                             disabled: {{ $podeMoverKanban ? 'false' : 'true' }},
-                             animation: 150,
-                             ghostClass: 'opacity-50',
-                             onEnd: (evt) => {
-                                 let inscricaoId = evt.item.dataset.id;
-                                 let novoStatusId = evt.to.dataset.status;
-                                 if(evt.from !== evt.to) {
-                                     @this.atualizarStatus(inscricaoId, novoStatusId);
-                                 }
-                             }
-                         });
-                     });
-                 }
-             }" 
-             x-init="
-                 initSortable();
-                 document.addEventListener('livewire:navigated', () => initSortable());
-                 if (window.Livewire) {
-                     Livewire.hook('morph.updated', () => { initSortable(); });
-                 }
-             ">
-             
+        <div class="flex-1 overflow-x-auto overflow-y-hidden custom-scrollbar pb-4">
+
             <div class="flex h-full gap-4 items-start w-max px-1">
                 @if($colunas->isNotEmpty())
                     @foreach($colunas as $coluna)
-                        <div class="w-80 flex flex-col max-h-full bg-gray-100/50 border border-gray-200 dark:bg-gray-800/40 dark:border-gray-700 rounded-xl overflow-hidden shrink-0">
-                            
+                        <div wire:key="col-wrapper-{{ $coluna->id }}" class="w-80 flex flex-col max-h-full bg-gray-100/50 border border-gray-200 dark:bg-gray-800/40 dark:border-gray-700 rounded-xl overflow-hidden shrink-0">
+
                             <div class="p-4 bg-gray-100 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center shrink-0">
                                 <h3 class="font-bold text-gray-700 dark:text-gray-300 text-xs uppercase tracking-wide">{{ $coluna->nome }}</h3>
                                 <span class="tag tag--small tag--outline tag--neutral shadow-sm">
@@ -228,9 +203,28 @@
                                 </span>
                             </div>
 
-                            <div class="p-3 flex-1 overflow-y-auto custom-scrollbar kanban-coluna space-y-3 min-h-[150px]" 
+                            <div class="p-3 flex-1 overflow-y-auto custom-scrollbar kanban-coluna space-y-3 min-h-[150px]"
+                                 wire:key="kanban-col-{{ $coluna->id }}"
                                  data-status="{{ $coluna->id }}"
-                                 x-on:scroll.debounce.150ms="if ($el.scrollTop + $el.clientHeight >= $el.scrollHeight - 60) { $wire.carregarMais({{ $coluna->id }}) }">
+                                 x-init="
+                                     const initCol = () => {
+                                         if (typeof Sortable === 'undefined') return setTimeout(initCol, 50);
+                                         if ($el._sortable) $el._sortable.destroy();
+                                         $el._sortable = new Sortable($el, {
+                                             group: 'crm-pipeline',
+                                             disabled: {{ $podeMoverKanban ? 'false' : 'true' }},
+                                             animation: 150,
+                                             ghostClass: 'opacity-50',
+                                             onEnd: (evt) => {
+                                                 if (evt.from !== evt.to) {
+                                                     $wire.atualizarStatus(evt.item.dataset.id, evt.to.dataset.status);
+                                                 }
+                                             }
+                                         });
+                                     };
+                                     initCol();
+                                 "
+                                 x-on:scroll.debounce.200ms="if ($el.scrollTop + $el.clientHeight >= $el.scrollHeight - 80) { $wire.carregarMais({{ $coluna->id }}) }">
                                 
                                 @if(isset($inscricoesGrupadas[$coluna->id]))
                                     @foreach($inscricoesGrupadas[$coluna->id] as $inscricao)
@@ -239,20 +233,19 @@
                                             
                                             <div class="flex justify-between items-start gap-1">
                                                 <div class="flex items-center gap-2">
-                                                    @if($pode('inscricao.inscritos.selecionar'))
-                                                        <input type="checkbox" wire:model.live="selecionados" value="{{ $inscricao->id }}" class="rounded text-purpura-600 border-gray-300 w-4 h-4 cursor-pointer" onmousedown="event.stopPropagation()">
+                                                    @if($podeSelecionar)
+                                                        <input type="checkbox" x-model="selecionados" value="{{ $inscricao->id }}" class="rounded text-purpura-600 border-gray-300 w-4 h-4 cursor-pointer" onmousedown="event.stopPropagation()">
                                                     @endif
                                                     <span class="text-[10px] font-bold text-gray-400 font-mono">#{{ str_pad($inscricao->id, 4, '0', STR_PAD_LEFT) }}</span>
                                                 </div>
-                                                
+
                                                 <div class="flex items-center gap-1" onmousedown="event.stopPropagation()">
                                                     @php
-                                                        $isPcdKanban = in_array(strtolower((string) ($inscricao->possui_deficiencia ?? 'nao')), ['sim', '1', 'true', 's'], true);
-                                                        $dinKanban = is_string($inscricao->dados_dinamicos) ? (json_decode($inscricao->dados_dinamicos, true) ?: []) : ($inscricao->dados_dinamicos ?? []);
-                                                        $temLaudoKanban = !empty($dinKanban['laudo_pcd']);
+                                                        $isPcdKanban    = in_array(strtolower((string) ($inscricao->possui_deficiencia ?? 'nao')), ['sim', '1', 'true', 's'], true);
+                                                        $temLaudoKanban = (bool) ($inscricao->tem_laudo_pcd ?? false);
                                                     @endphp
                                                     @if($isPcdKanban)
-                                                        @if($temLaudoKanban && $pode('inscricao.inscritos.visualizar_laudo'))
+                                                        @if($temLaudoKanban && $podeVerLaudo)
                                                             <button type="button"
                                                                     wire:click.stop="abrirModalLaudoPcd({{ $inscricao->id }})"
                                                                     class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 hover:bg-indigo-100 hover:border-indigo-400 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-700 transition cursor-pointer shadow-2xs"
@@ -313,7 +306,7 @@
                                                 </span>
                                                 
                                                 <div class="flex items-center gap-0.5">
-                                                    @if($pode('inscricao.inscritos.visualizar'))
+                                                    @if($podeVisualizar)
                                                         <button type="button" @click="$dispatch('open-quick-view-drawer'); $wire.showContactInfo({{ $inscricao->id }})" class="p-1.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-700 rounded-lg transition" title="Ver Contatos e Endereço">
                                                             <i class="ph-bold ph-address-book text-[16px]"></i>
                                                         </button>
@@ -324,7 +317,7 @@
                                                             <i class="ph-bold ph-eye text-[16px]"></i>
                                                         </button>
                                                     @endif
-                                                    @if($pode('inscricao.inscritos.detalhar'))
+                                                    @if($podeDetalhar)
                                                         <a href="{{ route('inscricoes.show', $inscricao->id) }}" target="_blank" class="p-1.5 text-gray-400 hover:text-pistache-600 hover:bg-pistache-50 dark:hover:bg-gray-700 rounded-lg transition" title="Ficha Completa da Inscrição">
                                                             <i class="ph-bold ph-arrow-square-out text-[16px]"></i>
                                                         </a>

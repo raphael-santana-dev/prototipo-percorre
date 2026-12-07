@@ -16,6 +16,7 @@ use App\Models\ConfiguracaoGeral;
 use App\Models\SystemTask;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\Turno\Domain\Models\Turno;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Renderless;
 use App\Traits\ValidaAcesso;
@@ -101,43 +102,71 @@ class KanbanBoard extends Component
         }
     }
 
-    public function getEsquemaFiltrosProperty(): array
+    #[Computed]
+    public function esquemaFiltros(): array
     {
-        $user = auth()->user();
-        $unidadesQuery = Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome');
-        if (!$user->hasRole('dev') && method_exists($user, 'unidades') && $user->unidades()->count() > 0) {
-            $unidadesQuery->whereIn('id', $user->unidades->pluck('id'));
-        }
+        $user        = auth()->user();
+        $cacheUniKey = $user->hasRole('dev') ? 'kanban_unidades_opts_dev' : 'kanban_unidades_opts_u_' . $user->id;
 
-        $unidadesOpcoes = $unidadesQuery->pluck('nome', 'id')->toArray();
-        $cursosOpcoes   = Curso::whereIn('status', ['Ativo', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray();
-        $turnosOpcoes   = Turno::orderBy('nome')->pluck('nome', 'id')->toArray();
-
-        $etapasOpcoes     = [];
-        $intervalosOpcoes = [];
-
-        if (!empty($this->cicloId)) {
-            foreach (\App\Models\Etapa::where('ciclo_id', $this->cicloId)->orderBy('numero')->get() as $et) {
-                $etapasOpcoes[(string) $et->numero] = "Passo {$et->numero} - {$et->nome}";
+        $unidadesOpcoes = Cache::remember($cacheUniKey, 600, function () use ($user) {
+            $q = Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome');
+            if (!$user->hasRole('dev') && method_exists($user, 'unidades') && $user->unidades()->count() > 0) {
+                $q->whereIn('id', $user->unidades->pluck('id'));
             }
+            return $q->pluck('nome', 'id')->toArray();
+        });
 
-            $cicloRef = Ciclo::find($this->cicloId);
-            $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
-                ? (json_decode($cicloRef->datas_metricas, true) ?: [])
-                : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
+        $dropdowns = Cache::remember('filtros_registration_arr', 3600, function () {
+            return [
+                'status'   => StatusInscricao::orderBy('nome')->pluck('nome', 'id')->toArray(),
+                'ciclos'   => Ciclo::orderBy('id', 'desc')->pluck('nome', 'id')->toArray(),
+                'unidades' => Unidade::whereIn('status', ['Ativa', '1', true])->pluck('nome', 'id')->toArray(),
+                'turnos'   => Turno::orderBy('nome')->pluck('nome', 'id')->toArray(),
+                'cursos'   => Curso::whereIn('status', ['Ativo', '1', true])->pluck('nome', 'id')->toArray(),
+            ];
+        });
 
-            foreach ($datasMetricasRaw as $idx => $dm) {
-                if (empty($dm['data_inicio'])) {
-                    continue;
+        $dadosCicloCache = !empty($this->cicloId)
+            ? Cache::remember("filtros_ciclo_meta_{$this->cicloId}", 300, function () {
+                $etapasOpcoes     = [];
+                $intervalosOpcoes = [];
+
+                foreach (\App\Models\Etapa::where('ciclo_id', $this->cicloId)->orderBy('numero')->get(['numero', 'nome']) as $et) {
+                    $etapasOpcoes[(string) $et->numero] = "Passo {$et->numero} - {$et->nome}";
                 }
-                $chaveDm = (string) ($dm['id'] ?? $idx);
-                $iniFmt  = \Carbon\Carbon::parse($dm['data_inicio'])->format('d/m/Y H:i');
-                $fimFmt  = !empty($dm['data_fim']) ? \Carbon\Carbon::parse($dm['data_fim'])->format('d/m/Y H:i') : 'Em aberto';
-                $nomeDm  = trim((string) ($dm['nome'] ?? 'Intervalo ' . ($idx + 1)));
 
-                $intervalosOpcoes[$chaveDm] = "{$nomeDm} ({$iniFmt} até {$fimFmt})";
-            }
-        }
+                $cicloRef = Ciclo::select(['id', 'datas_metricas'])->find($this->cicloId);
+                $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
+                    ? (json_decode($cicloRef->datas_metricas, true) ?: [])
+                    : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
+
+                foreach ($datasMetricasRaw as $idx => $dm) {
+                    if (empty($dm['data_inicio'])) {
+                        continue;
+                    }
+                    $chaveDm = (string) ($dm['id'] ?? $idx);
+                    $iniFmt  = \Carbon\Carbon::parse($dm['data_inicio'])->format('d/m/Y H:i');
+                    $fimFmt  = !empty($dm['data_fim']) ? \Carbon\Carbon::parse($dm['data_fim'])->format('d/m/Y H:i') : 'Em aberto';
+                    $nomeDm  = trim((string) ($dm['nome'] ?? 'Intervalo ' . ($idx + 1)));
+
+                    $intervalosOpcoes[$chaveDm] = "{$nomeDm} ({$iniFmt} até {$fimFmt})";
+                }
+
+                $camposCiclo = \App\Models\CampoFormulario::where('ciclo_id', $this->cicloId)
+                    ->orderBy('etapa')
+                    ->orderBy('ordem')
+                    ->get();
+
+                return [
+                    'etapas'     => $etapasOpcoes,
+                    'intervalos' => $intervalosOpcoes,
+                    'dinamicos'  => $this->mapearCamposDinamicosParaFiltro($camposCiclo),
+                ];
+            })
+            : ['etapas' => [], 'intervalos' => [], 'dinamicos' => []];
+
+        $etapasOpcoes       = $dadosCicloCache['etapas'];
+        $intervalosOpcoes   = $dadosCicloCache['intervalos'];
         $etapasOpcoes['99'] = 'Finalizado (Concluído)';
 
         $fixos = [];
@@ -156,121 +185,19 @@ class KanbanBoard extends Component
         }
 
         $fixos = array_merge($fixos, [
-            [
-                'key'          => 'unidade_id',
-                'column'       => 'unidade_id',
-                'label'        => 'Unidades (1 ou mais)',
-                'icon'         => 'ph-buildings',
-                'type'         => 'multiselect',
-                'options'      => $unidadesOpcoes,
-                'default_open' => true,
-                'section'      => 'Filtros do Fluxo',
-            ],
-            [
-                'key'          => 'curso_id',
-                'column'       => 'curso_id',
-                'label'        => 'Cursos (1 ou mais)',
-                'icon'         => 'ph-graduation-cap',
-                'type'         => 'multiselect',
-                'options'      => $cursosOpcoes,
-                'default_open' => true,
-                'section'      => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'turno_id',
-                'column'  => 'turno_id',
-                'label'   => 'Turnos',
-                'icon'    => 'ph-clock',
-                'type'    => 'multiselect',
-                'options' => $turnosOpcoes,
-                'section' => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'origem',
-                'column'  => 'origem',
-                'label'   => 'Origem da Inscrição',
-                'icon'    => 'ph-globe',
-                'type'    => 'multiselect',
-                'options' => [
-                    'formulario' => 'Formulário Web',
-                    'importacao' => 'Importação',
-                    'manual'     => 'Cadastro Manual',
-                ],
-                'section' => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'possui_deficiencia',
-                'column'  => 'possui_deficiencia',
-                'label'   => 'Pessoa com Deficiência (PcD)',
-                'icon'    => 'ph-wheelchair',
-                'type'    => 'select',
-                'options' => [
-                    'sim' => 'Sim (PcD)',
-                    'nao' => 'Não',
-                ],
-                'section' => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'matriculado',
-                'column'  => 'matriculado',
-                'label'   => 'Situação da Matrícula',
-                'icon'    => 'ph-student',
-                'type'    => 'select',
-                'options' => [
-                    '1' => 'Matriculado (Acesso Ativo)',
-                    '0' => 'Não Matriculado / Pendente',
-                ],
-                'section' => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'legado',
-                'column'  => 'legado',
-                'label'   => 'Registro Legado',
-                'icon'    => 'ph-archive',
-                'type'    => 'select',
-                'options' => [
-                    '0' => 'Não (Atuais)',
-                    '1' => 'Sim (Somente Leitura)',
-                ],
-                'section' => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'etapa_atual',
-                'column'  => 'etapa_atual',
-                'label'   => 'Etapa do Formulário',
-                'icon'    => 'ph-steps',
-                'type'    => 'multiselect',
-                'options' => $etapasOpcoes,
-                'section' => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'created_at',
-                'column'  => 'created_at',
-                'label'   => 'Período de Cadastro',
-                'icon'    => 'ph-calendar',
-                'type'    => 'date_range',
-                'section' => 'Filtros do Fluxo',
-            ],
-            [
-                'key'     => 'data_inscricao',
-                'column'  => 'data_inscricao',
-                'label'   => 'Data da Submissão',
-                'icon'    => 'ph-calendar-check',
-                'type'    => 'date_range',
-                'section' => 'Filtros do Fluxo',
-            ],
+            ['key' => 'unidade_id', 'column' => 'unidade_id', 'label' => 'Unidades (1 ou mais)', 'icon' => 'ph-buildings', 'type' => 'multiselect', 'options' => $unidadesOpcoes, 'default_open' => true, 'section' => 'Filtros do Fluxo'],
+            ['key' => 'curso_id', 'column' => 'curso_id', 'label' => 'Cursos (1 ou mais)', 'icon' => 'ph-graduation-cap', 'type' => 'multiselect', 'options' => $dropdowns['cursos'], 'default_open' => true, 'section' => 'Filtros do Fluxo'],
+            ['key' => 'turno_id', 'column' => 'turno_id', 'label' => 'Turnos', 'icon' => 'ph-clock', 'type' => 'multiselect', 'options' => $dropdowns['turnos'], 'section' => 'Filtros do Fluxo'],
+            ['key' => 'origem', 'column' => 'origem', 'label' => 'Origem da Inscrição', 'icon' => 'ph-globe', 'type' => 'multiselect', 'options' => ['formulario' => 'Formulário Web', 'importacao' => 'Importação', 'manual' => 'Cadastro Manual'], 'section' => 'Filtros do Fluxo'],
+            ['key' => 'possui_deficiencia', 'column' => 'possui_deficiencia', 'label' => 'Pessoa com Deficiência (PcD)', 'icon' => 'ph-wheelchair', 'type' => 'select', 'options' => ['sim' => 'Sim (PcD)', 'nao' => 'Não'], 'section' => 'Filtros do Fluxo'],
+            ['key' => 'matriculado', 'column' => 'matriculado', 'label' => 'Situação da Matrícula', 'icon' => 'ph-student', 'type' => 'select', 'options' => ['1' => 'Matriculado (Acesso Ativo)', '0' => 'Não Matriculado / Pendente'], 'section' => 'Filtros do Fluxo'],
+            ['key' => 'legado', 'column' => 'legado', 'label' => 'Registro Legado', 'icon' => 'ph-archive', 'type' => 'select', 'options' => ['0' => 'Não (Atuais)', '1' => 'Sim (Somente Leitura)'], 'section' => 'Filtros do Fluxo'],
+            ['key' => 'etapa_atual', 'column' => 'etapa_atual', 'label' => 'Etapa do Formulário', 'icon' => 'ph-steps', 'type' => 'multiselect', 'options' => $etapasOpcoes, 'section' => 'Filtros do Fluxo'],
+            ['key' => 'created_at', 'column' => 'created_at', 'label' => 'Período de Cadastro', 'icon' => 'ph-calendar', 'type' => 'date_range', 'section' => 'Filtros do Fluxo'],
+            ['key' => 'data_inscricao', 'column' => 'data_inscricao', 'label' => 'Data da Submissão', 'icon' => 'ph-calendar-check', 'type' => 'date_range', 'section' => 'Filtros do Fluxo'],
         ]);
 
-        $dinamicos = [];
-        if (!empty($this->cicloId)) {
-            $camposCiclo = \App\Models\CampoFormulario::where('ciclo_id', $this->cicloId)
-                ->orderBy('etapa')
-                ->orderBy('ordem')
-                ->get();
-            $dinamicos = $this->mapearCamposDinamicosParaFiltro($camposCiclo);
-        }
-
-        return array_merge($fixos, $dinamicos);
+        return array_merge($fixos, $dadosCicloCache['dinamicos']);
     }
 
     protected function obterCicloPadrao(?int $cicloId = null): ?Ciclo
@@ -346,6 +273,7 @@ class KanbanBoard extends Component
     {
         $this->limitesPorColuna = [];
         $this->selecionados = [];
+        unset($this->esquemaFiltros, $this->relacaoVagas);
         unset($this->filtrosAvancados['intervalo_metrica'], $this->filtrosAvancados['etapa_atual']);
         foreach (array_keys($this->filtrosAvancados) as $kFiltro) {
             if (str_starts_with((string) $kFiltro, 'dinamico:')) {
@@ -522,13 +450,15 @@ class KanbanBoard extends Component
 
     private function getVagasConfig(): array
     {
-        $regra = ConfiguracaoGeral::where('chave', 'regra_ocupacao_vaga')->value('valor') ?? 'por_status';
-        $statusJson = ConfiguracaoGeral::where('chave', 'status_ocupacao_vaga')->value('valor');
-        $statusIds = $statusJson ? json_decode($statusJson, true) : [];
-        if (empty($statusIds)) {
-            $statusIds = StatusInscricao::whereIn('nome', ['Aprovado', 'aprovado', 'Selecionado', 'selecionado', 'Matriculado'])->pluck('id')->toArray();
-        }
-        return ['regra' => $regra, 'status_ids' => $statusIds];
+        return Cache::remember('vagas_config_geral', 600, function () {
+            $regra = ConfiguracaoGeral::where('chave', 'regra_ocupacao_vaga')->value('valor') ?? 'por_status';
+            $statusJson = ConfiguracaoGeral::where('chave', 'status_ocupacao_vaga')->value('valor');
+            $statusIds = $statusJson ? json_decode($statusJson, true) : [];
+            if (empty($statusIds)) {
+                $statusIds = StatusInscricao::whereIn('nome', ['Aprovado', 'aprovado', 'Selecionado', 'selecionado', 'Matriculado'])->pluck('id')->toArray();
+            }
+            return ['regra' => $regra, 'status_ids' => $statusIds];
+        });
     }
 
     private function validarVagasDisponiveisParaAprovacao($inscricoes, $statusId)
@@ -937,13 +867,14 @@ class KanbanBoard extends Component
         $automacao = \App\Modules\Comunicacao\Domain\Models\Automacao::where('evento_gatilho', $eventoGatilho)->where('status', true)->first();
 
         $conflitos = [];
-        if ($automacao) {
-            foreach ($inscricoesValidas as $insc) {
-                $jaRecebeu = \App\Modules\Comunicacao\Domain\Models\Comunicado::where('template_id', $automacao->template_id)
-                    ->where('inscricao_id', $insc->id)
-                    ->exists();
+        if ($automacao && $inscricoesValidas->isNotEmpty()) {
+            $idsJaReceberam = \App\Modules\Comunicacao\Domain\Models\Comunicado::where('template_id', $automacao->template_id)
+                ->whereIn('inscricao_id', $inscricoesValidas->pluck('id'))
+                ->pluck('inscricao_id')
+                ->flip();
 
-                if ($jaRecebeu) {
+            foreach ($inscricoesValidas as $insc) {
+                if ($idsJaReceberam->has($insc->id)) {
                     $conflitos[] = ['id' => $insc->id, 'nome' => $insc->nome, 'email' => $insc->email];
                 }
             }
@@ -1035,103 +966,125 @@ class KanbanBoard extends Component
     public function render()
     {
         $ciclo = !empty($this->cicloId) ? Ciclo::with('statusPipeline')->find($this->cicloId) : null;
-        
-        $colunas = ($ciclo && $ciclo->statusPipeline && $ciclo->statusPipeline->isNotEmpty()) 
-            ? $ciclo->statusPipeline 
+
+        $colunas = ($ciclo && $ciclo->statusPipeline && $ciclo->statusPipeline->isNotEmpty())
+            ? $ciclo->statusPipeline
             : StatusInscricao::orderBy('id', 'asc')->get();
 
         $queryBase = $this->buildBaseQuery();
 
         $totaisRaw = (clone $queryBase)
-            ->selectRaw('status_inscricao_id, count(*) as total')
-            ->groupBy('status_inscricao_id')
+            ->selectRaw('inscricoes.status_inscricao_id, count(*) as total')
+            ->groupBy('inscricoes.status_inscricao_id')
             ->pluck('total', 'status_inscricao_id');
 
-        $totalInscricoes = $totaisRaw->sum();
-        
-        $inscricoesGrupadas = [];
-        $resumo = [];
+        $totalInscricoes = (int) $totaisRaw->sum();
+
+        $resumo          = [];
+        $colunasComDados = [];
+        $caseParts       = [];
 
         foreach ($colunas as $col) {
-            $totalColuna = $totaisRaw[$col->id] ?? 0;
-            
+            $totalColuna = (int) ($totaisRaw[$col->id] ?? 0);
             $resumo[$col->id] = [
-                'nome' => $col->nome,
-                'total' => $totalColuna
+                'nome'  => $col->nome,
+                'total' => $totalColuna,
             ];
 
-            $limite = $this->limitesPorColuna[(int)$col->id] ?? 7;
-
             if ($totalColuna > 0) {
-                $q = (clone $queryBase)
-                    ->where('status_inscricao_id', $col->id)
-                    ->with(['curso', 'unidade', 'turno', 'statusInscricao']) 
-                    ->limit($limite);
-                
-                switch($this->ordenacao):
-                    case 'nome_asc':
-                        $q->orderBy('nome', 'asc');
-                        break;
-                    case 'nome_desc':
-                        $q->orderBy('nome', 'desc');
-                        break;
-                    case 'posicao_ranking_geral_asc':
-                        $q->orderByRaw('posicao_ranking_geral ASC NULLS LAST')->orderBy('pontuacao_total', 'desc');
-                        break;
-                    case 'posicao_ranking_geral_desc':
-                        $q->orderByRaw('posicao_ranking_geral DESC NULLS LAST')->orderBy('pontuacao_total', 'asc');
-                        break;
-                    case 'pontuacao_asc':
-                        $q->orderBy('pontuacao_total', 'asc');
-                        break;
-                    case 'pontuacao_desc':
-                        $q->orderBy('pontuacao_total', 'desc');
-                        break;
-                    case 'posicao_ranking_unidade_asc':
-                        $q->orderByRaw('posicao_ranking_unidade ASC NULLS LAST');
-                        break;
-                    case 'posicao_ranking_unidade_desc':
-                        $q->orderByRaw('posicao_ranking_unidade DESC NULLS LAST');
-                        break;
-                    case 'recentes':
-                        $q->orderBy('created_at', 'desc');
-                        break;
-                    default:
-                        $q->orderByRaw('posicao_ranking_geral ASC NULLS LAST');
-                        break;
-                endswitch;
+                $colIdInt          = (int) $col->id;
+                $limite            = (int) ($this->limitesPorColuna[$colIdInt] ?? 7);
+                $colunasComDados[] = $colIdInt;
+                $caseParts[]       = "WHEN {$colIdInt} THEN {$limite}";
+            }
+        }
 
-                $inscricoesGrupadas[$col->id] = $q->get();
-            } else {
+        $inscricoesGrupadas = [];
+
+        if (!empty($colunasComDados)) {
+            $orderSql = match ($this->ordenacao) {
+                'nome_asc'                     => 'inscricoes.nome ASC, inscricoes.id ASC',
+                'nome_desc'                    => 'inscricoes.nome DESC, inscricoes.id DESC',
+                'posicao_ranking_geral_asc'    => 'inscricoes.posicao_ranking_geral ASC NULLS LAST, inscricoes.pontuacao_total DESC, inscricoes.id ASC',
+                'posicao_ranking_geral_desc'   => 'inscricoes.posicao_ranking_geral DESC NULLS LAST, inscricoes.pontuacao_total ASC, inscricoes.id DESC',
+                'pontuacao_asc'                => 'inscricoes.pontuacao_total ASC, inscricoes.id ASC',
+                'pontuacao_desc'               => 'inscricoes.pontuacao_total DESC, inscricoes.id DESC',
+                'posicao_ranking_unidade_asc'  => 'inscricoes.posicao_ranking_unidade ASC NULLS LAST, inscricoes.id ASC',
+                'posicao_ranking_unidade_desc' => 'inscricoes.posicao_ranking_unidade DESC NULLS LAST, inscricoes.id DESC',
+                'recentes'                     => 'inscricoes.created_at DESC, inscricoes.id DESC',
+                default                        => 'inscricoes.posicao_ranking_geral ASC NULLS LAST, inscricoes.id ASC',
+            };
+
+            $caseLimitSql = 'CASE status_inscricao_id ' . implode(' ', $caseParts) . ' ELSE 7 END';
+
+            $subQuery = (clone $queryBase)
+                ->whereIn('inscricoes.status_inscricao_id', $colunasComDados)
+                ->select([
+                    'inscricoes.id',
+                    'inscricoes.nome',
+                    'inscricoes.status_inscricao_id',
+                    'inscricoes.unidade_id',
+                    'inscricoes.curso_id',
+                    'inscricoes.turno_id',
+                    'inscricoes.pontuacao_total',
+                    'inscricoes.posicao_ranking_geral',
+                    'inscricoes.posicao_ranking_unidade',
+                    'inscricoes.posicao_ranking_curso',
+                    'inscricoes.possui_deficiencia',
+                    'inscricoes.natureza_deficiencia',
+                    'inscricoes.legado',
+                    'inscricoes.updated_at',
+                ])
+                ->selectRaw("(COALESCE(NULLIF(inscricoes.dados_dinamicos->>'laudo_pcd', ''), '') <> '') as tem_laudo_pcd")
+                ->selectRaw("ROW_NUMBER() OVER (PARTITION BY inscricoes.status_inscricao_id ORDER BY {$orderSql}) as kanban_rn");
+
+            $cardsTodos = Inscricao::withoutGlobalScopes()
+                ->fromSub($subQuery, 'inscricoes')
+                ->whereRaw("kanban_rn <= ({$caseLimitSql})")
+                ->orderBy('status_inscricao_id')
+                ->orderBy('kanban_rn')
+                ->with([
+                    'curso:id,nome',
+                    'unidade:id,nome',
+                    'turno:id,nome',
+                ])
+                ->get();
+
+            $agrupado = $cardsTodos->groupBy('status_inscricao_id');
+            foreach ($colunas as $col) {
+                $inscricoesGrupadas[$col->id] = $agrupado->get($col->id, collect());
+            }
+        } else {
+            foreach ($colunas as $col) {
                 $inscricoesGrupadas[$col->id] = collect();
             }
         }
 
-        $user = auth()->user();
-        $unidadesQuery = Unidade::select('id', 'nome')->whereIn('status', ['Ativa', '1', true])->orderBy('nome');
-        
-        if (!$user->hasRole('dev') && method_exists($user, 'unidades') && $user->unidades()->count() > 0) {
-            $unidadesQuery->whereIn('id', $user->unidades->pluck('id'));
-        }
-        
-        $unidadesDb = $unidadesQuery->get();
+        $user        = auth()->user();
+        $cacheUniKey = $user->hasRole('dev') ? 'kanban_unidades_dev' : 'kanban_unidades_u_' . $user->id;
+        $unidadesDb  = Cache::remember($cacheUniKey, 600, function () use ($user) {
+            $q = Unidade::select('id', 'nome')->whereIn('status', ['Ativa', '1', true])->orderBy('nome');
+            if (!$user->hasRole('dev') && method_exists($user, 'unidades') && $user->unidades()->count() > 0) {
+                $q->whereIn('id', $user->unidades->pluck('id'));
+            }
+            return $q->get();
+        });
 
         if ($unidadesDb->count() === 1 && empty($this->filtroUnidade)) {
             $this->filtroUnidade = $unidadesDb->first()->id;
         }
 
-        $ciclosDb = Ciclo::orderByDesc('id')->pluck('nome', 'id')->toArray();
+        $ciclosDb = Cache::remember('kanban_ciclos_lista', 600, fn() => Ciclo::orderByDesc('id')->pluck('nome', 'id')->toArray());
 
         return view('livewire.registration.kanban-board', [
-            'ciclo' => $ciclo,
-            'ciclosDb' => $ciclosDb,
-            'colunas' => $colunas,
+            'ciclo'              => $ciclo,
+            'ciclosDb'           => $ciclosDb,
+            'colunas'            => $colunas,
             'inscricoesGrupadas' => $inscricoesGrupadas,
-            'cursosDb' => Curso::select('id', 'nome')->whereIn('status', ['Ativo', '1', true])->orderBy('nome')->get(),
-            'unidadesDb' => $unidadesDb,
-            'resumo' => $resumo,
-            'totalInscricoes' => $totalInscricoes,
-            'relacaoVagas' => $this->relacaoVagas,
+            'unidadesDb'         => $unidadesDb,
+            'resumo'             => $resumo,
+            'totalInscricoes'    => $totalInscricoes,
+            'relacaoVagas'       => $this->relacaoVagas,
         ]);
     }
 }

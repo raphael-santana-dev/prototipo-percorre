@@ -6,8 +6,9 @@ use App\Models\Inscricao;
 use App\Models\SuriContato;
 use App\Modules\Comunicacao\Domain\Models\Automacao;
 use App\Modules\Comunicacao\Jobs\DispararAutomacaoJob;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class AutomacaoService
 {
@@ -30,12 +31,39 @@ class AutomacaoService
             unset($dadosExtras['inscricao']);
         }
 
+        // Nunca dispara automações para inscrições marcadas como legado
+        if ($inscricao && (bool) ($inscricao->legado ?? false)) {
+            return 0;
+        }
+
         $email = is_string($destinatario)
-            ? $destinatario
-            : ($destinatario->email ?? $inscricao?->email ?? ($dadosExtras['email'] ?? ''));
+            ? trim($destinatario)
+            : trim((string) ($destinatario->email ?? $inscricao?->email ?? ($dadosExtras['email'] ?? '')));
 
         if (!$inscricao && $email !== '') {
-            $inscricao = Inscricao::where('email', $email)->latest('id')->first();
+            $queryInsc = Inscricao::whereRaw('LOWER(email) = ?', [mb_strtolower($email, 'UTF-8')]);
+
+            if (Schema::hasColumn('inscricoes', 'legado')) {
+                $inscricao = (clone $queryInsc)
+                    ->where(function ($q) {
+                        $q->where('legado', false)->orWhereNull('legado');
+                    })
+                    ->latest('id')
+                    ->first();
+
+                // Se for gatilho de inscrição e só existir registro legado para este e-mail, cancela o disparo
+                if (!$inscricao && str_starts_with($eventoGatilho, 'inscricao.')) {
+                    if ((clone $queryInsc)->where('legado', true)->exists()) {
+                        return 0;
+                    }
+                }
+            } else {
+                $inscricao = $queryInsc->latest('id')->first();
+            }
+        }
+
+        if ($inscricao && (bool) ($inscricao->legado ?? false)) {
+            return 0;
         }
 
         $disparosEnfileirados = 0;
@@ -47,7 +75,7 @@ class AutomacaoService
 
             $contextoEnvio = $dadosExtras;
 
-            if ($automacao->tipo_acao === 'criar_aluno_enviar_email' && $inscricao) {
+            if ($automacao->tipo_acao === 'criar_aluno_enviar_email' && $inscricao && !empty($inscricao->email)) {
                 if (!$inscricao->student_id) {
                     $senhaPlana = Str::random(8);
 

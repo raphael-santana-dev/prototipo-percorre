@@ -168,8 +168,8 @@ class EsteiraComunicacaoService
                     continue;
                 }
 
-                // Se a etapa é de data fixa e ainda não chegou a data/hora, pula para a próxima
-                if ($etapa->tipo_agendamento === 'data_fixa' && $etapa->data_disparo && $agora->lt($etapa->data_disparo)) {
+                // Se a etapa é de data fixa sem data definida ou ainda no futuro, aguarda
+                if ($etapa->tipo_agendamento === 'data_fixa' && (!$etapa->data_disparo || $agora->lt($etapa->data_disparo))) {
                     $etapaAnterior = $etapa;
                     continue;
                 }
@@ -177,6 +177,11 @@ class EsteiraComunicacaoService
                 $canalEtapa = $etapa->canal_disparo ?: ($etapa->template->canal ?? 'email');
 
                 foreach ($universo as $item) {
+                    // Nunca dispara comunicação de esteira para inscrições marcadas como legado
+                    if (($item['entidade_tipo'] ?? '') === 'inscricao' && (bool) ($item['inscricao']?->legado ?? false)) {
+                        continue;
+                    }
+
                     // Valida o destino conforme o canal real da etapa (libera contatos sem e-mail para WhatsApp)
                     if (!self::contatoCompativelComCanalEtapa($item, $canalEtapa)) {
                         continue;
@@ -335,6 +340,12 @@ class EsteiraComunicacaoService
 
         if ($esteira->publico_alvo === 'inscricoes') {
             $query = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo', 'statusInscricao']);
+
+            if (Schema::hasColumn('inscricoes', 'legado')) {
+                $query->where(function ($q) {
+                    $q->where('legado', false)->orWhereNull('legado');
+                });
+            }
 
             if ($usaEmail && $usaWpp) {
                 $query->where(function ($q) {
@@ -633,15 +644,28 @@ class EsteiraComunicacaoService
     /**
      * Avalia se o agendamento configurado na etapa já atingiu o momento de disparo para o destinatário.
      */
+    /**
+     * Avalia se o agendamento configurado na etapa já atingiu o momento de disparo para o destinatário.
+     * Por padrão, ignora prazos cujo marco de disparo já havia vencido antes da criação da etapa,
+     * a menos que a opção 'incluir_retroativos' esteja ativada nas condições da esteira.
+     */
     private static function avaliarAgendamentoEtapa(
         EsteiraComunicacao $esteira,
         EsteiraEtapa $etapa,
         array $item,
         Carbon $agora
     ): bool {
-        $tipo      = (string) ($etapa->tipo_agendamento ?: 'data_fixa');
-        $condEtapa = is_array($etapa->condicoes_etapa) ? $etapa->condicoes_etapa : [];
-        $unidade   = $etapa->atraso_unidade === 'horas' ? 'horas' : 'dias';
+        $tipo             = (string) ($etapa->tipo_agendamento ?: 'data_fixa');
+        $condEsteira      = is_array($esteira->condicoes) ? $esteira->condicoes : [];
+        $condEtapa        = is_array($etapa->condicoes_etapa) ? $etapa->condicoes_etapa : [];
+        $unidade          = $etapa->atraso_unidade === 'horas' ? 'horas' : 'dias';
+        $incluirRetro     = (bool) ($condEsteira['incluir_retroativos'] ?? false);
+        $criadoEm         = $etapa->created_at ?? $esteira->created_at;
+        $corteRetroativo  = $criadoEm ? Carbon::parse($criadoEm)->subMinutes(5) : null;
+
+        $venceuAntesDaCriacao = static function (Carbon $alvo) use ($incluirRetro, $corteRetroativo): bool {
+            return !$incluirRetro && $corteRetroativo !== null && $alvo->lt($corteRetroativo);
+        };
 
         switch ($tipo) {
             case 'imediato':
@@ -657,6 +681,10 @@ class EsteiraComunicacaoService
                 $base   = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
                 $atraso = max(1, (int) $etapa->atraso_valor);
                 $alvo   = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
+
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return false;
+                }
                 return $agora->gte($alvo);
 
             case 'inscricao_incompleta':
@@ -673,6 +701,10 @@ class EsteiraComunicacaoService
                 }
                 $base = $dataRef instanceof Carbon ? $dataRef->copy() : Carbon::parse($dataRef);
                 $alvo = $unidade === 'horas' ? $base->addHours($atraso) : $base->addDays($atraso);
+
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return false;
+                }
                 return $agora->gte($alvo);
 
             case 'apos_liberacao_fase':
@@ -684,7 +716,11 @@ class EsteiraComunicacaoService
                 $atraso = max(0, (int) ($etapa->atraso_valor ?? 0));
                 $alvo   = $atraso > 0
                     ? ($unidade === 'horas' ? $dataBase->copy()->addHours($atraso) : $dataBase->copy()->addDays($atraso))
-                    : $dataBase;
+                    : $dataBase->copy();
+
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return false;
+                }
                 return $agora->gte($alvo);
 
             case 'inicio_periodo_matricula':
@@ -692,14 +728,25 @@ class EsteiraComunicacaoService
                 if (!$ciclo || empty($ciclo->data_inicio_matricula)) {
                     return false;
                 }
-                return $agora->gte(Carbon::parse($ciclo->data_inicio_matricula));
+                $inicio = Carbon::parse($ciclo->data_inicio_matricula);
+                if (!empty($ciclo->data_fim_matricula) && $agora->gt(Carbon::parse($ciclo->data_fim_matricula))) {
+                    return false;
+                }
+                if ($venceuAntesDaCriacao($inicio)) {
+                    return false;
+                }
+                return $agora->gte($inicio);
 
             case 'fim_periodo_matricula':
                 $ciclo = self::resolverCicloReferencia($esteira, $item);
                 if (!$ciclo || empty($ciclo->data_fim_matricula)) {
                     return false;
                 }
-                return $agora->gte(Carbon::parse($ciclo->data_fim_matricula));
+                $fim = Carbon::parse($ciclo->data_fim_matricula);
+                if ($venceuAntesDaCriacao($fim)) {
+                    return false;
+                }
+                return $agora->gte($fim);
 
             case 'antes_inicio_ciclo':
                 $ciclo = self::resolverCicloReferencia($esteira, $item);
@@ -708,7 +755,13 @@ class EsteiraComunicacaoService
                 }
                 $valor = max(1, (int) $etapa->atraso_valor);
                 $base  = Carbon::parse($ciclo->data_inicio);
-                $alvo  = $unidade === 'horas' ? $base->subHours($valor) : $base->subDays($valor);
+                if ($agora->gte($base)) {
+                    return false; // O ciclo já começou
+                }
+                $alvo = $unidade === 'horas' ? $base->copy()->subHours($valor) : $base->copy()->subDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return false;
+                }
                 return $agora->gte($alvo);
 
             case 'apos_fim_ciclo':
@@ -718,7 +771,10 @@ class EsteiraComunicacaoService
                 }
                 $valor = max(1, (int) $etapa->atraso_valor);
                 $base  = Carbon::parse($ciclo->data_fim);
-                $alvo  = $unidade === 'horas' ? $base->addHours($valor) : $base->addDays($valor);
+                $alvo  = $unidade === 'horas' ? $base->copy()->addHours($valor) : $base->copy()->addDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return false;
+                }
                 return $agora->gte($alvo);
 
             case 'apos_fim_matricula':
@@ -728,17 +784,23 @@ class EsteiraComunicacaoService
                 }
                 $valor = max(1, (int) $etapa->atraso_valor);
                 $base  = Carbon::parse($ciclo->data_fim_matricula);
-                $alvo  = $unidade === 'horas' ? $base->addHours($valor) : $base->addDays($valor);
+                $alvo  = $unidade === 'horas' ? $base->copy()->addHours($valor) : $base->copy()->addDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return false;
+                }
                 return $agora->gte($alvo);
 
             case 'antes_inicio_fase':
                 $refFase  = (string) ($condEtapa['fase_referencia'] ?? '');
                 $dataBase = self::resolverDataInicioFaseOuEtapa($esteira, $item, $refFase, $agora, false);
-                if (!$dataBase) {
-                    return false;
+                if (!$dataBase || $agora->gte($dataBase)) {
+                    return false; // A fase/etapa já iniciou
                 }
                 $valor = max(1, (int) $etapa->atraso_valor);
                 $alvo  = $unidade === 'horas' ? $dataBase->copy()->subHours($valor) : $dataBase->copy()->subDays($valor);
+                if ($venceuAntesDaCriacao($alvo)) {
+                    return false;
+                }
                 return $agora->gte($alvo);
 
             default:
@@ -1151,6 +1213,10 @@ class EsteiraComunicacaoService
      */
     public static function atendeCondicoes(EsteiraComunicacao $esteira, ?EsteiraEtapa $etapa, array $item): bool
     {
+        if (($item['entidade_tipo'] ?? '') === 'inscricao' && (bool) ($item['inscricao']?->legado ?? false)) {
+            return false;
+        }
+
         $condicoes = is_array($esteira->condicoes) ? $esteira->condicoes : [];
         $condEtapa = ($etapa && is_array($etapa->condicoes_etapa)) ? $etapa->condicoes_etapa : [];
 
@@ -1269,6 +1335,9 @@ class EsteiraComunicacaoService
 
         if ($disparo->entidade_tipo === 'inscricao' && $disparo->entidade_id) {
             $inscricao = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo'])->find($disparo->entidade_id);
+            if ($inscricao && (bool) ($inscricao->legado ?? false)) {
+                return false;
+            }
             if ($inscricao) {
                 $dadosDinamicos = is_array($inscricao->dados_dinamicos)
                     ? $inscricao->dados_dinamicos
