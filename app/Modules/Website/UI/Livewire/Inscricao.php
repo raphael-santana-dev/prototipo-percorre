@@ -1308,7 +1308,13 @@ class Inscricao extends Component
         }
 
         $this->faseAtualConcluidaAguardando = true;
-        $this->dispatch('sucesso', msg: 'Etapa validada e salva com sucesso! Quando a próxima fase abrir, você continuará exatamente daqui.');
+        $this->dispatch('fase-concluida');
+        $this->dispatch('sucesso', msg: 'Dados registrados com sucesso! Avisaremos assim que a próxima fase for liberada.');
+    }
+
+    public function revisarFaseAtual(): void
+    {
+        $this->faseAtualConcluidaAguardando = false;
     }
 
     protected function rules()

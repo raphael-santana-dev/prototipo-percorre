@@ -1,4 +1,5 @@
 @php
+    $isEmbedLayout = request()->boolean('embed');
     $isLoggedIn = false;
     $userName = '';
     $dashRoute = '';
@@ -54,8 +55,29 @@
             @else
                 d.classList.remove('dark');
             @endif
+
+            var params = new URLSearchParams(window.location.search);
+            var embedParam = (params.get('embed') || '').toLowerCase();
+            var isEmbedQuery = embedParam === '1' || embedParam === 'true';
+            var isInIframe = false;
+            try { isInIframe = window.self !== window.top; } catch (e) { isInIframe = true; }
+
+            if (isEmbedQuery || isInIframe) {
+                d.classList.add('is-embed');
+            }
         })();
     </script>
+
+    <style>
+        html.is-embed body {
+            background: transparent !important;
+        }
+        html.is-embed .js-public-navbar,
+        html.is-embed .js-public-footer,
+        html.is-embed .js-embed-hide {
+            display: none !important;
+        }
+    </style>
 
     @includeIf('components.partials.analytics-heatmap')
     
@@ -68,13 +90,13 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 
-<body class="flex flex-col min-h-screen text-gray-900 transition-colors duration-300 {{ request()->query('embed') ? 'bg-transparent' : 'bg-slate-50 dark:bg-gray-950' }} dark:text-gray-100 antialiased relative overflow-x-hidden">
+<body class="flex flex-col min-h-screen text-gray-900 transition-colors duration-300 {{ $isEmbedLayout ? 'bg-transparent' : 'bg-slate-50 dark:bg-gray-950' }} dark:text-gray-100 antialiased relative overflow-x-hidden">
     <!-- Google Tag Manager (noscript) -->
     <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-NCLCLKXJ"
     height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <!-- End Google Tag Manager (noscript) -->
-    @if(!request()->query('embed'))
-    <div x-data="{ drawerOpen: false }">
+    @if(!$isEmbedLayout)
+    <div x-data="{ drawerOpen: false }" class="js-public-navbar">
         
         <!-- NAVBAR PÚBLICA -->
         <nav class="transition-colors duration-300 bg-[#310B47] border-b border-white/10 dark:bg-gray-900 dark:border-gray-800 relative z-30">
@@ -203,7 +225,7 @@
     <main class="flex-1 flex flex-col relative">
         {{ $slot }}
 
-        @if(request()->query('embed') && !app()->environment('production'))
+        @if($isEmbedLayout && !app()->environment('production'))
             <button @click="toggleTema()" type="button" title="Alternar Tema" class="fixed bottom-6 right-6 z-50 flex items-center justify-center w-12 h-12 bg-white border border-gray-200 rounded-full shadow-lg text-gray-600 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-700 transition-all duration-300">
                 <i class="text-2xl ph-fill ph-moon" x-show="tema === 'light'"></i>
                 <i class="text-2xl ph-fill ph-sun text-[#FFA301]" x-show="tema === 'dark'" x-cloak></i>
@@ -211,8 +233,8 @@
         @endif
     </main>
 
-    @if(!request()->query('embed'))
-    <footer class="bg-[#1f072e] text-gray-300 pt-16 pb-12 transition-colors duration-300 mt-auto relative z-10 dark:bg-gray-950 dark:border-t dark:border-gray-800">
+    @if(!$isEmbedLayout)
+    <footer class="js-public-footer bg-[#1f072e] text-gray-300 pt-16 pb-12 transition-colors duration-300 mt-auto relative z-10 dark:bg-gray-950 dark:border-t dark:border-gray-800">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="grid grid-cols-1 md:grid-cols-12 gap-10 pb-12 border-b border-white/10">
                 <div class="md:col-span-5 lg:col-span-6 space-y-5">

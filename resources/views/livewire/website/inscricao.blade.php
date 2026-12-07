@@ -1,6 +1,6 @@
 @if($isEmbed ?? request()->boolean('embed'))
     <style>
-        header, footer, nav, aside, .navbar, .site-header, .site-footer, .js-topnav, .js-sidebar {
+        header, footer, nav, aside, .navbar, .site-header, .site-footer, .js-topnav, .js-sidebar, .js-public-navbar, .js-public-footer, .js-embed-hide {
             display: none !important;
         }
         body, main {
@@ -10,6 +10,61 @@
         }
     </style>
 @endif
+
+<style>
+    /* Evita estouro horizontal de fieldset, inputs e selects em telas muito estreitas / iframe */
+    .form-container fieldset {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        width: 100% !important;
+    }
+
+    .form-container input:not([type="checkbox"]):not([type="radio"]),
+    .form-container select,
+    .form-container textarea {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Corrige col-span-12 dentro de grid-cols-1 no mobile (remove as 11 colunas/gaps fantasmas) */
+    @media (max-width: 767px) {
+        .form-container .inscricao-grid {
+            grid-template-columns: minmax(0, 1fr) !important;
+        }
+        .form-container .inscricao-grid > * {
+            grid-column: 1 / -1 !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+        }
+    }
+
+    /* Campos e espaçamentos mais compactos para mobile muito fino e embed estreito */
+    @media (max-width: 480px) {
+        .form-container .card-form {
+            padding: 1rem !important;
+        }
+        .form-container input:not([type="checkbox"]):not([type="radio"]),
+        .form-container select,
+        .form-container textarea {
+            padding: 0.45rem 0.65rem !important;
+            font-size: 0.875rem !important;
+            line-height: 1.25rem !important;
+            min-height: 2.25rem !important;
+        }
+        .form-container label {
+            font-size: 0.8125rem;
+        }
+    }
+
+    html.is-embed .inscricao-wrapper {
+        padding-top: 0.75rem !important;
+        padding-bottom: 0.75rem !important;
+        padding-left: 0.5rem !important;
+        padding-right: 0.5rem !important;
+    }
+</style>
 
 @php
     $formBgUrl = !empty($formSettings['bg_image']) ? asset($formSettings['bg_image']) : null;
@@ -22,7 +77,7 @@
     $cardClass = $isTranslucent ? 'bg-white/80 dark:bg-gray-900/80 backdrop-blur-md shadow-2xl border border-gray-100 dark:border-gray-800' : 'bg-white dark:bg-gray-900 shadow-xl border border-gray-100 dark:border-gray-800';
     $textoForm = $isTranslucent ? 'text-gray-900 dark:text-white drop-shadow-sm' : 'text-gray-900 dark:text-white';
     
-    $inputClassBase = "w-full rounded-md border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-purpura-500/25 focus:border-purpura-500 transition-colors bg-white dark:bg-gray-800 text-gray-900 dark:text-white border-gray-300 dark:border-gray-700";
+    $inputClassBase = "w-full min-w-0 max-w-full rounded-md border px-2.5 py-1.5 sm:px-3 sm:py-2 text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-purpura-500/25 focus:border-purpura-500 transition-colors bg-white dark:bg-gray-800 text-gray-900 dark:text-white border-gray-300 dark:border-gray-700";
 @endphp
 
 <div class="min-h-screen flex flex-col relative w-full font-sans bg-transparent"
@@ -39,6 +94,7 @@
                     e.clientY <= 12 &&
                     !this.jaExibiuModalAbandono &&
                     !this.modalAbandonoAberto &&
+                    !$wire.faseAtualConcluidaAguardando &&
                     ![99, 100].includes(Number($wire.etapaAtual))
                 ) {
                     this.modalAbandonoAberto = true;
@@ -116,20 +172,22 @@
      @change="salvarNoLocalStorage()"
      @mouseup.debounce.300ms="salvarNoLocalStorage()"
      @touchend.debounce.300ms="salvarNoLocalStorage()"
-     @limpar-storage-inscricao.window="localStorage.removeItem(storageKey)">
+     @limpar-storage-inscricao.window="localStorage.removeItem(storageKey)"
+     @fase-concluida.window="window.scrollTo({ top: 0, behavior: 'smooth' })"
+     @inscricao-concluida.window="window.scrollTo({ top: 0, behavior: 'smooth' })">
 
     @if($formBgUrl)
         <div class="fixed inset-0 z-0 bg-center bg-no-repeat" style="background-image: url('{{ $formBgUrl }}'); background-size: {{ $bgSize }};"></div>
     @endif
     <div class="fixed inset-0 z-0 pointer-events-none" style="background-color: {{ $formBgColor }}; opacity: {{ $formBgOpacity }};"></div>
 
-    @if(!request()->query('embed'))
-        <div class="flex md:hidden relative z-10 w-full bg-[#2b0940] h-20 items-center justify-center shadow-md shrink-0">
+    @if(!$isEmbed)
+        <div class="js-embed-hide flex md:hidden relative z-10 w-full bg-[#2b0940] h-20 items-center justify-center shadow-md shrink-0">
             <img src="{{ Vite::asset('resources/images/logo-nav-white.svg') }}" class="max-h-11 object-contain" alt="Instituto Percorre">
         </div>
     @endif
 
-    <div class="relative z-10 w-full {{ request()->query('embed') ? 'py-4' : 'py-12' }} px-4 sm:px-6 flex-1 flex flex-col justify-center">
+    <div class="inscricao-wrapper relative z-10 w-full {{ $isEmbed ? 'py-3 px-2 sm:px-4' : 'py-12 px-3 sm:px-6' }} flex-1 flex flex-col justify-center">
         <div class="w-full mx-auto {{ $formWidth }} form-container">
             @if($inscricoesAbertas)
                 @if($isPreview)
@@ -156,7 +214,52 @@
                     </div>
                 @endif
 
-                @if($etapaAtual <= $totalEtapas)
+                @if($faseAtualConcluidaAguardando && $etapaAtual <= $totalEtapas)
+                    <div class="{{ $cardClass }} text-center p-6 sm:p-8 md:p-12 rounded-xl border-t-4 border-emerald-500 mt-4 sm:mt-8">
+                        <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 mb-4 shadow-sm border border-emerald-200 dark:border-emerald-800">
+                            <i class="ph-fill ph-check-circle text-3xl"></i>
+                        </div>
+
+                        <h2 class="text-2xl sm:text-3xl font-extrabold {{ $textoForm }} mb-3">
+                            Cadastro Registrado com Sucesso!
+                        </h2>
+
+                        <p class="text-sm sm:text-base text-gray-700 dark:text-gray-300 mb-5 leading-relaxed font-medium max-w-lg mx-auto">
+                            Recebemos os seus dados desta fase com segurança.
+                        </p>
+
+                        <div class="mb-6 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs sm:text-sm leading-relaxed text-left max-w-lg mx-auto flex items-start gap-2.5">
+                            <i class="ph-fill ph-clock-countdown text-xl text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"></i>
+                            <div>
+                                @if(($this->bloqueioFaseSeguinte['tipo'] ?? '') === 'futura')
+                                    A próxima fase <strong>({{ $this->bloqueioFaseSeguinte['nome'] }})</strong> será liberada em <strong>{{ $this->bloqueioFaseSeguinte['data_liberacao'] }}</strong>.
+                                @elseif(($this->bloqueioFaseSeguinte['tipo'] ?? '') === 'encerrada')
+                                    O prazo da próxima fase <strong>({{ $this->bloqueioFaseSeguinte['nome'] }})</strong> foi encerrado em <strong>{{ $this->bloqueioFaseSeguinte['data_encerramento'] }}</strong>.
+                                @else
+                                    As próximas etapas do processo seletivo serão liberadas em breve.
+                                @endif
+                                Assim que abrir, avisaremos pelo seu e-mail ou WhatsApp e você poderá continuar exatamente de onde parou informando seu CPF e Data de Nascimento.
+                            </div>
+                        </div>
+
+                        <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+                            @if($inscricaoId)
+                                <button type="button" wire:click="baixarFichaPdf" wire:loading.attr="disabled" class="w-full sm:w-auto bg-purpura-600 hover:bg-purpura-700 text-white font-bold py-2.5 px-6 rounded-lg shadow-sm transition duration-200 inline-flex items-center justify-center gap-2 text-sm">
+                                    <i class="ph-bold ph-file-pdf text-lg" wire:loading.remove wire:target="baixarFichaPdf"></i>
+                                    <i class="ph-bold ph-spinner animate-spin text-lg" wire:loading wire:target="baixarFichaPdf"></i>
+                                    <span>Baixar Comprovante (PDF)</span>
+                                </button>
+                            @endif
+
+                            @if(!$this->bloqueioFaseAtual)
+                                <button type="button" wire:click="revisarFaseAtual" class="w-full sm:w-auto bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 font-bold py-2.5 px-6 rounded-lg transition duration-200 inline-flex items-center justify-center gap-2 text-sm">
+                                    <i class="ph-bold ph-pencil-simple text-base"></i>
+                                    <span>Revisar ou atualizar dados</span>
+                                </button>
+                            @endif
+                        </div>
+                    </div>
+                @elseif($etapaAtual <= $totalEtapas)
                     
                     @php
                         $totalExibido = $this->totalEtapasVisiveis;
@@ -175,7 +278,7 @@
                         </div>
                     </div>
                     
-                    <div class="{{ $cardClass }} rounded-xl p-6 md:p-10 card-form transition-all duration-300">
+                    <div class="{{ $cardClass }} rounded-xl p-4 sm:p-6 md:p-10 card-form overflow-hidden transition-all duration-300">
                         
                         @if($this->bloqueioFaseAtual)
                             <div class="mb-6 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-bold flex items-start gap-3 shadow-sm text-amber-900 dark:text-amber-300">
@@ -198,8 +301,8 @@
                             </div>
                         @endif
 
-                        <fieldset @if($this->bloqueioFaseAtual) disabled class="opacity-75 pointer-events-none" @endif>
-                            <div class="grid grid-cols-1 md:grid-cols-12 gap-6">
+                        <fieldset class="min-w-0 w-full max-w-full border-0 p-0 m-0 {{ $this->bloqueioFaseAtual ? 'opacity-75 pointer-events-none' : '' }}" @if($this->bloqueioFaseAtual) disabled @endif>
+                            <div class="inscricao-grid grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-6 min-w-0">
                                 @php
                                     $paginaFixos = (int) ($etapaCamposFixos ?? ($formSettings['fixed_fields_etapa'] ?? 1));
                                     $camposDaPaginaAtual = $camposDinamicos ? $camposDinamicos->where('etapa', $etapaAtual) : collect();
@@ -419,8 +522,8 @@
                         No momento, não temos nenhum processo seletivo com inscrições abertas.<br>
                         Fique de olho em nossas redes sociais para não perder as próximas datas!
                     </p>
-                    @if(!request()->query('embed'))
-                        <a href="/" class="inline-block bg-purpura-600 hover:bg-purpura-700 text-white font-bold py-3 px-8 rounded-lg transition duration-200 shadow-sm">
+                    @if(!$isEmbed)
+                        <a href="/" class="js-embed-hide inline-block bg-purpura-600 hover:bg-purpura-700 text-white font-bold py-3 px-8 rounded-lg transition duration-200 shadow-sm">
                             Voltar ao Início
                         </a>
                     @endif
