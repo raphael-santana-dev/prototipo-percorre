@@ -8,6 +8,7 @@ use Livewire\Attributes\Title;
 use Livewire\Attributes\Computed;
 use Livewire\WithFileUploads;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Illuminate\Support\Collection;
 use Carbon\Carbon;
@@ -51,6 +52,9 @@ class Inscricao extends Component
     public array $unidadesDisponiveis = [];
     public array $turnosDisponiveis = [];
     public array $cursosDisponiveis = [];
+    public array $arvoreOfertas = [];
+
+    private ?array $estadoFasesMemo = null;
     
     public array $formSettings = [];
     public bool $use_vacancy_limit = false; 
@@ -368,8 +372,12 @@ class Inscricao extends Component
 
     protected function estadoFasesCiclo(): array
     {
+        if ($this->estadoFasesMemo !== null) {
+            return $this->estadoFasesMemo;
+        }
+
         if (!$this->cicloAtivoId) {
-            return [
+            return $this->estadoFasesMemo = [
                 'possui_fases'      => false,
                 'paginas_liberadas' => range(1, max(1, $this->totalEtapas)),
                 'fases_ativas'      => collect(),
@@ -383,7 +391,7 @@ class Inscricao extends Component
             ->get();
 
         if ($fases->isEmpty()) {
-            return [
+            return $this->estadoFasesMemo = [
                 'possui_fases'      => false,
                 'paginas_liberadas' => range(1, max(1, $this->totalEtapas)),
                 'fases_ativas'      => collect(),
@@ -428,7 +436,7 @@ class Inscricao extends Component
         $paginasLiberadas = array_values(array_unique($paginasLiberadas));
         sort($paginasLiberadas);
 
-        return [
+        return $this->estadoFasesMemo = [
             'possui_fases'      => true,
             'paginas_liberadas' => $paginasLiberadas,
             'fases_ativas'      => $fasesAtivas,
@@ -650,14 +658,16 @@ class Inscricao extends Component
         $emailParaSalvar = (!$this->editarEmail && $this->emailOriginal && str_contains((string) $this->email, '*')) ? $this->emailOriginal : $this->email;
         $celularParaSalvar = (!$this->editarCelular && $this->celularOriginal && str_contains((string) $this->celular, '*')) ? $this->celularOriginal : $this->celular;
 
-        $statusIncompleto = \App\Models\StatusInscricao::where('nome', 'Inscrição Incompleta')->first();
+        $statusIncompletoId = Cache::remember('status_inscricao_incompleta_id', 3600, function () {
+            return \App\Models\StatusInscricao::where('nome', 'Inscrição Incompleta')->value('id') ?? 1;
+        });
 
         $dados = [
             'ciclo_id' => $this->cicloAtivoId,
             'etapa_atual' => $this->etapaAtual,
             'nome' => $this->nome ?: 'Candidato em Preenchimento',
             'possui_nome_social' => $this->possui_nome_social ?? 'nao',
-            'nome_social' => $this->nome_social,
+            'nome_social' => ($this->possui_nome_social ?? 'nao') === 'sim' ? ($this->nome_social ?: null) : null,
             'cpf' => $this->cpf,
             'email' => $this->emailOriginal ? $emailParaSalvar : $this->email,
             'celular' => $this->celularOriginal ? $celularParaSalvar : $this->celular,
@@ -674,7 +684,7 @@ class Inscricao extends Component
             'turno_id' => $this->turno ?: null,
             'curso_id' => $this->curso ?: null,
             'possui_deficiencia' => $this->possui_deficiencia ?? 'nao',
-            'natureza_deficiencia' => $this->natureza_deficiencia,
+            'natureza_deficiencia' => ($this->possui_deficiencia ?? 'nao') === 'sim' ? ($this->natureza_deficiencia ?: null) : null,
             'autorizacao_uso_infos' => $this->autorizacao_uso_infos ? 1 : 0,
             'dados_dinamicos' => $this->respostas,
             'slug' => Str::slug($this->nome ?: 'rascunho-' . uniqid()),
@@ -685,7 +695,7 @@ class Inscricao extends Component
         ];
 
         if (!$this->inscricaoId) {
-            $dados['status_inscricao_id'] = $statusIncompleto ? $statusIncompleto->id : 1;
+            $dados['status_inscricao_id'] = $statusIncompletoId;
             $dados['data_inscricao'] = now();
         }
 
@@ -1104,7 +1114,10 @@ class Inscricao extends Component
                 }
             }
 
-            $this->limparRespostasCondicionaisInativas();
+            }
+
+        if (in_array($propertyName, ['abandono_opcao', 'abandono_observacao'], true)) {
+            return;
         }
 
         $this->limparRespostasCondicionaisInativas();
@@ -1451,19 +1464,19 @@ class Inscricao extends Component
             'cidade' => $this->cidade,
             'estado' => $this->estado,
             'regiao' => $this->regiao,
-            'unidade_id' => $this->unidade,
-            'turno_id' => $this->turno,
-            'curso_id' => $this->curso,
+            'unidade_id' => $this->unidade ?: null,
+            'turno_id' => $this->turno ?: null,
+            'curso_id' => $this->curso ?: null,
             'possui_deficiencia' => $this->possui_deficiencia,
-            'natureza_deficiencia' => $this->natureza_deficiencia,
+            'natureza_deficiencia' => $this->possui_deficiencia === 'sim' ? ($this->natureza_deficiencia ?: null) : null,
             'autorizacao_uso_infos' => $this->autorizacao_uso_infos ? 1 : 0,
             'dados_dinamicos' => $this->respostas, 
             'slug' => Str::slug($this->nome),
             'data_inscricao' => now(),
             'deseja_informar' => $this->deseja_informar ? 1 : 0,
             'unidade_interesse_id' => $this->unidade_interesse ?: null,
-            'curso_interesse_id' => $this->curso_interesse,
-            'turno_interesse_id' => $this->turno_interesse,
+            'curso_interesse_id' => $this->curso_interesse ?: null,
+            'turno_interesse_id' => $this->turno_interesse ?: null,
         ];
 
         if ($statusForcado) {
@@ -1473,8 +1486,10 @@ class Inscricao extends Component
             $ciclo = Ciclo::find($this->cicloAtivoId);
             $dados['status_inscricao_id'] = $ciclo ? $ciclo->getStatusInicialId() : 1;
         } else {
-            $statusIncompleto = \App\Models\StatusInscricao::where('nome', 'Inscrição Incompleta')->first();
-            $dados['status_inscricao_id'] = $statusIncompleto ? $statusIncompleto->id : 1;
+            $statusIncompletoId = Cache::remember('status_inscricao_incompleta_id', 3600, function () {
+                return \App\Models\StatusInscricao::where('nome', 'Inscrição Incompleta')->value('id') ?? 1;
+            });
+            $dados['status_inscricao_id'] = $statusIncompletoId;
         }
 
         if ($this->etapaAtual === $this->totalEtapas || $statusForcado === 'Lead') {
@@ -1595,38 +1610,45 @@ class Inscricao extends Component
             $this->temVagasDisponiveis = true;
             return;
         }
-        
-        $this->unidadesDisponiveis = [];
-        $this->cursosDisponiveis = [];
-        $this->turnosDisponiveis = [];
+
+        $this->unidadesDisponiveis    = [];
+        $this->cursosDisponiveis      = [];
+        $this->turnosDisponiveis      = [];
+        $this->arvoreOfertas          = [];
         $this->cursosBarradosPorIdade = [];
-        $this->sugestoesCursosIdade = [];
+        $this->sugestoesCursosIdade   = [];
         $this->unidade = null;
-        $this->curso = null;
-        $this->turno = null;
+        $this->curso   = null;
+        $this->turno   = null;
         $this->temVagasDisponiveis = false;
 
-        if (!$this->estado || !$this->data_nascimento) return;
+        if (!$this->estado || !$this->data_nascimento) {
+            return;
+        }
 
-        $idades = $this->obterIdadesParaValidacao();
-        $idadeHoje = $idades['idade_hoje'];
-        $idadeFim  = $idades['idade_fim_periodo'];
-
+        $idades         = $this->obterIdadesParaValidacao();
+        $idadeHoje      = $idades['idade_hoje'];
+        $idadeFim       = $idades['idade_fim_periodo'];
         $ofertasValidas = $this->getOfertasValidas();
-        
-        $todasOfertasCiclo = \App\Models\OfertaVaga::with(['curso', 'unidade', 'turno'])
-            ->where('ciclo_id', $this->cicloAtivoId)
-            ->get();
 
-        $unidadesDisponiveisList = collect();
-        $sugestoes = [];
-        $barrados = [];
-        
+        $todasOfertasCiclo = \App\Models\OfertaVaga::with([
+            'curso:id,nome,status,permite_estado_diferente',
+            'unidade:id,nome,status,estado',
+            'turno:id,nome',
+        ])
+            ->where('ciclo_id', $this->cicloAtivoId)
+            ->get(['id', 'ciclo_id', 'unidade_id', 'curso_id', 'turno_id', 'vagas', 'idade_min', 'idade_max']);
+
+        $unidadesDisponiveisList = [];
+        $arvore                  = [];
+        $sugestoes               = [];
+        $barrados                = [];
+
         foreach ($todasOfertasCiclo as $oferta) {
             if (!$oferta->curso || !$oferta->unidade) continue;
             if (!in_array($oferta->curso->status, ['Ativo', 'ativo', '1', 1, true], true)) continue;
             if (!in_array($oferta->unidade->status, ['Ativa', 'ativa', '1', 1, true], true)) continue;
-            
+
             $estadoUnidade = $oferta->unidade->estado ?: trim(explode('-', $oferta->unidade->nome)[0]);
             if (strtoupper($estadoUnidade) !== strtoupper($this->estado) && !$oferta->curso->permite_estado_diferente) {
                 continue;
@@ -1639,8 +1661,29 @@ class Inscricao extends Component
 
             $motivo = null;
             if ($this->ofertaCompativelComIdade($oferta, $idadeHoje, $idadeFim, $motivo)) {
-                $unidadesDisponiveisList->put($oferta->unidade_id, $oferta->unidade->nome);
-                $sugestoes["{$oferta->unidade_id}-{$oferta->curso_id}"] = [
+                $uId = (string) $oferta->unidade_id;
+                $cId = (string) $oferta->curso_id;
+                $tId = (string) $oferta->turno_id;
+
+                $unidadesDisponiveisList[$uId] = $oferta->unidade->nome;
+
+                if (!isset($arvore[$uId])) {
+                    $arvore[$uId] = [
+                        'nome'   => $oferta->unidade->nome,
+                        'cursos' => [],
+                    ];
+                }
+                if (!isset($arvore[$uId]['cursos'][$cId])) {
+                    $arvore[$uId]['cursos'][$cId] = [
+                        'nome'   => $oferta->curso->nome,
+                        'turnos' => [],
+                    ];
+                }
+                if ($oferta->turno) {
+                    $arvore[$uId]['cursos'][$cId]['turnos'][$tId] = $oferta->turno->nome;
+                }
+
+                $sugestoes["{$uId}-{$cId}"] = [
                     'unidade_id'   => $oferta->unidade_id,
                     'unidade_nome' => $oferta->unidade->nome,
                     'curso_id'     => $oferta->curso_id,
@@ -1661,16 +1704,16 @@ class Inscricao extends Component
         }
 
         $this->cursosBarradosPorIdade = array_values($barrados);
-        $this->sugestoesCursosIdade = array_values($sugestoes);
+        $this->sugestoesCursosIdade   = array_values($sugestoes);
+        $this->arvoreOfertas          = $arvore;
 
-        if ($unidadesDisponiveisList->count() > 0) {
+        if (!empty($unidadesDisponiveisList)) {
             $this->temVagasDisponiveis = true;
-            $unidadesOrdenadas = $unidadesDisponiveisList->unique()->toArray();
-            asort($unidadesOrdenadas);
-            $this->unidadesDisponiveis = $unidadesOrdenadas;
+            asort($unidadesDisponiveisList);
+            $this->unidadesDisponiveis = $unidadesDisponiveisList;
 
             if (count($this->unidadesDisponiveis) === 1) {
-                $this->unidade = array_key_first($this->unidadesDisponiveis);
+                $this->unidade = (string) array_key_first($this->unidadesDisponiveis);
                 $this->updatedUnidade($this->unidade);
             }
         } else {
@@ -1680,94 +1723,84 @@ class Inscricao extends Component
 
     public function selecionarSugestaoCurso(int $unidadeId, int $cursoId)
     {
-        if (isset($this->unidadesDisponiveis[$unidadeId])) {
-            $this->unidade = $unidadeId;
-            $this->updatedUnidade($unidadeId);
-            if (isset($this->cursosDisponiveis[$cursoId])) {
-                $this->curso = $cursoId;
-                $this->updatedCurso($cursoId);
+        $uKey = (string) $unidadeId;
+        $cKey = (string) $cursoId;
+
+        if (isset($this->arvoreOfertas[$uKey])) {
+            $this->unidade = $uKey;
+            $this->updatedUnidade($uKey);
+            if (isset($this->cursosDisponiveis[$cKey])) {
+                $this->curso = $cKey;
+                $this->updatedCurso($cKey);
             }
         }
     }
 
     public function updatedUnidade($unidadeId)
     {
-        $this->curso = null;
-        $this->turno = null;
         $this->cursosDisponiveis = [];
         $this->turnosDisponiveis = [];
 
-        if (!$unidadeId || !$this->data_nascimento) return;
-
-        $idades = $this->obterIdadesParaValidacao();
-        $ofertasValidas = $this->getOfertasValidas();
-        $unidadeSelecionada = \App\Modules\Unidade\Domain\Models\Unidade::find($unidadeId);
-        $estadoUnidadeSelecionada = $unidadeSelecionada->estado ?: trim(explode('-', $unidadeSelecionada->nome)[0]);
-
-        $ofertasDaUnidade = \App\Models\OfertaVaga::with(['curso', 'turno'])
-            ->where('ciclo_id', $this->cicloAtivoId)
-            ->where('unidade_id', $unidadeId)
-            ->get(); 
-
-        foreach ($ofertasDaUnidade as $oferta) {
-            if (!$oferta->curso || !in_array($oferta->curso->status, ['Ativo', 'ativo', '1', 1, true], true)) continue;
-            
-            if ($unidadeSelecionada && strtoupper($estadoUnidadeSelecionada) !== strtoupper($this->estado) && !$oferta->curso->permite_estado_diferente) {
-                continue;
-            }
-
-            if (!$this->ofertaCompativelComIdade($oferta, $idades['idade_hoje'], $idades['idade_fim_periodo'])) {
-                continue;
-            }
-
-            if ($this->use_vacancy_limit && $ofertasValidas !== null) {
-                $key = "{$unidadeId}-{$oferta->curso_id}-{$oferta->turno_id}";
-                if (!isset($ofertasValidas[$key])) continue;
-            }
-
-            $this->cursosDisponiveis[$oferta->curso_id] = $oferta->curso->nome;
+        $uKey = (string) $unidadeId;
+        if ($uKey === '' || empty($this->arvoreOfertas[$uKey]['cursos'])) {
+            $this->curso = null;
+            $this->turno = null;
+            return;
         }
 
-        if (!empty($this->cursosDisponiveis)) {
-            asort($this->cursosDisponiveis);
+        $turnosPossiveisNaUnidade = [];
+        foreach ($this->arvoreOfertas[$uKey]['cursos'] as $cId => $cDados) {
+            $this->cursosDisponiveis[(string) $cId] = $cDados['nome'];
+            foreach (($cDados['turnos'] ?? []) as $tId => $tNome) {
+                $turnosPossiveisNaUnidade[(string) $tId] = true;
+            }
+        }
+        asort($this->cursosDisponiveis);
+
+        $cursoAtual = (string) ($this->curso ?? '');
+        if ($cursoAtual !== '' && isset($this->cursosDisponiveis[$cursoAtual])) {
+            $this->updatedCurso($cursoAtual);
+            return;
+        }
+
+        $this->curso = null;
+
+        $turnoAtual = (string) ($this->turno ?? '');
+        if ($turnoAtual !== '' && !isset($turnosPossiveisNaUnidade[$turnoAtual])) {
+            $this->turno = null;
         }
 
         if (count($this->cursosDisponiveis) === 1) {
-            $this->curso = array_key_first($this->cursosDisponiveis);
+            $this->curso = (string) array_key_first($this->cursosDisponiveis);
             $this->updatedCurso($this->curso);
         }
     }
 
     public function updatedCurso($cursoId)
     {
-        $this->turno = null;
         $this->turnosDisponiveis = [];
 
-        if (!$cursoId || !$this->unidade || !$this->data_nascimento) return;
-
-        $idades = $this->obterIdadesParaValidacao();
-        $ofertasValidas = $this->getOfertasValidas();
-
-        $ofertasDoCurso = \App\Models\OfertaVaga::with('turno')
-            ->where('ciclo_id', $this->cicloAtivoId)
-            ->where('unidade_id', $this->unidade)
-            ->where('curso_id', $cursoId)
-            ->get();
-
-        foreach ($ofertasDoCurso as $oferta) {
-            if (!$this->ofertaCompativelComIdade($oferta, $idades['idade_hoje'], $idades['idade_fim_periodo'])) {
-                continue;
+        $uKey = (string) ($this->unidade ?? '');
+        $cKey = (string) $cursoId;
+        if ($uKey === '' || $cKey === '' || empty($this->arvoreOfertas[$uKey]['cursos'][$cKey]['turnos'])) {
+            if ($cKey === '') {
+                $this->turno = null;
             }
-
-            if ($this->use_vacancy_limit && $ofertasValidas !== null) {
-                $key = "{$this->unidade}-{$cursoId}-{$oferta->turno_id}";
-                if (!isset($ofertasValidas[$key])) continue;
-            }
-            $this->turnosDisponiveis[$oferta->turno_id] = $oferta->turno->nome;
+            return;
         }
-        
+
+        $this->turnosDisponiveis = $this->arvoreOfertas[$uKey]['cursos'][$cKey]['turnos'];
+        asort($this->turnosDisponiveis);
+
+        $turnoAtual = (string) ($this->turno ?? '');
+        if ($turnoAtual !== '' && isset($this->turnosDisponiveis[$turnoAtual])) {
+            return;
+        }
+
+        $this->turno = null;
+
         if (count($this->turnosDisponiveis) === 1) {
-            $this->turno = array_key_first($this->turnosDisponiveis);
+            $this->turno = (string) array_key_first($this->turnosDisponiveis);
         }
     }
 
@@ -1929,17 +1962,27 @@ class Inscricao extends Component
     public function render()
     {
         $unidadesInteresseDb = collect();
-        if ($this->estado) {
-            $unidadesInteresseDb = \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->get();
+        $cursosInteresseDb   = collect();
+        $turnosInteresseDb   = collect();
+
+        if (!$this->temVagasDisponiveis && $this->deseja_informar) {
+            $listasInteresse = Cache::remember('inscricao_listas_interesse_v1', 600, function () {
+                return [
+                    'unidades' => \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->get(['id', 'nome']),
+                    'cursos'   => Curso::whereIn('status', ['Ativo', 'ativo', '1', 1, true])->orderBy('nome')->get(['id', 'nome']),
+                    'turnos'   => \App\Modules\Turno\Domain\Models\Turno::orderBy('nome')->get(['id', 'nome']),
+                ];
+            });
+
+            $unidadesInteresseDb = $listasInteresse['unidades'];
+            $cursosInteresseDb   = $listasInteresse['cursos'];
+            $turnosInteresseDb   = $listasInteresse['turnos'];
         }
-        
-        $cursosInteresseDb = Curso::whereIn('status', ['Ativo', 'ativo', '1', 1, true])->get();
-        $turnosInteresseDb = \App\Modules\Turno\Domain\Models\Turno::all(); 
 
         return view('livewire.website.inscricao', [
             'unidadesInteresseDb' => $unidadesInteresseDb,
-            'cursosInteresseDb' => $cursosInteresseDb,
-            'turnosInteresseDb' => $turnosInteresseDb,
+            'cursosInteresseDb'   => $cursosInteresseDb,
+            'turnosInteresseDb'   => $turnosInteresseDb,
         ]);
     }
 }

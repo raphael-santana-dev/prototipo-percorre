@@ -51,8 +51,8 @@
             ];
         }
 
-        $isCondicional = !empty($gruposRegrasJs);    
-    
+        $isCondicional = !empty($gruposRegrasJs);
+
         $listaOpcoes = in_array($campo->tipo, ['select', 'radio', 'check'], true)
             ? \App\Modules\FormBuilder\Services\FormBuilderService::resolverOpcoesCampo($campo)
             : [];
@@ -74,7 +74,7 @@
         $colSpan = "col-span-12 md:col-span-{$larguraEfetiva}";
         $bgStyle = "";
         $overlayStyle = "";
-        if(isset($config['bg_image']) && !empty($config['bg_image'])) {
+        if (isset($config['bg_image']) && !empty($config['bg_image'])) {
             $bgStyle = "background-image: url('{$config['bg_image']}'); background-size: cover; background-position: center;";
             $opacity = $config['bg_opacity'] ?? '0.5';
             $color = $config['bg_color'] ?? '#000000';
@@ -107,7 +107,7 @@
     @endphp
 
     <div wire:key="campo-wrapper-{{ $campo->etapa }}-{{ $campo->id }}-{{ $campo->name }}"
-        class="{{ $colSpan }} relative rounded-lg overflow-hidden transition-all duration-300 {{ isset($config['bg_image']) ? 'p-6 shadow-sm' : '' }}"
+        class="{{ $colSpan }} min-w-0 relative rounded-lg overflow-hidden transition-all duration-300 {{ isset($config['bg_image']) ? 'p-6 shadow-sm' : '' }}"
         @if($isCondicional)
             x-data="{
                 grupos: @js($gruposRegrasJs),
@@ -122,13 +122,11 @@
                     let s = String(v ?? '').trim();
                     if (!s) return null;
 
-                    // Formato ISO: YYYY-MM-DD ou YYYY-MM-DDTHH:MM
                     let iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2}))?/);
                     if (iso) {
                         return Date.UTC(+iso[1], +iso[2] - 1, +iso[3], +(iso[4] || 0), +(iso[5] || 0));
                     }
 
-                    // Formato Brasileiro: DD/MM/YYYY ou DD/MM/YYYY HH:MM
                     let br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
                     if (br) {
                         return Date.UTC(+br[3], +br[2] - 1, +br[1], +(br[4] || 0), +(br[5] || 0));
@@ -181,7 +179,6 @@
                     if (op === 'not_empty') return val !== '';
                     if (val === '') return false;
 
-                    // 1. Verifica se os valores são Datas (ISO YYYY-MM-DD ou BR DD/MM/YYYY)
                     let dtVal = this.parseDateTs(val);
                     let dtTarget = this.parseDateTs(target);
                     let dtMax = this.parseDateTs(targetMax);
@@ -198,7 +195,6 @@
                         }
                     }
 
-                    // 2. Comparação Numérica e de Texto padrão
                     let numVal = Number(val.replace(',', '.'));
                     let numTarget = Number(target.replace(',', '.'));
                     let numMax = Number(targetMax.replace(',', '.'));
@@ -304,7 +300,6 @@
                                     let tip = this.$refs.boxTip;
                                     tip.style.top = (btn.top - tip.offsetHeight - 8 + window.scrollY) + 'px';
                                     
-                                    // Centraliza e evita que fuja do ecrã na esquerda
                                     let leftPos = (btn.left + (btn.width / 2) - (tip.offsetWidth / 2) + window.scrollX);
                                     if(leftPos < 10) leftPos = 10;
                                     
@@ -327,7 +322,6 @@
                                 <i class="ph-bold ph-info text-xs"></i>
                             </button>
                             
-                            <!-- Teleport para evitar corte por parent overflows -->
                             <template x-teleport="body">
                                 <div x-show="openTip"
                                      x-ref="boxTip"
@@ -336,8 +330,6 @@
                                      class="absolute w-64 p-3 bg-gray-900 text-white text-xs rounded-xl shadow-[0_10px_25px_-5px_rgba(0,0,0,0.3)] z-[99999] leading-relaxed border border-gray-700"
                                      style="pointer-events: none;">
                                     {!! formatWppText($tooltipTexto) !!}
-                                    
-                                    <!-- Seta decorativa do Tooltip -->
                                     <div class="absolute w-3 h-3 bg-gray-900 border-r border-b border-gray-700 transform rotate-45" style="bottom: -7px; left: calc(50% - 6px);"></div>
                                 </div>
                             </template>
@@ -356,7 +348,7 @@
                              }
                          }"
                      @endif>
-                    <select wire:model.live="respostas.{{ $campo->name }}"
+                    <select wire:model="respostas.{{ $campo->name }}"
                             @if(isset($podeResponder) && !$podeResponder) disabled class="w-full rounded-md border px-3 py-2 bg-gray-100 text-gray-500 cursor-not-allowed opacity-70 dark:bg-gray-800 dark:border-gray-700" @else class="w-full rounded-md border px-3 py-2 focus:ring-purpura-500 focus:border-purpura-500 text-gray-900 dark:text-white bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700" @endif>
                         <option value="">Selecione...</option>
                         @foreach($listaOpcoes as $opcao)
@@ -367,7 +359,7 @@
                     @if($habilitarOutro)
                         <div x-show="mostrarOutro" x-cloak class="w-full">
                             <input type="text"
-                                   wire:model.live.debounce.400ms="respostas.{{ $campo->name }}_outro"
+                                   wire:model="respostas.{{ $campo->name }}_outro"
                                    placeholder="Especifique qual..."
                                    @if(isset($podeResponder) && !$podeResponder) disabled @endif
                                    class="w-full rounded-md border px-3 py-2 text-sm focus:ring-purpura-500 focus:border-purpura-500 text-gray-900 dark:text-white bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
@@ -387,8 +379,8 @@
                      @endif>
                     <div class="flex {{ $layoutOpcoes === 'vertical' ? 'flex-col gap-2' : 'flex-wrap gap-4' }}">
                         @foreach($listaOpcoes as $opcao)
-                            <label class="inline-flex items-center {{ isset($config['bg_image']) ? 'text-white' : 'text-gray-700 dark:text-gray-300' }}">
-                                <input wire:model.live="respostas.{{ $campo->name }}" type="radio" value="{{ trim($opcao) }}" @if(isset($podeResponder) && !$podeResponder) disabled @endif class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
+                            <label class="inline-flex items-center cursor-pointer {{ isset($config['bg_image']) ? 'text-white' : 'text-gray-700 dark:text-gray-300' }}">
+                                <input wire:model="respostas.{{ $campo->name }}" name="dyn_radio_{{ $campo->name }}" type="radio" value="{{ trim($opcao) }}" @if(isset($podeResponder) && !$podeResponder) disabled @endif class="form-radio text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
                                 <span class="ml-2 text-sm">{{ trim($opcao) }}</span>
                             </label>
                         @endforeach
@@ -397,7 +389,7 @@
                     @if($habilitarOutro)
                         <div x-show="mostrarOutro" x-cloak class="w-full pt-1">
                             <input type="text"
-                                   wire:model.live.debounce.400ms="respostas.{{ $campo->name }}_outro"
+                                   wire:model="respostas.{{ $campo->name }}_outro"
                                    placeholder="Especifique qual..."
                                    @if(isset($podeResponder) && !$podeResponder) disabled @endif
                                    class="w-full rounded-md border px-3 py-2 text-sm focus:ring-purpura-500 focus:border-purpura-500 text-gray-900 dark:text-white bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
@@ -417,8 +409,8 @@
                      @endif>
                     <div class="flex {{ $layoutOpcoes === 'vertical' ? 'flex-col gap-2' : 'flex-wrap gap-4' }}">
                         @foreach($listaOpcoes as $opcao)
-                            <label class="inline-flex items-center {{ isset($config['bg_image']) ? 'text-white' : 'text-gray-700 dark:text-gray-300' }}">
-                                <input wire:model.live="respostas.{{ $campo->name }}" type="checkbox" value="{{ trim($opcao) }}" @if(isset($podeResponder) && !$podeResponder) disabled @endif class="form-checkbox text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
+                            <label class="inline-flex items-center cursor-pointer {{ isset($config['bg_image']) ? 'text-white' : 'text-gray-700 dark:text-gray-300' }}">
+                                <input wire:model="respostas.{{ $campo->name }}" type="checkbox" value="{{ trim($opcao) }}" @if(isset($podeResponder) && !$podeResponder) disabled @endif class="form-checkbox text-purpura-600 focus:ring-purpura-500 bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
                                 <span class="ml-2 text-sm">{{ trim($opcao) }}</span>
                             </label>
                         @endforeach
@@ -427,7 +419,7 @@
                     @if($habilitarOutro)
                         <div x-show="mostrarOutro" x-cloak class="w-full pt-1">
                             <input type="text"
-                                   wire:model.live.debounce.400ms="respostas.{{ $campo->name }}_outro"
+                                   wire:model="respostas.{{ $campo->name }}_outro"
                                    placeholder="Especifique qual..."
                                    @if(isset($podeResponder) && !$podeResponder) disabled @endif
                                    class="w-full rounded-md border px-3 py-2 text-sm focus:ring-purpura-500 focus:border-purpura-500 text-gray-900 dark:text-white bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700">
@@ -456,7 +448,7 @@
                                     <td class="p-3 font-medium text-gray-800 dark:text-gray-200">{{ $linha }}</td>
                                     @foreach($colunas as $col)
                                         <td class="p-3 text-center border-l border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800">
-                                            <input wire:model.live="respostas.{{ $campo->name }}.{{ $indexLinha }}" type="radio" value="{{ $col }}" class="w-4 h-4 text-purpura-600 focus:ring-purpura-500 border-gray-300 dark:border-gray-600 cursor-pointer bg-white dark:bg-gray-700">
+                                            <input wire:model="respostas.{{ $campo->name }}.{{ $indexLinha }}" name="dyn_mat_{{ $campo->name }}_{{ $indexLinha }}" type="radio" value="{{ $col }}" class="w-4 h-4 text-purpura-600 focus:ring-purpura-500 border-gray-300 dark:border-gray-600 cursor-pointer bg-white dark:bg-gray-700">
                                         </td>
                                     @endforeach
                                 </tr>
@@ -481,7 +473,7 @@
                 </div>
 
             {{-- ================================================================= --}}
-            {{-- NOVO BLOCO: LINK EXTERNO / PÁGINA INTERNA / ARQUIVO COM PREVIEW   --}}
+            {{-- LINK EXTERNO / PÁGINA INTERNA / ARQUIVO COM PREVIEW               --}}
             {{-- ================================================================= --}}
             @elseif($campo->tipo === 'link')
                 @php
@@ -602,7 +594,6 @@
                             @endif
                         </div>
 
-                        <!-- MODAL DE PRÉ-VISUALIZAÇÃO DIRETA NO NAVEGADOR -->
                         <div x-show="previewOpen"
                              x-cloak
                              @keydown.escape.window="previewOpen = false"
@@ -612,7 +603,6 @@
                                  @if(!$permitirDownload) @contextmenu.prevent @endif
                                  class="bg-white dark:bg-gray-900 w-full max-w-5xl rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden flex flex-col max-h-[90vh]">
                                 
-                                <!-- Cabeçalho do Visualizador -->
                                 <div class="px-5 py-3.5 bg-gray-900 text-white flex items-center justify-between shrink-0">
                                     <div class="flex items-center gap-2.5 min-w-0">
                                         <i class="ph-bold ph-file-text text-lg text-purpura-400"></i>
@@ -634,7 +624,6 @@
                                     </div>
                                 </div>
 
-                                <!-- Corpo do Visualizador -->
                                 <div class="flex-1 overflow-y-auto p-4 bg-gray-100 dark:bg-gray-950 min-h-[65vh] flex flex-col">
                                     @if($arquivoExt === 'pdf')
                                         <iframe :src="previewOpen ? '{{ $fileFullUrl }}{{ !$permitirDownload ? '#toolbar=0&navpanes=0&scrollbar=1' : '' }}' : ''"
@@ -686,7 +675,7 @@
                 @endif
 
             {{-- ================================================================= --}}
-            {{-- NOVO BLOCO: ASSINATURA À MÃO COM O MOUSE / TOQUE ('signature')    --}}
+            {{-- ASSINATURA À MÃO COM O MOUSE / TOQUE ('signature')                --}}
             {{-- ================================================================= --}}
             @elseif($campo->tipo === 'signature')
                 @php
@@ -788,7 +777,6 @@
                     <div class="relative w-full bg-white border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl overflow-hidden shadow-inner transition-colors"
                          :class="drawing ? 'border-purpura-500 ring-2 ring-purpura-500/20' : ''">
                         
-                        <!-- Linha Guia de Assinatura -->
                         <div class="absolute inset-x-8 bottom-8 border-b border-gray-300 pointer-events-none flex justify-center">
                             <span x-show="!hasSignature" class="text-[11px] text-gray-400 bg-white px-2 -mb-2 select-none">
                                 Assine aqui utilizando o mouse ou o toque na tela
@@ -857,7 +845,7 @@
                                 </div>
                                 
                                 <input type="text" 
-                                    wire:model.live.debounce.500ms="respostas.{{ $campo->name }}.{{ $redeKey }}" 
+                                    wire:model="respostas.{{ $campo->name }}.{{ $redeKey }}" 
                                     placeholder="Qual o seu @usuario ou link do perfil?" 
                                     class="w-full px-3 py-2 text-sm text-gray-900 dark:text-white bg-transparent border-0 focus:ring-0">
                             </div>
@@ -871,7 +859,7 @@
                 @endif
 
             @elseif($campo->tipo === 'rating')
-                <div class="flex gap-2 text-3xl" x-data="{ temp: 0, rating: @entangle('respostas.'.$campo->name).live }">
+                <div class="flex gap-2 text-3xl" x-data="{ temp: 0, rating: @entangle('respostas.'.$campo->name) }">
                     @for($i = 1; $i <= ($config['max_stars'] ?? 5); $i++)
                         <i class="cursor-pointer transition-colors" 
                            :class="(temp >= {{ $i }} || (!temp && rating >= {{ $i }})) ? 'ph-fill ph-star text-yellow-400 drop-shadow-sm' : 'ph ph-star text-gray-300 dark:text-gray-600 bg-white dark:bg-gray-800 rounded-full'"
@@ -890,7 +878,7 @@
                     <div class="flex w-full min-w-max border border-gray-300 dark:border-gray-700 rounded-md overflow-hidden bg-white dark:bg-gray-800 shadow-sm">
                         @for($i = 0; $i <= $maxScale; $i++)
                             <label class="flex-1 relative cursor-pointer border-r last:border-r-0 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                                <input type="radio" wire:model.live="respostas.{{ $campo->name }}" value="{{ $i }}" class="peer sr-only" @if(isset($podeResponder) && !$podeResponder) disabled @endif>
+                                <input type="radio" wire:model="respostas.{{ $campo->name }}" name="dyn_scale_{{ $campo->name }}" value="{{ $i }}" class="peer sr-only" @if(isset($podeResponder) && !$podeResponder) disabled @endif>
                                 <div class="py-3 px-2 text-center text-gray-600 dark:text-gray-300 text-sm font-bold peer-checked:bg-purpura-600 peer-checked:text-white transition-colors {{ isset($podeResponder) && !$podeResponder ? 'opacity-60 cursor-not-allowed' : '' }}">
                                     {{ $i }}
                                 </div>
@@ -977,7 +965,7 @@
                             <span class="text-[11px] font-bold text-purpura-600 dark:text-purpura-400 uppercase tracking-wider block">
                                 Arquivo(s) Selecionado(s) (Pronto para envio):
                             </span>
-                            @foreach($listaPendentes as $pIdx =>$pendente)
+                            @foreach($listaPendentes as $pIdx => $pendente)
                                 @if($pendente && method_exists($pendente, 'getClientOriginalName'))
                                     <div class="flex items-center justify-between p-2 rounded-md bg-purpura-50/60 dark:bg-purpura-900/30 border border-purpura-200 dark:border-purpura-800 text-xs">
                                         <div class="flex items-center gap-2 truncate">
@@ -1000,10 +988,12 @@
                     @if(!empty($listaSalvos))
                         <div class="space-y-1.5 pt-2">
                             <span class="text-[11px] font-bold text-gray-400 uppercase tracking-wider block">Arquivo(s) Anexado(s):</span>
-                            @foreach($listaSalvos as $sIdx =>$path)
+                            @foreach($listaSalvos as $sIdx => $path)
                                 @php
-                                    $nomeOriginal = basename($path);$isImagem = preg_match('/\.(jpg|jpeg|png|webp|gif)$/i', $path);
-                                    $isVideo = preg_match('/\.(mp4|mov|webm|mkv|avi)$/i', $path);$isPdf = preg_match('/\.pdf$/i', $path);
+                                    $nomeOriginal = basename($path);
+                                    $isImagem = preg_match('/\.(jpg|jpeg|png|webp|gif)$/i', $path);
+                                    $isVideo = preg_match('/\.(mp4|mov|webm|mkv|avi)$/i', $path);
+                                    $isPdf = preg_match('/\.pdf$/i', $path);
                                 @endphp
                                 <div class="flex items-center justify-between p-2 rounded-md bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-700 text-xs">
                                     <div class="flex items-center gap-2 truncate">
@@ -1022,7 +1012,7 @@
                                         <a href="{{ asset('storage/' . $path) }}" target="_blank" class="text-purpura-600 dark:text-purpura-400 hover:text-purpura-700 font-bold">
                                             Ver ↗
                                         </a>
-                                        @if(!isset($podeResponder) ||$podeResponder)
+                                        @if(!isset($podeResponder) || $podeResponder)
                                             <button type="button" 
                                                     wire:click="removerArquivo('{{ $campo->name }}'{{ $aceitaMultiplos ? ', ' . $sIdx : '' }})" 
                                                     class="text-red-500 hover:text-red-700 dark:text-red-400 p-1 transition-colors" 
@@ -1051,12 +1041,10 @@
                     $vincularCursoUnidade = filter_var($config['vincular_curso_unidade'] ?? ($config['aplicar_regras'] ?? false), FILTER_VALIDATE_BOOLEAN);
                     $vincularTurnoCurso = filter_var($config['vincular_turno_curso'] ?? ($config['aplicar_regras'] ?? false), FILTER_VALIDATE_BOOLEAN);
 
-                    // Opções restritas configuradas especificamente neste input dinâmico/combo
                     $unidadesPermitidasCfg = array_values(array_filter(array_map('strval', (array) ($config['unidades_permitidas'] ?? []))));
                     $cursosPermitidosCfg   = array_values(array_filter(array_map('strval', (array) ($config['cursos_permitidos'] ?? []))));
                     $turnosPermitidosCfg   = array_values(array_filter(array_map('strval', (array) ($config['turnos_permitidos'] ?? []))));
 
-                    // Descobre UF preenchida pelo candidato (campo fixo ou campo ViaCEP dinâmico)
                     $ufCandidato = $estado ?? null;
                     if (empty($ufCandidato) && !empty($respostas) && is_array($respostas)) {
                         foreach ($respostas as $kResp => $vResp) {
@@ -1067,7 +1055,6 @@
                         }
                     }
 
-                    // Descobre Unidade e Curso selecionados no conjunto dinâmico atual
                     $parentUnidadeKey = $config['combo_parent_unidade'] ?? null;
                     $parentCursoKey   = $config['combo_parent_curso'] ?? null;
 
@@ -1088,14 +1075,16 @@
                     }
 
                     if ($campo->subtipo === 'unidade') {
-                        $queryUni = \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', 'ativa', '1', true])->orderBy('nome');
+                        $listaUni = \Illuminate\Support\Facades\Cache::remember('dyn_unidades_ativas_v1', 300, fn() =>
+                            \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', 'ativa', '1', true])
+                                ->orderBy('nome')
+                                ->get(['id', 'nome', 'estado'])
+                        );
 
                         if (!empty($unidadesPermitidasCfg)) {
                             $idsUniLimpos = array_map(fn($v) => (int) (explode('-', $v)[0] ?? $v), $unidadesPermitidasCfg);
-                            $queryUni->whereIn('id', $idsUniLimpos);
+                            $listaUni = $listaUni->whereIn('id', $idsUniLimpos);
                         }
-
-                        $listaUni = $queryUni->get();
 
                         if ($filtrarPorUf && !empty($ufCandidato)) {
                             $listaUni = $listaUni->filter(function ($u) use ($ufCandidato) {
@@ -1108,7 +1097,6 @@
                     } elseif ($campo->subtipo === 'curso') {
                         $queryCur = \App\Models\Curso::whereIn('status', ['Ativo', 'ativo', '1', true])->orderBy('nome');
 
-                        // Aplica filtro de cursos permitidos no input dinâmico (suporta 'cursoId' ou 'unidadeId-cursoId')
                         if (!empty($cursosPermitidosCfg)) {
                             $idsCursoValidos = [];
                             foreach ($cursosPermitidosCfg as $itemCur) {
@@ -1136,7 +1124,6 @@
                         }
 
                     } elseif ($campo->subtipo === 'turno') {
-                        // Aplica filtro de turnos permitidos no input dinâmico (suporta 'turnoId' ou 'unidadeId-cursoId-turnoId')
                         $idsTurnoValidos = null;
                         if (!empty($turnosPermitidosCfg)) {
                             $idsTurnoValidos = [];
@@ -1185,9 +1172,11 @@
                             $opcoesSistema = $queryTur->pluck('nome', 'id')->toArray();
                         }
                     }
+
+                    $precisaLiveSistema = in_array($campo->subtipo, ['unidade', 'curso'], true);
                 @endphp
                 
-                <select wire:model.live="respostas.{{ $campo->name }}"
+                <select @if($precisaLiveSistema) wire:model.live="respostas.{{ $campo->name }}" @else wire:model="respostas.{{ $campo->name }}" @endif
                         @if($campo->subtipo === 'curso' && $vincularCursoUnidade && empty($unidadeEscolhidaId)) disabled @endif
                         @if($campo->subtipo === 'turno' && $vincularTurnoCurso && empty($cursoEscolhidoId)) disabled @endif
                         class="w-full rounded-md border px-3 py-2 focus:ring-purpura-500 focus:border-purpura-500 text-gray-900 dark:text-white dark:bg-gray-800 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed @error('respostas.'.$campo->name) border-red-500 bg-red-50 dark:bg-red-900/20 @else border-gray-300 dark:border-gray-700 bg-white @enderror">
@@ -1208,34 +1197,31 @@
                 </select>
                 
             @else
-                    @php
-                        $isInputDataHora = in_array($campo->subtipo, ['date', 'datetime-local', 'time'], true);
-                    @endphp
-                    <input type="{{ in_array($campo->subtipo, ['date', 'datetime-local', 'time', 'text', 'email', 'number', 'password', 'tel']) ? $campo->subtipo : 'text' }}" 
-                        @if($isInputDataHora)
-                            wire:model.live="respostas.{{ $campo->name }}"
-                        @else
-                            wire:model.live.debounce.500ms="respostas.{{ $campo->name }}"
-                        @endif
-                        
-                        @if($campo->subtipo === 'tel')
-                            x-mask:dynamic="$input.length > 14 ? '(99) 99999-9999' : '(99) 9999-9999'"
-                            placeholder="(00) 00000-0000"
-                        @elseif($campo->subtipo === 'cpf')
-                            x-mask="999.999.999-99"
-                            placeholder="000.000.000-00"
-                        @elseif($campo->subtipo === 'cnpj')
-                            x-mask="99.999.999/9999-99"
-                            placeholder="00.000.000/0000-00"
-                        @elseif($campo->regex_mascara) 
-                            x-mask="{{ $campo->regex_mascara }}" 
-                        @endif
+                <input type="{{ in_array($campo->subtipo, ['date', 'datetime-local', 'time', 'text', 'email', 'number', 'password', 'tel']) ? $campo->subtipo : 'text' }}"
+                    @if($campo->subtipo === 'cep')
+                        wire:model.live.debounce.500ms="respostas.{{ $campo->name }}"
+                    @else
+                        wire:model="respostas.{{ $campo->name }}"
+                    @endif
+                    
+                    @if($campo->subtipo === 'tel')
+                        x-mask:dynamic="$input.length > 14 ? '(99) 99999-9999' : '(99) 9999-9999'"
+                        placeholder="(00) 00000-0000"
+                    @elseif($campo->subtipo === 'cpf')
+                        x-mask="999.999.999-99"
+                        placeholder="000.000.000-00"
+                    @elseif($campo->subtipo === 'cnpj')
+                        x-mask="99.999.999/9999-99"
+                        placeholder="00.000.000/0000-00"
+                    @elseif($campo->regex_mascara) 
+                        x-mask="{{ $campo->regex_mascara }}" 
+                    @endif
 
-                        @if($campo->tamanho_min && $campo->subtipo == 'number') min="{{ $campo->tamanho_min }}" @endif
-                        @if($campo->tamanho_max && $campo->subtipo == 'number') max="{{ $campo->tamanho_max }}" @endif
+                    @if($campo->tamanho_min && $campo->subtipo == 'number') min="{{ $campo->tamanho_min }}" @endif
+                    @if($campo->tamanho_max && $campo->subtipo == 'number') max="{{ $campo->tamanho_max }}" @endif
 
-                        class="w-full rounded-md border px-3 py-2 focus:ring-purpura-500 focus:border-purpura-500 text-gray-900 dark:text-white dark:bg-gray-800 @error('respostas.'.$campo->name) border-red-500 bg-red-50 dark:bg-red-900/20 @else border-gray-300 dark:border-gray-700 bg-white @enderror">
-                @endif
+                    class="w-full rounded-md border px-3 py-2 focus:ring-purpura-500 focus:border-purpura-500 text-gray-900 dark:text-white dark:bg-gray-800 @error('respostas.'.$campo->name) border-red-500 bg-red-50 dark:bg-red-900/20 @else border-gray-300 dark:border-gray-700 bg-white @enderror">
+            @endif
 
             @if(!empty($legendaTexto))
                 <div class="mt-1.5 text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
