@@ -117,9 +117,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         {{-- CAMPO DE BUSCA INLINE NA TABELA --}}
         <x-slot name="search">
@@ -225,8 +223,7 @@
                 @endif
             </div>
         </x-slot>
-
-        @if($modoExibicao !== 'grid')
+        
             @forelse ($registros as $ciclo)
                 @php
                     $urlPublicaCiclo = (($ciclo->tipo_ciclo ?? 'regular') === 'customizado' && !empty($ciclo->slug_projeto))
@@ -419,77 +416,6 @@
                     </td>
                 </tr>
             @endforelse
-        @endif
-
-        <x-slot name="gridSlot">
-            @if($modoExibicao === 'grid')
-                @foreach($registros as $ciclo)
-                    @php
-                        $totalVagas = $ciclo->total_vagas ?? 0;
-                        $preenchidas = $ciclo->vagas_preenchidas ?? 0;
-                        $percentual = $totalVagas > 0 ? round(($preenchidas / $totalVagas) * 100, 1) : 0;
-                        $corBarra = $percentual >= 100 ? 'bg-red-500' : ($percentual >= 80 ? 'bg-orange-500' : 'bg-emerald-500');
-                    @endphp
-                    <div wire:key="card-ciclo-{{ $ciclo->id }}" class="card !p-4 !gap-0 hover:border-gray-300 dark:hover:border-gray-600 transition-colors">
-                        <x-editing-lock-badge :id="$ciclo->id" :tipos="['ciclo_dados' => 'Ciclo', 'ciclo' => 'Formulário', 'ciclo_regras' => 'Regras']" />
-                        <div class="flex items-center justify-between mb-3 w-full">
-                            <div class="flex items-center gap-1.5">
-                                <span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded border {{ $ciclo->status ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-50 text-gray-500 border-gray-200' }}">
-                                    {{ $ciclo->status ? 'Ativo' : 'Inativo' }}
-                                </span>
-                                @if(($ciclo->tipo_ciclo ?? 'regular') === 'customizado')
-                                    <span class="px-2 py-0.5 text-[10px] font-medium uppercase bg-gray-100 text-gray-700 border border-gray-200 rounded">Projeto</span>
-                                @endif
-                            </div>
-                            @if($perms['selecionar'])
-                                <input type="checkbox" x-model="selecionadas" value="{{ $ciclo->id }}" wire:key="checkbox-card-{{ $ciclo->id }}" class="rounded text-purpura-600 border-gray-300 w-4 h-4 cursor-pointer">
-                            @endif
-                        </div>
-
-                        <div class="mb-3 w-full">
-                            <h4 class="text-sm font-bold text-gray-900 truncate dark:text-white" title="{{ $ciclo->nome }}">{{ $ciclo->nome }}</h4>
-                            <p class="text-xs text-gray-500 mt-0.5">Semestre {{ $ciclo->ano }}.{{ $ciclo->semestre }} • {{ $ciclo->fase_atual_nome }}</p>
-                        </div>
-
-                        <div class="bg-gray-50 dark:bg-gray-900/50 rounded p-2.5 space-y-1.5 border border-gray-100 dark:border-gray-700 mb-3 text-xs">
-                            <div class="flex items-center justify-between text-gray-500">
-                                <span>Abertura</span>
-                                <span class="font-medium text-gray-900 dark:text-gray-200">{{ $ciclo->data_inicio->format('d/m/Y') }}</span>
-                            </div>
-                            <div class="flex items-center justify-between text-gray-500">
-                                <span>Encerramento</span>
-                                <span class="font-medium text-gray-900 dark:text-gray-200">{{ $ciclo->data_fim->format('d/m/Y') }}</span>
-                            </div>
-                        </div>
-
-                        <div class="flex flex-col items-center justify-center w-full mb-3">
-                            <div class="flex justify-between w-full text-[11px] font-medium mb-1">
-                                <span class="text-gray-500">Ocupação</span>
-                                <span class="text-gray-700 dark:text-gray-300">{{ $preenchidas }} / {{ $totalVagas }} vagas</span>
-                            </div>
-                            <div class="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-1.5 overflow-hidden flex">
-                                <div class="{{ $corBarra }} h-1.5 rounded-full transition-all" style="width: {{ min($percentual, 100) }}%"></div>
-                            </div>
-                        </div>
-
-                        <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700 w-full">
-                            <span class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ $ciclo->inscricoes_count ?? 0 }} inscritos</span>
-                            <div class="flex items-center gap-1">
-                                @if($perms['crm'])
-                                    <a href="{{ route('ciclos.crm', $ciclo->id) }}" class="p-1.5 text-gray-400 hover:text-gray-900 rounded transition" title="CRM Kanban"><i class="text-base ph ph-kanban"></i></a>
-                                @endif
-                                @if($perms['visualizar'])
-                                    <button type="button" wire:click="showQuickView({{ $ciclo->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded transition" title="Info"><i class="text-base ph ph-info"></i></button>
-                                @endif
-                                @if($perms['detalhar'])
-                                    <a href="{{ route('ciclos.show', $ciclo->id) }}" class="p-1.5 text-gray-400 hover:text-gray-900 rounded transition" title="Ver Detalhes"><i class="text-base ph ph-arrow-right"></i></a>
-                                @endif
-                            </div>
-                        </div>
-                    </div>
-                @endforeach
-            @endif
-        </x-slot>
 
     </x-table>
 

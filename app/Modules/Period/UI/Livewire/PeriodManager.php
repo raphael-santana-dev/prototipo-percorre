@@ -82,8 +82,7 @@ class PeriodManager extends Component
     public function mount()
     {
         $this->autorizarTela('inscricao.ciclo.listar', 'ciclos de inscrição');
-        $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
+        $this->breadcrumbs = BreadcrumbHelper::generate();        
     }
 
     public function updating($nomePropriedade)

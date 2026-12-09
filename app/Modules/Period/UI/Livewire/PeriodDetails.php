@@ -70,7 +70,6 @@ class PeriodDetails extends Component
 
         $this->regrasDecodificadas = is_array($regras) ? $regras : [];
         $this->breadcrumbs         = BreadcrumbHelper::generate();
-        $this->permiteGrid         = true;
     }
 
     public function toggleStatus($id)

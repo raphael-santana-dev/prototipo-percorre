@@ -445,11 +445,8 @@
                         :headers="$this->headers"
                         :registros="$registros"
                         :ordenacaoCampo="$ordenacaoCampo"
-                        :ordenacaoDirecao="$ordenacaoDirecao"
-                        :permiteGrid="$permiteGrid"
-                        :modoExibicao="$modoExibicao">
+                        :ordenacaoDirecao="$ordenacaoDirecao">
 
-                        @if($modoExibicao !== 'grid')
                             @forelse($registros as $inscricao)
                                 @php $corHex = $inscricao->statusInscricao->cor ?? '#6B7280'; @endphp
                                 <tr wire:key="pd-insc-row-{{ $inscricao->id }}" class="bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700 transition-colors">
@@ -529,29 +526,6 @@
                             @empty
                                 <tr><td colspan="8" class="px-4 py-12 text-center text-gray-400 dark:text-gray-500">Nenhuma inscrição registrada neste ciclo.</td></tr>
                             @endforelse
-                        @endif
-
-                        <x-slot name="gridSlot">
-                            @if($modoExibicao === 'grid')
-                                @foreach($registros as $inscricao)
-                                    @php $corHex = $inscricao->statusInscricao->cor ?? '#6B7280'; @endphp
-                                    <div wire:key="pd-insc-card-{{ $inscricao->id }}" class="flex flex-col p-4 bg-white border border-gray-100 dark:bg-gray-800 dark:border-gray-700 shadow-sm rounded-xl hover:shadow-md transition">
-                                        <div class="flex justify-between mb-3">
-                                            <span class="px-2.5 py-1 text-[10px] uppercase font-bold rounded border flex items-center gap-1" style="background-color: {{ $corHex }}15; color: {{ $corHex }}; border-color: {{ $corHex }}40;">{{ $inscricao->statusInscricao->nome ?? 'Pendente' }}</span>
-                                            @if($perms['insc_selecionar'])
-                                                <input type="checkbox" x-model="selecionadas" value="{{ $inscricao->id }}" class="w-4 h-4 text-purpura-600 rounded border-gray-300 dark:bg-gray-700 dark:border-gray-600 cursor-pointer">
-                                            @endif
-                                        </div>
-                                        <h4 class="text-sm font-bold text-gray-900 dark:text-white truncate">{{ $inscricao->nome }}</h4>
-                                        <p class="text-xs text-gray-500 dark:text-gray-400 truncate mb-3">{{ $inscricao->cpf }}</p>
-                                        <div class="mt-auto border-t border-gray-50 dark:border-gray-700 pt-3 flex justify-between items-center">
-                                            <span class="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[120px]">{{ $inscricao->curso->nome ?? '-' }}</span>
-                                            <span class="text-xs font-bold text-gray-600 dark:text-gray-300">{{ $inscricao->pontuacao_total ?? 0 }} pts</span>
-                                        </div>
-                                    </div>
-                                @endforeach
-                            @endif
-                        </x-slot>
                     </x-table>
                 </div>
             </div>
