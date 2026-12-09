@@ -18,8 +18,11 @@ class ProcessarComunicadoJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public $timeout = 3600;
-    protected $comunicado;
+    public int $timeout = 3600;
+    public int $tries = 3;
+    public int $backoff = 60;
+
+    protected Comunicado $comunicado;
 
     public function __construct(Comunicado $comunicado)
     {
@@ -29,39 +32,61 @@ class ProcessarComunicadoJob implements ShouldQueue
     public function handle(): void
     {
         $this->comunicado->update(['status' => 'enviando']);
-        
-        $logs = ComunicacaoLog::where('comunicado_id', $this->comunicado->id)
-            ->where('status', 'pendente')
-            ->get();
 
         $isFirst = true;
+        $cc      = is_array($this->comunicado->cc) ? array_filter($this->comunicado->cc) : [];
+        $bcc     = is_array($this->comunicado->bcc) ? array_filter($this->comunicado->bcc) : [];
 
-        foreach ($logs as $log) {
-            try {
-                if (empty($log->tracking_token)) {
-                    $log->update(['tracking_token' => (string) Str::uuid()]);
+        ComunicacaoLog::where('comunicado_id', $this->comunicado->id)
+            ->where('status', 'pendente')
+            ->orderBy('id')
+            ->chunkById(100, function ($logs) use (&$isFirst, $cc, $bcc) {
+                foreach ($logs as $log) {
+                    try {
+                        $token = $log->tracking_token ?: (string) Str::uuid();
+                        $log->tracking_token = $token;
+
+                        $htmlRastreavel = EmailTrackingService::empacotarEmail((string) $log->corpo, $log, (string) $log->assunto);
+
+                        $mensagem = Mail::to($log->destinatario);
+
+                        if ($isFirst) {
+                            if (!empty($cc)) {
+                                $mensagem->cc($cc);
+                            }
+                            if (!empty($bcc)) {
+                                $mensagem->bcc($bcc);
+                            }
+                            $isFirst = false;
+                        }
+
+                        $mensagem->send(new ComunicadoMail(
+                            (string) $log->assunto,
+                            $htmlRastreavel,
+                            is_array($log->anexos) ? $log->anexos : []
+                        ));
+
+                        $log->update([
+                            'tracking_token' => $token,
+                            'corpo'          => $htmlRastreavel,
+                            'status'         => 'enviado',
+                            'data_envio'     => now(),
+                        ]);
+                    } catch (\Throwable $e) {
+                        $log->update([
+                            'tracking_token' => $log->tracking_token ?: (string) Str::uuid(),
+                            'status'         => 'erro',
+                            'erro_mensagem'  => Str::limit($e->getMessage(), 1000),
+                        ]);
+                    }
                 }
-
-                // Aplica o Layout Padrão e injeta o rastreamento de abertura e cliques para este destinatário
-                $htmlRastreavel = EmailTrackingService::empacotarEmail($log->corpo, $log, $log->assunto);
-                $log->update(['corpo' => $htmlRastreavel]);
-
-                $mensagem = Mail::to($log->destinatario);
-
-                if ($isFirst) {
-                    if (!empty($this->comunicado->cc)) $mensagem->cc($this->comunicado->cc);
-                    if (!empty($this->comunicado->bcc)) $mensagem->bcc($this->comunicado->bcc);
-                    $isFirst = false;
-                }
-
-                $mensagem->send(new ComunicadoMail($log->assunto, $htmlRastreavel, $log->anexos ?? []));
-                
-                $log->update(['status' => 'enviado', 'data_envio' => now()]);
-            } catch (\Throwable $e) {
-                $log->update(['status' => 'erro', 'erro_mensagem' => $e->getMessage()]);
-            }
-        }
+            });
 
         $this->comunicado->update(['status' => 'concluido']);
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        $this->comunicado->update(['status' => 'erro']);
     }
 }

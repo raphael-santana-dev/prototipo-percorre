@@ -2,12 +2,41 @@
     $u = auth()->user();
     $isDev = $u?->hasRole('dev') ?? false;
     $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+
+    $perms = [
+        'criar_template' => $pode('comunicacao.templates.criar'),
+        'cadastrar'      => $pode('comunicacao.comunicados.cadastrar'),
+    ];
+
+    $exibirFiltroCiclo = in_array($filtro_publico, $segmentosComCiclo, true);
+    $cicloSelecionadoObj = !empty($filtro_ciclo)
+        ? $ciclosDisponiveis->firstWhere('id', (int) $filtro_ciclo)
+        : null;
+    $tplAtual = $this->templateSelecionado;
 @endphp
 
-<div class="w-full relative">
-    
-    <x-page-header 
-        title="Novo Disparo de Comunicado" 
+<div class="w-full relative font-sans"
+     x-data="{
+        tipoEnvio: $wire.entangle('tipo_envio'),
+        destinatariosManuais: $wire.entangle('destinatarios'),
+        ccEmails: $wire.entangle('cc'),
+        bccEmails: $wire.entangle('bcc'),
+        emailRegex: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        addEmailTo(list, value) {
+            const cleaned = (value || '').trim().toLowerCase();
+            if (cleaned && this.emailRegex.test(cleaned) && !list.includes(cleaned)) {
+                list.push(cleaned);
+            }
+        },
+        pasteEmailsTo(list, event) {
+            event.preventDefault();
+            const text = (event.clipboardData || window.clipboardData).getData('text') || '';
+            text.split(/[,;\s\n]+/).forEach(mail => this.addEmailTo(list, mail));
+        }
+     }">
+
+    <x-page-header
+        title="Novo Disparo de Comunicado"
         subtitle="Selecione um template, defina a audiência e programe o envio em lote"
         icon="ph ph-paper-plane-tilt"
         badge=""
@@ -19,49 +48,19 @@
         </x-slot>
     </x-page-header>
 
-    <script>
-        document.addEventListener('alpine:init', () => {
-            Alpine.data('emailTags', (entangledArray) => ({
-                emails: entangledArray,
-                newEmail: '',
-                add() {
-                    let cleaned = this.newEmail.trim().toLowerCase();
-                    if (cleaned && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned) && !this.emails.includes(cleaned)) {
-                        this.emails.push(cleaned);
-                    }
-                    this.newEmail = '';
-                },
-                remove(index) {
-                    this.emails.splice(index, 1);
-                },
-                handlePaste(e) {
-                    e.preventDefault();
-                    let pasteData = (e.clipboardData || window.clipboardData).getData('text');
-                    let rawEmails = pasteData.split(/[,;\s\n]+/);
-                    rawEmails.forEach(mail => {
-                        let cleaned = mail.trim().toLowerCase();
-                        if (cleaned && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned) && !this.emails.includes(cleaned)) {
-                            this.emails.push(cleaned);
-                        }
-                    });
-                }
-            }))
-        })
-    </script>
-
     <form wire:submit.prevent="salvar" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start mt-4">
-        
-        <!-- COLUNA ESQUERDA: CONFIGURAÇÃO DO DISPARO -->
+
+        {{-- COLUNA ESQUERDA: CONFIGURAÇÃO DO DISPARO --}}
         <div class="lg:col-span-7 xl:col-span-8 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-200 dark:divide-gray-700">
-            
-            <!-- SEÇÃO 1: ESCOLHA DO TEMPLATE -->
+
+            {{-- SEÇÃO 1: ESCOLHA DO TEMPLATE --}}
             <div class="p-6 space-y-4">
                 <div class="flex items-center justify-between">
                     <div>
                         <h3 class="text-sm font-semibold text-gray-900 dark:text-white">1. Template da Mensagem <span class="text-red-500">*</span></h3>
                         <p class="text-xs text-gray-500 dark:text-gray-400">Modelo de comunicação que será enviado aos destinatários.</p>
                     </div>
-                    @if($pode('comunicacao.templates.criar'))
+                    @if($perms['criar_template'])
                         <a href="{{ route('templates.create') }}" target="_blank" class="text-xs font-medium text-purpura-600 hover:underline">
                             + Criar template
                         </a>
@@ -81,43 +80,52 @@
                 </div>
             </div>
 
-            <!-- SEÇÃO 2: PÚBLICO E DESTINATÁRIOS -->
+            {{-- SEÇÃO 2: PÚBLICO E DESTINATÁRIOS --}}
             <div class="p-6 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
                         <h3 class="text-sm font-semibold text-gray-900 dark:text-white">2. Público e Destinatários</h3>
-                        <p class="text-xs text-gray-500 dark:text-gray-400">Insira os e-mails manualmente ou filtre a base cadastrada.</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">Insira os e-mails manualmente ou filtre a base cadastrada por ciclo e perfil.</p>
                     </div>
 
                     <div class="inline-flex items-center bg-gray-100 dark:bg-gray-900 p-1 rounded-lg border border-gray-200 dark:border-gray-700">
-                        <button type="button" wire:click="$set('modo_selecao', 'manual')" class="px-3 py-1 rounded-md text-xs font-medium transition {{ $modo_selecao === 'manual' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800' }}">
+                        <button type="button" wire:click="$set('modo_selecao', 'manual')" class="px-3 py-1 rounded-md text-xs font-medium transition {{ $modo_selecao === 'manual' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200' }}">
                             Lista Manual
                         </button>
-                        <button type="button" wire:click="$set('modo_selecao', 'dinamico')" class="px-3 py-1 rounded-md text-xs font-medium transition {{ $modo_selecao === 'dinamico' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800' }}">
+                        <button type="button" wire:click="$set('modo_selecao', 'dinamico')" class="px-3 py-1 rounded-md text-xs font-medium transition {{ $modo_selecao === 'dinamico' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200' }}">
                             Filtro da Base
                         </button>
                     </div>
                 </div>
 
                 @if($modo_selecao === 'manual')
-                    <div x-data="emailTags(@entangle('destinatarios').live)" class="space-y-2">
+                    <div x-data="{ newEmail: '' }" class="space-y-2">
                         <div class="flex items-center justify-between">
                             <p class="text-xs text-gray-500 dark:text-gray-400">
                                 Digite o e-mail e pressione <kbd class="bg-gray-100 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 px-1.5 py-0.5 rounded text-[11px] font-mono">Enter</kbd> ou cole uma lista.
                             </p>
-                            <button type="button" x-show="emails.length > 0" @click="emails = []" class="text-xs font-medium text-red-600 hover:underline">
+                            <button type="button" x-show="destinatariosManuais.length > 0" x-cloak @click="destinatariosManuais = []" class="text-xs font-medium text-red-600 hover:underline">
                                 Limpar lista
                             </button>
                         </div>
-                        
+
                         <div class="w-full min-h-[48px] border border-gray-300 dark:border-gray-600 rounded-lg p-2 flex flex-wrap gap-1.5 focus-within:ring-1 focus-within:ring-purpura-500 focus-within:border-purpura-500 bg-white dark:bg-gray-900 transition">
-                            <template x-for="(email, index) in emails" :key="index">
+                            <template x-for="(email, index) in destinatariosManuais" :key="email">
                                 <span class="inline-flex items-center gap-1.5 bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 text-xs font-medium px-2 py-0.5 rounded border border-gray-200 dark:border-gray-700">
                                     <span x-text="email"></span>
-                                    <button type="button" @click="remove(index)" class="text-gray-400 hover:text-red-600 transition"><i class="ph ph-x"></i></button>
+                                    <button type="button" @click="destinatariosManuais.splice(index, 1)" class="text-gray-400 hover:text-red-600 transition">
+                                        <i class="ph ph-x"></i>
+                                    </button>
                                 </span>
                             </template>
-                            <input type="email" x-model="newEmail" @keydown.enter.prevent="add" @keydown.space.prevent="add" @blur="add" @paste="handlePaste" placeholder="Digite ou cole e-mails aqui..." class="flex-1 outline-none border-none focus:ring-0 min-w-[200px] text-xs py-1 bg-transparent text-gray-800 dark:text-white">
+                            <input type="email"
+                                   x-model="newEmail"
+                                   @keydown.enter.prevent="addEmailTo(destinatariosManuais, newEmail); newEmail = ''"
+                                   @keydown.space.prevent="addEmailTo(destinatariosManuais, newEmail); newEmail = ''"
+                                   @blur="addEmailTo(destinatariosManuais, newEmail); newEmail = ''"
+                                   @paste="pasteEmailsTo(destinatariosManuais, $event)"
+                                   placeholder="Digite ou cole e-mails aqui..."
+                                   class="flex-1 outline-none border-none focus:ring-0 min-w-[200px] text-xs py-1 bg-transparent text-gray-800 dark:text-white">
                         </div>
                     </div>
                 @else
@@ -126,13 +134,43 @@
                             <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Segmento de Público</label>
                             <select wire:model.live="filtro_publico" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white px-3 py-2 text-xs">
                                 <option value="">Escolha o segmento...</option>
-                                <option value="todos">Todos os Usuários Cadastrados</option>
-                                <option value="grupo">Usuários de um Perfil (Role)</option>
-                                <option value="unidade">Candidatos inscritos em uma Unidade</option>
-                                <option value="curso">Candidatos inscritos em um Curso</option>
-                                <option value="respostas_formulario">Candidatos por Respostas do Formulário (Avançado)</option>
+                                <optgroup label="Inscritos e Estudantes (por Ciclo)">
+                                    <option value="inscritos_ciclo">Inscritos de um Ciclo</option>
+                                    <option value="estudantes_ciclo">Estudantes (Students) de um Ciclo</option>
+                                    <option value="unidade">Inscritos por Unidade</option>
+                                    <option value="curso">Inscritos por Curso</option>
+                                    <option value="respostas_formulario">Inscritos por Respostas do Formulário (Avançado)</option>
+                                </optgroup>
+                                <optgroup label="Usuários do Sistema (Equipe)">
+                                    <option value="todos">Todos os Usuários Cadastrados</option>
+                                    <option value="grupo">Usuários de um Perfil (Role)</option>
+                                </optgroup>
                             </select>
                         </div>
+
+                        {{-- FILTRO DE CICLO (DISPONÍVEL PARA TODOS OS SEGMENTOS DE INSCRITOS / STUDENTS) --}}
+                        @if($exibirFiltroCiclo)
+                            <div>
+                                <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Ciclo de Inscrição
+                                    @if(in_array($filtro_publico, ['inscritos_ciclo', 'estudantes_ciclo'], true))
+                                        <span class="text-red-500">*</span>
+                                    @else
+                                        <span class="text-gray-400 font-normal">(Opcional)</span>
+                                    @endif
+                                </label>
+                                <select wire:model.live="filtro_ciclo" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white px-3 py-2 text-xs">
+                                    <option value="">
+                                        {{ in_array($filtro_publico, ['inscritos_ciclo', 'estudantes_ciclo'], true) ? 'Selecione o ciclo...' : 'Todos os ciclos' }}
+                                    </option>
+                                    @foreach($ciclosDisponiveis as $cicloOpt)
+                                        <option value="{{ $cicloOpt->id }}">
+                                            {{ $cicloOpt->nome }}{{ $cicloOpt->status ? ' (Ativo)' : '' }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        @endif
 
                         @if($filtro_publico === 'grupo')
                             <div>
@@ -144,21 +182,27 @@
                                     @endforeach
                                 </select>
                             </div>
-                        @elseif($filtro_publico === 'unidade')
+                        @elseif(in_array($filtro_publico, ['unidade', 'inscritos_ciclo', 'estudantes_ciclo'], true))
                             <div>
-                                <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Unidade Alvo</label>
+                                <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Unidade {{ $filtro_publico === 'unidade' ? '*' : '(Opcional)' }}
+                                </label>
                                 <select wire:model.live="filtro_unidade" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white px-3 py-2 text-xs">
-                                    <option value="">Selecione a unidade...</option>
+                                    <option value="">{{ $filtro_publico === 'unidade' ? 'Selecione a unidade...' : 'Todas as unidades' }}</option>
                                     @foreach($unidadesDisponiveis as $unidade)
                                         <option value="{{ $unidade->id }}">{{ $unidade->nome }}</option>
                                     @endforeach
                                 </select>
                             </div>
-                        @elseif($filtro_publico === 'curso')
+                        @endif
+
+                        @if(in_array($filtro_publico, ['curso', 'inscritos_ciclo', 'estudantes_ciclo'], true))
                             <div>
-                                <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Curso Alvo</label>
+                                <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Curso {{ $filtro_publico === 'curso' ? '*' : '(Opcional)' }}
+                                </label>
                                 <select wire:model.live="filtro_curso" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white px-3 py-2 text-xs">
-                                    <option value="">Selecione o curso...</option>
+                                    <option value="">{{ $filtro_publico === 'curso' ? 'Selecione o curso...' : 'Todos os cursos' }}</option>
                                     @foreach($cursosDisponiveis as $curso)
                                         <option value="{{ $curso->id }}">{{ $curso->nome }}</option>
                                     @endforeach
@@ -166,7 +210,16 @@
                             </div>
                         @endif
 
-                        @if(in_array($filtro_publico, ['unidade', 'curso', 'respostas_formulario'], true))
+                        @if($filtro_publico === 'estudantes_ciclo')
+                            <div class="md:col-span-2 pt-1">
+                                <label class="inline-flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+                                    <input type="checkbox" wire:model.live="apenas_matriculados" class="w-4 h-4 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
+                                    <span>Somente estudantes marcados como <strong>Matriculados</strong></span>
+                                </label>
+                            </div>
+                        @endif
+
+                        @if($exibirFiltroCiclo)
                             <div class="md:col-span-2 text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1.5 pt-1">
                                 <i class="ph ph-info text-purpura-600"></i>
                                 <span>Inscrições marcadas como <strong>Legado</strong> são desconsideradas automaticamente neste filtro.</span>
@@ -183,20 +236,21 @@
                                 <i class="ph-bold ph-funnel text-purpura-600"></i> Filtro Avançado por Respostas do Formulário (Opcional)
                             </h4>
                             <p class="text-[11px] text-gray-500 dark:text-gray-400">
-                                Filtre usuários que responderam X no campo A (E) ou escolheram Y, Z nos campos B ou C (OU).
+                                Filtre candidatos/estudantes que responderam X no campo A (E) ou escolheram Y, Z nos campos B ou C (OU).
                             </p>
                         </div>
                         <div class="flex items-center gap-1.5">
-                            <button type="button" wire:click="$set('modo_selecao', 'dinamico'); if(!$wire.filtro_publico || ['todos','grupo'].includes($wire.filtro_publico)) { $wire.set('filtro_publico', 'respostas_formulario'); } $wire.adicionarRegraDinamica('AND')" class="btn btn--secondary btn--small !h-8">
+                            <button type="button" wire:click="adicionarRegraDinamica('AND')" class="btn btn--secondary btn--small !h-8">
                                 + Condição (E)
                             </button>
-                            <button type="button" wire:click="$set('modo_selecao', 'dinamico'); if(!$wire.filtro_publico || ['todos','grupo'].includes($wire.filtro_publico)) { $wire.set('filtro_publico', 'respostas_formulario'); } $wire.adicionarRegraDinamica('OR')" class="btn btn--secondary btn--small !h-8">
+                            <button type="button" wire:click="adicionarRegraDinamica('OR')" class="btn btn--secondary btn--small !h-8">
                                 + Condição (OU)
                             </button>
                         </div>
                     </div>
 
                     @if(count($regras_dinamicas) > 0)
+                        @php $camposFiltro = $this->camposFiltroDisponiveis; @endphp
                         <div class="space-y-2 pt-2 border-t border-gray-200 dark:border-gray-700">
                             @foreach($regras_dinamicas as $rIdx => $regra)
                                 <div wire:key="regra-din-{{ $rIdx }}" class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-white dark:bg-gray-800 p-2.5 rounded-lg border border-gray-200 dark:border-gray-700">
@@ -216,7 +270,7 @@
                                     <div class="md:col-span-4">
                                         <select wire:model.live="regras_dinamicas.{{ $rIdx }}.campo" class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white py-1.5">
                                             <option value="">Selecione o campo do formulário...</option>
-                                            @foreach($this->camposFiltroDisponiveis as $cKey => $cLabel)
+                                            @foreach($camposFiltro as $cKey => $cLabel)
                                                 <option value="{{ $cKey }}">{{ $cLabel }}</option>
                                             @endforeach
                                         </select>
@@ -237,8 +291,8 @@
                                     <div class="md:col-span-2">
                                         @if(!in_array($regra['operador'] ?? '=', ['empty', 'not_empty'], true))
                                             <input type="text"
-                                                   wire:model.live.debounce.300ms="regras_dinamicas.{{ $rIdx }}.valor"
-                                                   placeholder="{{ in_array($regra['operador'] ?? '=', ['in', 'not_in']) ? 'Ex: Opção Y, Opção Z' : 'Valor esperado...' }}"
+                                                   wire:model.live.debounce.400ms="regras_dinamicas.{{ $rIdx }}.valor"
+                                                   placeholder="{{ in_array($regra['operador'] ?? '=', ['in', 'not_in'], true) ? 'Ex: Opção Y, Opção Z' : 'Valor esperado...' }}"
                                                    class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white py-1.5">
                                         @endif
                                     </div>
@@ -256,44 +310,58 @@
 
                 @error('destinatarios') <span class="text-xs text-red-600 block">{{ $message }}</span> @enderror
 
-                <!-- CÓPIA (CC) E CÓPIA OCULTA (CCO) -->
-                <div x-data="{ mostrarCopias: false }" class="pt-2 border-t border-gray-100 dark:border-gray-700">
+                {{-- CÓPIA (CC) E CÓPIA OCULTA (CCO) --}}
+                <div x-data="{ mostrarCopias: false, newCc: '', newBcc: '' }" class="pt-2 border-t border-gray-100 dark:border-gray-700">
                     <button type="button" @click="mostrarCopias = !mostrarCopias" class="text-xs font-medium text-gray-500 hover:text-gray-900 dark:hover:text-white flex items-center gap-1 transition">
                         <i class="ph" :class="mostrarCopias ? 'ph-caret-up' : 'ph-plus'"></i>
                         <span>Adicionar Cópia (CC) ou Cópia Oculta (CCO)</span>
                     </button>
 
                     <div x-show="mostrarCopias" x-collapse x-cloak class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
-                        <div x-data="emailTags(@entangle('cc'))">
+                        <div>
                             <label class="block text-[11px] font-medium text-gray-500 mb-1">Cópia (CC)</label>
                             <div class="w-full min-h-[38px] border border-gray-300 dark:border-gray-600 rounded-lg p-1.5 flex flex-wrap gap-1 bg-white dark:bg-gray-900">
-                                <template x-for="(email, index) in emails" :key="index">
+                                <template x-for="(email, index) in ccEmails" :key="email">
                                     <span class="inline-flex items-center gap-1 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-[11px] px-2 py-0.5 rounded border border-gray-200 dark:border-gray-700">
                                         <span x-text="email"></span>
-                                        <button type="button" @click="remove(index)" class="text-gray-400 hover:text-red-500"><i class="ph ph-x"></i></button>
+                                        <button type="button" @click="ccEmails.splice(index, 1)" class="text-gray-400 hover:text-red-500"><i class="ph ph-x"></i></button>
                                     </span>
                                 </template>
-                                <input type="text" x-model="newEmail" @keydown.enter.prevent="add" @keydown.space.prevent="add" @blur="add" @paste="handlePaste" placeholder="Adicionar CC..." class="flex-1 outline-none border-none focus:ring-0 min-w-[100px] text-xs py-0.5 bg-transparent dark:text-white">
+                                <input type="text"
+                                       x-model="newCc"
+                                       @keydown.enter.prevent="addEmailTo(ccEmails, newCc); newCc = ''"
+                                       @keydown.space.prevent="addEmailTo(ccEmails, newCc); newCc = ''"
+                                       @blur="addEmailTo(ccEmails, newCc); newCc = ''"
+                                       @paste="pasteEmailsTo(ccEmails, $event)"
+                                       placeholder="Adicionar CC..."
+                                       class="flex-1 outline-none border-none focus:ring-0 min-w-[100px] text-xs py-0.5 bg-transparent dark:text-white">
                             </div>
                         </div>
 
-                        <div x-data="emailTags(@entangle('bcc'))">
+                        <div>
                             <label class="block text-[11px] font-medium text-gray-500 mb-1">Cópia Oculta (CCO)</label>
                             <div class="w-full min-h-[38px] border border-gray-300 dark:border-gray-600 rounded-lg p-1.5 flex flex-wrap gap-1 bg-white dark:bg-gray-900">
-                                <template x-for="(email, index) in emails" :key="index">
+                                <template x-for="(email, index) in bccEmails" :key="email">
                                     <span class="inline-flex items-center gap-1 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-[11px] px-2 py-0.5 rounded border border-gray-200 dark:border-gray-700">
                                         <span x-text="email"></span>
-                                        <button type="button" @click="remove(index)" class="text-gray-400 hover:text-red-500"><i class="ph ph-x"></i></button>
+                                        <button type="button" @click="bccEmails.splice(index, 1)" class="text-gray-400 hover:text-red-500"><i class="ph ph-x"></i></button>
                                     </span>
                                 </template>
-                                <input type="text" x-model="newEmail" @keydown.enter.prevent="add" @keydown.space.prevent="add" @blur="add" @paste="handlePaste" placeholder="Adicionar CCO..." class="flex-1 outline-none border-none focus:ring-0 min-w-[100px] text-xs py-0.5 bg-transparent dark:text-white">
+                                <input type="text"
+                                       x-model="newBcc"
+                                       @keydown.enter.prevent="addEmailTo(bccEmails, newBcc); newBcc = ''"
+                                       @keydown.space.prevent="addEmailTo(bccEmails, newBcc); newBcc = ''"
+                                       @blur="addEmailTo(bccEmails, newBcc); newBcc = ''"
+                                       @paste="pasteEmailsTo(bccEmails, $event)"
+                                       placeholder="Adicionar CCO..."
+                                       class="flex-1 outline-none border-none focus:ring-0 min-w-[100px] text-xs py-0.5 bg-transparent dark:text-white">
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- SEÇÃO 3: ANEXOS E AGENDAMENTO -->
+            {{-- SEÇÃO 3: ANEXOS E AGENDAMENTO --}}
             <div class="p-6 space-y-5">
                 <div>
                     <h3 class="text-sm font-semibold text-gray-900 dark:text-white mb-2">3. Anexos e Agendamento</h3>
@@ -309,7 +377,7 @@
                     @if($anexos_upload)
                         <div class="mt-2.5 flex flex-wrap gap-1.5">
                             @foreach($anexos_upload as $idx => $file)
-                                <div class="bg-gray-100 dark:bg-gray-900 px-2.5 py-1 border border-gray-200 dark:border-gray-700 rounded text-xs font-medium text-gray-700 dark:text-gray-200 flex items-center gap-1.5">
+                                <div wire:key="anexo-{{ $idx }}" class="bg-gray-100 dark:bg-gray-900 px-2.5 py-1 border border-gray-200 dark:border-gray-700 rounded text-xs font-medium text-gray-700 dark:text-gray-200 flex items-center gap-1.5">
                                     <span class="truncate max-w-[200px]">{{ $file->getClientOriginalName() }}</span>
                                     <button type="button" wire:click="removerAnexoUpload({{ $idx }})" class="text-gray-400 hover:text-red-600">
                                         <i class="ph ph-x"></i>
@@ -327,16 +395,18 @@
 
                 <div class="pt-4 border-t border-gray-100 dark:border-gray-700 space-y-3">
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition {{ $tipo_envio === 'imediato' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700' }}">
-                            <input wire:model.live="tipo_envio" type="radio" value="imediato" class="mt-0.5 text-gray-900 focus:ring-gray-900">
+                        <label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition"
+                               :class="tipoEnvio === 'imediato' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700'">
+                            <input x-model="tipoEnvio" type="radio" value="imediato" class="mt-0.5 text-gray-900 focus:ring-gray-900">
                             <div>
                                 <span class="text-xs font-semibold text-gray-900 dark:text-white block">Disparo Imediato</span>
                                 <span class="text-[11px] text-gray-500">Envia para a fila de processamento agora.</span>
                             </div>
                         </label>
 
-                        <label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition {{ $tipo_envio === 'agendado' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700' }}">
-                            <input wire:model.live="tipo_envio" type="radio" value="agendado" class="mt-0.5 text-gray-900 focus:ring-gray-900">
+                        <label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition"
+                               :class="tipoEnvio === 'agendado' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700'">
+                            <input x-model="tipoEnvio" type="radio" value="agendado" class="mt-0.5 text-gray-900 focus:ring-gray-900">
                             <div>
                                 <span class="text-xs font-semibold text-gray-900 dark:text-white block">Programar Data e Hora</span>
                                 <span class="text-[11px] text-gray-500">Dispara no horário agendado.</span>
@@ -344,64 +414,86 @@
                         </label>
                     </div>
 
-                    @if($tipo_envio === 'agendado')
-                        <div class="p-3.5 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
-                            <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Data e Hora Programada <span class="text-red-500">*</span></label>
-                            <input wire:model="data_agendamento" type="datetime-local" class="w-full sm:w-64 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white px-3 py-1.5 text-xs">
-                            @error('data_agendamento') <span class="text-xs text-red-600 block mt-1">{{ $message }}</span> @enderror
-                        </div>
-                    @endif
+                    <div x-show="tipoEnvio === 'agendado'" x-cloak class="p-3.5 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
+                        <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Data e Hora Programada <span class="text-red-500">*</span></label>
+                        <input wire:model="data_agendamento" type="datetime-local" class="w-full sm:w-64 rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white px-3 py-1.5 text-xs">
+                        @error('data_agendamento') <span class="text-xs text-red-600 block mt-1">{{ $message }}</span> @enderror
+                    </div>
                 </div>
 
                 <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-gray-100 dark:border-gray-700">
                     <a href="{{ route('comunicados.index') }}" class="btn btn--secondary btn--medium">Cancelar</a>
-                    
-                    @if($pode('comunicacao.comunicados.cadastrar'))
-                        <button type="submit" wire:loading.attr="disabled" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
-                            {{ $tipo_envio === 'agendado' ? 'Confirmar Agendamento' : 'Disparar Comunicado' }}
+
+                    @if($perms['cadastrar'])
+                        <button type="submit"
+                                wire:loading.attr="disabled"
+                                wire:target="salvar, anexos_upload"
+                                class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none inline-flex items-center gap-1.5 disabled:opacity-60">
+                            <i class="ph-bold ph-spinner animate-spin" wire:loading wire:target="salvar"></i>
+                            <span wire:loading.remove wire:target="salvar" x-text="tipoEnvio === 'agendado' ? 'Confirmar Agendamento' : 'Disparar Comunicado'"></span>
+                            <span wire:loading wire:target="salvar">Processando...</span>
                         </button>
                     @endif
                 </div>
             </div>
         </div>
 
-        <!-- COLUNA DIREITA: ALCANCE E PREVIEW -->
+        {{-- COLUNA DIREITA: ALCANCE E PREVIEW --}}
         <div class="lg:col-span-5 xl:col-span-4 space-y-4 sticky top-6">
-            
-            <!-- RESUMO DE ALCANCE -->
-            <div class="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                <div>
-                    <span class="text-xs text-gray-500 dark:text-gray-400 block">Alcance Estimado</span>
-                    <div class="text-xl font-bold text-gray-900 dark:text-white mt-0.5">
-                        {{ $this->totalDestinatariosEstimado }} <span class="text-xs font-normal text-gray-500">destinatário(s)</span>
+
+            {{-- RESUMO DE ALCANCE --}}
+            <div class="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <div>
+                        <span class="text-xs text-gray-500 dark:text-gray-400 block">Alcance Estimado</span>
+                        <div class="text-xl font-bold text-gray-900 dark:text-white mt-0.5">
+                            @if($modo_selecao === 'manual')
+                                <span x-text="destinatariosManuais.length"></span>
+                            @else
+                                <span wire:loading.remove wire:target="filtro_publico, filtro_ciclo, filtro_unidade, filtro_curso, filtro_role, apenas_matriculados, regras_dinamicas">
+                                    {{ number_format($this->totalDestinatariosEstimado, 0, ',', '.') }}
+                                </span>
+                                <span wire:loading wire:target="filtro_publico, filtro_ciclo, filtro_unidade, filtro_curso, filtro_role, apenas_matriculados, regras_dinamicas" class="text-sm text-purpura-600">
+                                    <i class="ph-bold ph-spinner animate-spin"></i>
+                                </span>
+                            @endif
+                            <span class="text-xs font-normal text-gray-500">destinatário(s)</span>
+                        </div>
                     </div>
+                    <span class="px-2.5 py-1 text-[11px] font-medium rounded bg-gray-100 dark:bg-gray-900 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 shrink-0">
+                        {{ $modo_selecao === 'manual' ? 'Lista Manual' : 'Filtro da Base' }}
+                    </span>
                 </div>
-                <span class="px-2.5 py-1 text-[11px] font-medium rounded bg-gray-100 dark:bg-gray-900 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
-                    {{ $modo_selecao === 'manual' ? 'Lista Manual' : 'Filtro da Base' }}
-                </span>
+
+                @if($modo_selecao === 'dinamico' && $cicloSelecionadoObj)
+                    <div class="pt-2 border-t border-gray-100 dark:border-gray-700 flex items-center gap-1.5 text-[11px] text-purpura-700 dark:text-purpura-300 font-medium">
+                        <i class="ph-bold ph-calendar-check shrink-0"></i>
+                        <span class="truncate">Ciclo: <strong>{{ $cicloSelecionadoObj->nome }}</strong></span>
+                    </div>
+                @endif
             </div>
 
-            <!-- PREVIEW DO TEMPLATE -->
+            {{-- PREVIEW DO TEMPLATE --}}
             <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
                 <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
                     <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">
                         Pré-visualização
                     </span>
-                    @if($this->templateSelecionado)
+                    @if($tplAtual)
                         <span class="px-2 py-0.5 text-[10px] font-semibold uppercase rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600">
-                            {{ $this->templateSelecionado->canal ?? 'email' }}
+                            {{ $tplAtual->canal ?? 'email' }}
                         </span>
                     @endif
                 </div>
 
-                @if($this->templateSelecionado)
+                @if($tplAtual)
                     <div class="p-4 space-y-3">
                         <div>
                             <span class="text-[11px] text-gray-400 block">Assunto</span>
-                            <p class="text-xs font-semibold text-gray-900 dark:text-white">{{ $this->templateSelecionado->assunto }}</p>
+                            <p class="text-xs font-semibold text-gray-900 dark:text-white">{{ $tplAtual->assunto }}</p>
                         </div>
                         <div class="p-3.5 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 prose prose-sm max-w-none text-xs text-gray-700 dark:text-gray-200 max-h-[360px] overflow-y-auto custom-scrollbar">
-                            {!! $this->templateSelecionado->corpo !!}
+                            {!! $tplAtual->corpo !!}
                         </div>
                     </div>
                 @else
