@@ -1,21 +1,22 @@
 @php
     $u = auth()->user();
     $isDev = $u?->hasRole('dev') ?? false;
-    $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
+    $podeRegras = feature('inscricao.ciclo.regras') && ($isDev || ($u && $u->can('inscricao.ciclo.regras')));
+    $listaCampos = $camposDisponiveis ?? $this->camposDisponiveis;
 @endphp
 
-<div class="p-6 max-w-[1400px] mx-auto h-full flex flex-col font-sans relative" wire:poll.5s="pingLock">
-    
+<div class="p-6 max-w-[1400px] mx-auto h-full flex flex-col font-sans relative" wire:poll.15s.visible="pingLock">
+
     {{-- CORTINA DE BLOQUEIO: OUTRO UTILIZADOR A EDITAR --}}
     @if($isLockedByOther)
         <div class="fixed inset-0 z-[200] bg-white/60 dark:bg-gray-900/70 backdrop-blur-sm flex items-center justify-center p-4">
             <div class="bg-white dark:bg-gray-800 p-8 rounded-2xl shadow-2xl max-w-md w-full border border-gray-200 dark:border-gray-700 text-center relative overflow-hidden">
                 <div class="absolute top-0 left-0 w-full h-1 bg-amber-500"></div>
-                
+
                 <div class="w-20 h-20 bg-amber-100 dark:bg-amber-900/30 text-amber-500 rounded-full flex items-center justify-center mx-auto mb-5">
                     <i class="ph-fill ph-lock-key text-4xl"></i>
                 </div>
-                
+
                 <h3 class="text-xl font-extrabold text-gray-900 dark:text-white mb-2">Edição em Andamento</h3>
                 <p class="text-sm text-gray-600 dark:text-gray-300 mb-6 leading-relaxed">
                     O utilizador <strong>{{ $lockOwnerName }}</strong> está atualmente a editar as regras de pontuação deste ciclo. Para evitar conflitos, a edição simultânea está bloqueada.
@@ -45,7 +46,7 @@
                         <button type="button" wire:click="requestControl" class="py-2.5 px-4 rounded-lg font-bold text-sm bg-amber-500 hover:bg-amber-600 text-white border-none shadow-md w-full flex justify-center items-center gap-2 transition">
                             <i class="ph-bold ph-hand-raising"></i> Solicitar Controlo
                         </button>
-                        <a href="{{ route('ciclos.index') }}" class="py-2.5 px-4 rounded-lg font-bold text-sm bg-gray-200 hover:bg-gray-300 text-gray-700 w-full mt-2 block transition">
+                        <a href="{{ route('ciclos.index') }}" wire:navigate class="py-2.5 px-4 rounded-lg font-bold text-sm bg-gray-200 hover:bg-gray-300 text-gray-700 w-full mt-2 block transition">
                             Voltar para Ciclos
                         </a>
                     @endif
@@ -55,25 +56,32 @@
     @endif
 
     <fieldset @if($isLockedByOther) disabled class="pointer-events-none opacity-60 blur-[2px] transition-all duration-300" @endif>
-        <div class="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center border-b border-gray-200 pb-4 gap-4">
+        <div class="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center border-b border-gray-200 dark:border-gray-700 pb-4 gap-4">
             <div>
-                <a href="{{ route('ciclos.index') }}" class="text-indigo-600 hover:text-indigo-800 transition text-xs mb-1 inline-flex items-center gap-1 font-bold uppercase tracking-wider">
+                <a href="{{ route('ciclos.index') }}" wire:navigate class="text-indigo-600 hover:text-indigo-800 transition text-xs mb-1 inline-flex items-center gap-1 font-bold uppercase tracking-wider">
                     <i class="ph ph-arrow-left"></i> Voltar para Ciclos
                 </a>
                 <h2 class="text-2xl font-bold text-gray-900 dark:text-white mt-1">Regras de Pontuação</h2>
                 <p class="text-gray-500 text-sm">Configurando pontuação automatizada para o ciclo <span class="font-bold text-purpura-600">{{ $ciclo->nome }}</span>.</p>
             </div>
-            @if($pode('inscricao.ciclo.regras'))
+            @if($podeRegras)
                 <div class="flex items-center gap-3">
-                    <button wire:click="salvar" class="flex items-center gap-2 px-5 py-2.5 text-white transition-colors rounded-lg shadow-sm bg-purpura-600 hover:bg-purpura-700 font-bold text-sm">
-                        <i class="ph-bold ph-floppy-disk text-lg"></i> Salvar Regras
+                    <button type="button"
+                            wire:click="salvar"
+                            wire:loading.attr="disabled"
+                            wire:target="salvar"
+                            class="flex items-center gap-2 px-5 py-2.5 text-white transition-colors rounded-lg shadow-sm bg-purpura-600 hover:bg-purpura-700 font-bold text-sm disabled:opacity-60">
+                        <i class="ph-bold ph-floppy-disk text-lg" wire:loading.remove wire:target="salvar"></i>
+                        <i class="ph-bold ph-spinner animate-spin text-lg" wire:loading wire:target="salvar"></i>
+                        <span wire:loading.remove wire:target="salvar">Salvar Regras</span>
+                        <span wire:loading wire:target="salvar">Salvando...</span>
                     </button>
                 </div>
             @endif
         </div>
 
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-            
+
             <div class="hidden md:flex items-center gap-3 px-4 py-3 bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
                 <div class="w-6 text-center">#</div>
                 <div class="w-40">Tipo de Regra</div>
@@ -94,14 +102,14 @@
                     @endphp
 
                     <div class="flex flex-col md:flex-row items-start gap-3 py-3 px-4 hover:bg-gray-50/50 dark:hover:bg-gray-700/30 transition-colors {{ $isEspecial ? 'bg-indigo-50/20 dark:bg-indigo-900/10' : '' }}" wire:key="regra-{{ $index }}">
-                        
+
                         <div class="hidden md:block w-6 text-xs font-black text-gray-300 text-center mt-1.5">
                             {{ $index + 1 }}
                         </div>
 
                         <div class="w-full md:w-40 shrink-0">
-                            <select wire:model.live="regras.{{ $index }}.tipo_regra" class="w-full border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded text-xs focus:ring-purpura-500 focus:border-purpura-500 py-1.5 shadow-sm {{ $isEspecial ? 'bg-indigo-50 text-indigo-700 font-bold' : 'bg-gray-50' }} @error("regras.$index.tipo_regra") border-red-500 bg-red-50 text-red-700 @enderror">
-                                <option select value="padrao">Padrão (+ Pts)</option>
+                            <select wire:model="regras.{{ $index }}.tipo_regra" class="w-full border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded text-xs focus:ring-purpura-500 focus:border-purpura-500 py-1.5 shadow-sm {{ $isEspecial ? 'bg-indigo-50 text-indigo-700 font-bold' : 'bg-gray-50' }} @error("regras.$index.tipo_regra") border-red-500 bg-red-50 text-red-700 @enderror">
+                                <option value="padrao">Padrão (+ Pts)</option>
                                 <!--<option value="bonus_por_acerto">Bônus Acerto</option>
                                 <option value="multiplicador_percentual">Multiplicador (%)</option>-->
                             </select>
@@ -121,12 +129,12 @@
                                     </select>
                                 </div>
                             @endif
-                            
+
                             <div class="w-full md:flex-1">
                                 <select wire:model="regras.{{ $index }}.campo" class="w-full border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded text-xs bg-gray-50 focus:ring-purpura-500 focus:border-purpura-500 py-1.5 shadow-sm @error("regras.$index.campo") border-red-500 bg-red-50 text-red-700 @enderror">
                                     <option value="">Qual campo será avaliado?</option>
-                                    @foreach($camposDisponiveis as $campo)
-                                        <option value="{{ $campo['name'] }}">{{ Str::limit($campo['label'], 40) }}</option>
+                                    @foreach($listaCampos as $campo)
+                                        <option value="{{ $campo['name'] }}">{{ $campo['label'] }}</option>
                                     @endforeach
                                 </select>
                                 @error("regras.$index.campo") <span class="text-[9px] text-red-500 font-bold mt-1 block leading-tight">{{ $message }}</span> @enderror
@@ -162,7 +170,7 @@
                             @error("regras.$index.pontos") <span class="text-[9px] text-red-500 font-bold mt-1 block leading-tight">{{ $message }}</span> @enderror
                         </div>
 
-                        @if($pode('inscricao.ciclo.regras'))
+                        @if($podeRegras)
                             <div class="w-full md:w-10 shrink-0 text-right md:text-center mt-1 md:mt-0">
                                 <button type="button" wire:click="removeRegra({{ $index }})" class="text-gray-400 hover:text-red-500 hover:bg-red-50 p-1.5 rounded transition" title="Excluir">
                                     <i class="ph-bold ph-trash text-base"></i>
@@ -174,8 +182,12 @@
             </div>
 
             <div class="p-4 bg-gray-50 dark:bg-gray-900/50 border-t border-gray-200 dark:border-gray-700 flex justify-center">
-                @if($pode('inscricao.ciclo.regras'))
-                    <button type="button" wire:click="addRegra" class="text-sm font-bold text-purpura-600 hover:text-purpura-800 transition flex items-center gap-1">
+                @if($podeRegras)
+                    <button type="button"
+                            wire:click="addRegra"
+                            wire:loading.attr="disabled"
+                            wire:target="addRegra"
+                            class="text-sm font-bold text-purpura-600 hover:text-purpura-800 transition flex items-center gap-1 disabled:opacity-50">
                         <i class="ph-bold ph-plus"></i> Adicionar Nova Regra
                     </button>
                 @endif
@@ -243,8 +255,10 @@
                         <button type="button"
                                 wire:click="confirmarRecalculo"
                                 wire:loading.attr="disabled"
-                                class="px-4 py-2 rounded-md bg-purpura-600 hover:bg-purpura-700 text-white text-xs font-semibold transition inline-flex items-center justify-center gap-1.5">
-                            <i class="ph ph-calculator text-sm"></i>
+                                wire:target="confirmarRecalculo"
+                                class="px-4 py-2 rounded-md bg-purpura-600 hover:bg-purpura-700 text-white text-xs font-semibold transition inline-flex items-center justify-center gap-1.5 disabled:opacity-60">
+                            <i class="ph ph-calculator text-sm" wire:loading.remove wire:target="confirmarRecalculo"></i>
+                            <i class="ph-bold ph-spinner animate-spin text-sm" wire:loading wire:target="confirmarRecalculo"></i>
                             <span wire:loading.remove wire:target="confirmarRecalculo">Sim, recalcular agora</span>
                             <span wire:loading wire:target="confirmarRecalculo">Iniciando...</span>
                         </button>
