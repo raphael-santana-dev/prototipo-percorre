@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
 
 class CheckSessionInactivity
@@ -20,43 +21,47 @@ class CheckSessionInactivity
     protected array $passiveLivewireMethods = [
         '__poll',
         'pingLock',
+        'verificarLockInscricao',
         'monitorarProgresso',
     ];
+
+    /**
+     * Intervalo mínimo (em segundos) para persistir a atualização de atividade na sessão.
+     */
+    protected int $writeThrottleSeconds = 30;
 
     public function handle(Request $request, Closure $next): Response
     {
         $activeGuard = $this->getAuthenticatedGuard();
 
-        // Se não houver usuário autenticado em nenhum guard, segue normalmente
         if (!$activeGuard) {
             return $next($request);
         }
 
-        // Se for a própria rota de logout por inatividade, permite passar para deslogar
         if ($request->routeIs('session.timeout-logout')) {
             return $next($request);
         }
 
-        $maxIdleSeconds = max(60, ((int) config('session.lifetime', 120)) * 60);
-        $now = now()->timestamp;
-        $lastActivity = (int) $request->session()->get('last_human_activity', $now);
+        // Respeita a escolha "Manter conectado" / remember cookie
+        if ($request->session()->get('manter_conectado') || Auth::guard($activeGuard)->viaRemember()) {
+            return $next($request);
+        }
 
-        // 1. Verifica se o tempo de inatividade já estourou no Servidor
+        $maxIdleSeconds = max(60, ((int) config('session.lifetime', 120)) * 60);
+        $now            = now()->timestamp;
+        $lastActivity   = (int) $request->session()->get('last_human_activity', $now);
+
         if (($now - $lastActivity) >= $maxIdleSeconds) {
             return $this->forceLogout($request, $activeGuard);
         }
 
-        // 2. Só renova o timestamp se NÃO for uma requisição automática de background (wire:poll)
-        if (!$this->isPassiveBackgroundRequest($request)) {
+        if (!$this->isPassiveBackgroundRequest($request) && ($now - $lastActivity) >= $this->writeThrottleSeconds) {
             $request->session()->put('last_human_activity', $now);
         }
 
         return $next($request);
     }
 
-    /**
-     * Identifica qual Guard está autenticado na requisição atual.
-     */
     protected function getAuthenticatedGuard(): ?string
     {
         foreach ($this->guards as $guard) {
@@ -68,9 +73,6 @@ class CheckSessionInactivity
         return null;
     }
 
-    /**
-     * Detecta se a requisição é apenas um wire:poll automático do Livewire sem ação humana.
-     */
     protected function isPassiveBackgroundRequest(Request $request): bool
     {
         if (!$request->hasHeader('X-Livewire') && !$request->is('livewire/update')) {
@@ -83,30 +85,21 @@ class CheckSessionInactivity
         }
 
         foreach ($components as $comp) {
-            $calls   = $comp['calls'] ?? [];
-            $updates = $comp['updates'] ?? [];
-
-            // Se o usuário digitou ou alterou algum input (wire:model), é atividade humana
-            if (!empty($updates)) {
+            if (!empty($comp['updates'])) {
                 return false;
             }
 
-            // Se há chamadas de métodos, verifica se alguma delas é ação humana
-            foreach ($calls as $call) {
-                $method = $call['method'] ?? '';
+            foreach ($comp['calls'] ?? [] as $call) {
+                $method = (string) ($call['method'] ?? '');
                 if ($method !== '' && !in_array($method, $this->passiveLivewireMethods, true)) {
-                    return false; // Chamou método real (ex: salvar, filtrar, abrirModal)
+                    return false;
                 }
             }
         }
 
-        // Se chegou aqui, é um wire:poll puro (sem calls/updates) ou apenas pingLock/monitorarProgresso
         return true;
     }
 
-    /**
-     * Destrói a sessão de forma segura no servidor e redireciona com aviso.
-     */
     protected function forceLogout(Request $request, string $guard): Response
     {
         Auth::guard($guard)->logout();
@@ -114,9 +107,9 @@ class CheckSessionInactivity
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        $loginRoute = in_array($guard, ['student', 'company', 'web'], true) && \Illuminate\Support\Facades\Route::has('login')
+        $loginRoute = Route::has('login')
             ? route('login', ['expired' => 1])
-            : (route('login', ['expired' => 1], false) ?: '/login?expired=1');
+            : url('/login?expired=1');
 
         if ($request->expectsJson() || $request->hasHeader('X-Livewire')) {
             return response()->json([
