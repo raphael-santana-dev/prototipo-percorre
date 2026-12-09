@@ -289,6 +289,21 @@
                                             <i class="ph-bold ph-user-plus"></i> Criar Acessos
                                         </button>
                                     @endif
+
+                                    @if($isDev)
+                                        <div class="h-5 w-px bg-gray-700 mx-1"></div>
+                                        <button type="button"
+                                                wire:click="excluirSelecionadasDev"
+                                                wire:confirm="ATENÇÃO (DEV): Excluir permanentemente todas as inscrições selecionadas? Esta ação não pode ser desfeita."
+                                                wire:loading.attr="disabled"
+                                                wire:target="excluirSelecionadasDev"
+                                                class="btn btn--ondark btn--small !bg-red-600 hover:!bg-red-700 border-none disabled:opacity-60"
+                                                title="Excluir inscrições selecionadas (Exclusivo Dev)">
+                                            <i class="ph-bold ph-trash"></i>
+                                            <span wire:loading.remove wire:target="excluirSelecionadasDev">Excluir Selecionados</span>
+                                            <span wire:loading wire:target="excluirSelecionadasDev">Excluindo...</span>
+                                        </button>
+                                    @endif
                                 </div>
 
                                 @if($cicloBloqueado)
@@ -1645,6 +1660,95 @@
                 <div class="flex justify-end pt-3 border-t border-gray-100 dark:border-gray-800">
                     <button type="button" wire:click="fecharModalLaudoPcd" class="btn btn--secondary btn--small">
                         Fechar
+                    </button>
+                </div>
+            </div>
+        </x-modal>
+    @endif
+
+    {{-- MODAL DE DISPARO DE AUTOMAÇÃO EM LOTE (FAB) --}}
+    @if($modalDisparoAutomacaoAberto)
+        <x-modal
+            title="Disparar Comunicação de Automação"
+            subtitle="Selecione qualquer automação cadastrada para disparar para as {{ count($selecionadas) }} inscrição(ões) selecionada(s), independente do gatilho."
+            max-width="2xl"
+            close-method="fecharModalDisparoAutomacao">
+
+            <div class="space-y-4">
+                <div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 flex items-center justify-between text-xs">
+                    <span class="text-gray-600 dark:text-gray-300">Destinatários selecionados:</span>
+                    <span class="px-2.5 py-0.5 rounded-full font-extrabold bg-purpura-50 text-purpura-700 border border-purpura-200 dark:bg-purpura-950/40 dark:text-purpura-300 dark:border-purpura-800">
+                        {{ count($selecionadas) }} inscrição(ões)
+                    </span>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase mb-1.5">
+                        Automação a Disparar <span class="text-red-500">*</span>
+                    </label>
+                    <select wire:model.live="automacaoLoteId"
+                            class="w-full rounded-lg border-gray-300 dark:bg-gray-900 dark:border-gray-700 dark:text-white text-xs font-semibold py-2.5 px-3">
+                        <option value="">-- Selecione a Automação --</option>
+                        @foreach($this->automacoesDisponiveisLote as $autoOpt)
+                            @php
+                                $canalOpt = strtoupper($autoOpt->canal_disparo ?: ($autoOpt->template?->canal ?: 'EMAIL'));
+                                $nomeOpt  = $autoOpt->nome ?: ($autoOpt->template?->nome ?: $autoOpt->evento_gatilho);
+                            @endphp
+                            <option value="{{ $autoOpt->id }}">
+                                [{{ $canalOpt }}] {{ $nomeOpt }} — Gatilho: {{ $autoOpt->evento_gatilho }}{{ !$autoOpt->status ? ' (Inativa)' : '' }}
+                            </option>
+                        @endforeach
+                    </select>
+                    @error('automacaoLoteId') <span class="text-xs text-red-600 font-bold block mt-1">{{ $message }}</span> @enderror
+                </div>
+
+                @if($this->automacaoLoteSelecionada && $this->automacaoLoteSelecionada->template)
+                    @php
+                        $autoSel = $this->automacaoLoteSelecionada;
+                        $tplSel  = $autoSel->template;
+                        $canalSel = strtoupper($autoSel->canal_disparo ?: ($tplSel->canal ?: 'EMAIL'));
+                    @endphp
+                    <div class="p-4 rounded-xl bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 dark:border-gray-700 pb-2">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2 py-0.5 text-[10px] font-extrabold uppercase rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                    {{ $canalSel }}
+                                </span>
+                                <span class="text-xs font-bold text-gray-800 dark:text-gray-200">{{ $tplSel->nome }}</span>
+                            </div>
+                            <code class="text-[10px] font-mono text-gray-500">{{ $autoSel->evento_gatilho }}</code>
+                        </div>
+                        @if(!empty($tplSel->assunto))
+                            <div class="text-[11px] text-gray-500">
+                                <strong>Assunto:</strong> {{ $tplSel->assunto }}
+                            </div>
+                        @endif
+                        <div class="prose prose-sm max-w-none text-xs text-gray-700 dark:text-gray-200 max-h-44 overflow-y-auto custom-scrollbar bg-white dark:bg-gray-800 p-3 rounded-lg border border-gray-200 dark:border-gray-700">
+                            {!! $tplSel->corpo !!}
+                        </div>
+                    </div>
+                @endif
+
+                <label class="flex items-start gap-2.5 p-3 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 cursor-pointer">
+                    <input type="checkbox" wire:model="automacaoLoteForcarReenvio" class="mt-0.5 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
+                    <div class="text-xs">
+                        <span class="font-bold text-gray-800 dark:text-gray-200 block">Ignorar trava anti-spam (forçar reenvio)</span>
+                        <span class="text-[11px] text-gray-500">Permite disparar mesmo para candidatos que já tenham recebido este template anteriormente.</span>
+                    </div>
+                </label>
+
+                <div class="flex justify-end gap-2 pt-3 border-t border-gray-200 dark:border-gray-700">
+                    <button type="button" wire:click="fecharModalDisparoAutomacao" class="btn btn--secondary btn--small">
+                        Cancelar
+                    </button>
+                    <button type="button"
+                            wire:click="dispararAutomacaoEmLote"
+                            wire:loading.attr="disabled"
+                            wire:target="dispararAutomacaoEmLote"
+                            class="btn btn--primary btn--small bg-emerald-600 hover:bg-emerald-700 border-none inline-flex items-center gap-1.5 disabled:opacity-60">
+                        <i class="ph-bold ph-paper-plane-tilt"></i>
+                        <span wire:loading.remove wire:target="dispararAutomacaoEmLote">Confirmar e Disparar</span>
+                        <span wire:loading wire:target="dispararAutomacaoEmLote">Enfileirando...</span>
                     </button>
                 </div>
             </div>

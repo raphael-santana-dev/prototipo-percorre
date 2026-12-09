@@ -121,6 +121,11 @@ class RegistrationManager extends Component
     public array $docModalArquivosEnviados = [];
     public array $uploadsDocModal = [];
 
+    // Modal de Disparo de Automação em Lote (FAB)
+    public bool $modalDisparoAutomacaoAberto = false;
+    public $automacaoLoteId = '';
+    public bool $automacaoLoteForcarReenvio = true;
+
     private ?Ciclo $cicloPadraoMemo = null;
     private bool $cicloPadraoCarregado = false;
 
@@ -954,8 +959,45 @@ class RegistrationManager extends Component
             ['key' => 'unidade_id', 'column' => 'unidade_id', 'label' => 'Unidades (1 ou mais)', 'icon' => 'ph-buildings', 'type' => 'multiselect', 'options' => $dropdowns['unidades'], 'default_open' => true, 'section' => 'Filtros Principais'],
             ['key' => 'curso_id', 'column' => 'curso_id', 'label' => 'Cursos (1 ou mais)', 'icon' => 'ph-graduation-cap', 'type' => 'multiselect', 'options' => $dropdowns['cursos'], 'default_open' => true, 'section' => 'Filtros Principais'],
             ['key' => 'turno_id', 'column' => 'turno_id', 'label' => 'Turnos', 'icon' => 'ph-clock', 'type' => 'multiselect', 'options' => $dropdowns['turnos'], 'section' => 'Filtros Principais'],
+            [
+                'key'     => 'vinculos_pendentes',
+                'column'  => 'vinculos_pendentes',
+                'label'   => 'Sem Vínculo Selecionado',
+                'icon'    => 'ph-warning-circle',
+                'type'    => 'multiselect',
+                'options' => [
+                    'qualquer_vazio' => 'Sem Unidade, Curso ou Turno (Qualquer)',
+                    'sem_unidade'    => 'Sem Unidade',
+                    'sem_curso'      => 'Sem Curso',
+                    'sem_turno'      => 'Sem Turno',
+                ],
+                'section' => 'Filtros Principais',
+            ],
             ['key' => 'origem', 'column' => 'origem', 'label' => 'Origem da Inscrição', 'icon' => 'ph-globe', 'type' => 'multiselect', 'options' => ['formulario' => 'Formulário Web', 'importacao' => 'Importação', 'manual' => 'Cadastro Manual'], 'section' => 'Filtros Principais'],
-            ['key' => 'possui_deficiencia', 'column' => 'possui_deficiencia', 'label' => 'Pessoa com Deficiência (PcD)', 'icon' => 'ph-wheelchair', 'type' => 'select', 'options' => ['sim' => 'Sim (PcD)', 'nao' => 'Não'], 'section' => 'Filtros Principais'],
+            [
+                'key'     => 'possui_deficiencia',
+                'column'  => 'possui_deficiencia',
+                'label'   => 'Pessoa com Deficiência (PcD)',
+                'icon'    => 'ph-wheelchair',
+                'type'    => 'select',
+                'options' => [
+                    'sim' => 'Declarou ser PcD (Sim)',
+                    'nao' => 'Sem PcD / Não declarou (Não)',
+                ],
+                'section' => 'Filtros Principais',
+            ],
+            [
+                'key'     => 'laudo_pcd_status',
+                'column'  => 'laudo_pcd_status',
+                'label'   => 'Laudo Médico PcD',
+                'icon'    => 'ph-file-text',
+                'type'    => 'select',
+                'options' => [
+                    '1' => 'Enviou Laudo PcD',
+                    '0' => 'Não enviou Laudo PcD',
+                ],
+                'section' => 'Filtros Principais',
+            ],
             ['key' => 'matriculado', 'column' => 'matriculado', 'label' => 'Situação da Matrícula', 'icon' => 'ph-student', 'type' => 'select', 'options' => ['1' => 'Matriculado (Acesso Ativo)', '0' => 'Não Matriculado / Pendente'], 'section' => 'Filtros Principais'],
             ['key' => 'legado', 'column' => 'legado', 'label' => 'Registro Legado', 'icon' => 'ph-archive', 'type' => 'select', 'options' => ['0' => 'Não (Atuais)', '1' => 'Sim (Somente Leitura)'], 'section' => 'Filtros Principais'],
             ['key' => 'etapa_atual', 'column' => 'etapa_atual', 'label' => 'Etapa do Funil', 'icon' => 'ph-steps', 'type' => 'multiselect', 'options' => $etapasOpcoes, 'section' => 'Filtros Principais'],
@@ -1242,6 +1284,44 @@ class RegistrationManager extends Component
                 });
             }
         }
+
+        // Filtro: Inscrições sem Unidade, Curso e/ou Turno selecionados
+        $vinculosPendentes = array_values(array_filter((array) ($this->filtrosAvancados['vinculos_pendentes'] ?? [])));
+        if (!empty($vinculosPendentes)) {
+            if (in_array('qualquer_vazio', $vinculosPendentes, true)) {
+                $query->where(function ($q) {
+                    $q->whereNull('inscricoes.unidade_id')
+                      ->orWhereNull('inscricoes.curso_id')
+                      ->orWhereNull('inscricoes.turno_id');
+                });
+            } else {
+                foreach ($vinculosPendentes as $vp) {
+                    if ($vp === 'sem_unidade') $query->whereNull('inscricoes.unidade_id');
+                    if ($vp === 'sem_curso')   $query->whereNull('inscricoes.curso_id');
+                    if ($vp === 'sem_turno')   $query->whereNull('inscricoes.turno_id');
+                }
+            }
+        }
+
+        // Filtro: Declaração PcD (cobre sim/s/1/true vs nao/n/0/false/null/vazio)
+        $filtroPcd = $this->filtrosAvancados['possui_deficiencia'] ?? null;
+        if ($filtroPcd !== null && $filtroPcd !== '') {
+            if ((string) $filtroPcd === 'sim') {
+                $query->whereRaw("LOWER(TRIM(COALESCE(inscricoes.possui_deficiencia::text, ''))) IN ('sim', 's', '1', 'true')");
+            } else {
+                $query->whereRaw("LOWER(TRIM(COALESCE(inscricoes.possui_deficiencia::text, ''))) NOT IN ('sim', 's', '1', 'true')");
+            }
+        }
+
+        // Filtro: Envio de Laudo Médico PcD
+        $filtroLaudoPcd = $this->filtrosAvancados['laudo_pcd_status'] ?? null;
+        if ($filtroLaudoPcd !== null && $filtroLaudoPcd !== '') {
+            if ((string) $filtroLaudoPcd === '1') {
+                $query->whereRaw("COALESCE(NULLIF(inscricoes.dados_dinamicos->>'laudo_pcd', ''), '') <> ''");
+            } else {
+                $query->whereRaw("COALESCE(NULLIF(inscricoes.dados_dinamicos->>'laudo_pcd', ''), '') = ''");
+            }
+        }
     }
 
     protected function obterQueryFiltrada()
@@ -1272,7 +1352,13 @@ class RegistrationManager extends Component
         $this->aplicarFiltrosVirtuais($query, $cicloIdRef);
 
         $filtrosOriginais = $this->filtrosAvancados;
-        unset($this->filtrosAvancados['intervalo_metrica'], $this->filtrosAvancados['matriculado']);
+        unset(
+            $this->filtrosAvancados['intervalo_metrica'],
+            $this->filtrosAvancados['matriculado'],
+            $this->filtrosAvancados['vinculos_pendentes'],
+            $this->filtrosAvancados['possui_deficiencia'],
+            $this->filtrosAvancados['laudo_pcd_status']
+        );
 
         try {
             $this->aplicarFiltrosAvancadosNaQuery($query, $this->esquemaFiltros, 'inscricoes', 'dados_dinamicos');
@@ -2165,15 +2251,159 @@ class RegistrationManager extends Component
         $this->dispatch('sucesso', msg: 'O motor de Ranking foi iniciado para o ciclo selecionado. Acompanhe no Gerenciador de Integrações.');
     }
 
-    public function getFabActionsProperty()
+    public function excluirSelecionadasDev(): void
     {
-        $u = auth()->user();
-        if (!feature('inscricao.ciclo.regras') || (!$u->hasRole('dev') && !$u->can('inscricao.ciclo.regras'))) {
-            return [];
+        $user = auth()->user();
+        if (!$user || !$user->hasRole('dev')) {
+            $this->dispatch('erro', msg: 'Ação restrita exclusivamente a usuários do grupo dev.');
+            return;
         }
 
-        return [
-            [
+        $ids = array_values(array_unique(array_filter(array_map('intval', $this->selecionadas))));
+        if (empty($ids)) {
+            $this->dispatch('erro', msg: 'Selecione pelo menos uma inscrição para excluir.');
+            return;
+        }
+
+        $qtd = DB::transaction(fn() => Inscricao::whereIn('id', $ids)->delete());
+
+        $this->desmarcarTodas();
+        $this->dispatch('sucesso', msg: "{$qtd} inscrição(ões) excluída(s) permanentemente!");
+    }
+
+    public function abrirModalDisparoAutomacao(): void
+    {
+        if (!$this->autorizarAcao('inscricao.inscritos.comunicar', 'disparar comunicação de automação')) {
+            return;
+        }
+
+        if (empty($this->selecionadas)) {
+            $this->dispatch('erro', msg: 'Selecione pelo menos uma inscrição na tabela antes de disparar uma automação.');
+            return;
+        }
+
+        $this->resetErrorBag('automacaoLoteId');
+        $this->automacaoLoteId            = '';
+        $this->automacaoLoteForcarReenvio = true;
+        $this->modalDisparoAutomacaoAberto = true;
+    }
+
+    public function fecharModalDisparoAutomacao(): void
+    {
+        $this->modalDisparoAutomacaoAberto = false;
+        $this->automacaoLoteId             = '';
+        $this->resetErrorBag('automacaoLoteId');
+    }
+
+    #[Computed]
+    public function automacoesDisponiveisLote()
+    {
+        if (!$this->modalDisparoAutomacaoAberto) {
+            return collect();
+        }
+
+        return \App\Modules\Comunicacao\Domain\Models\Automacao::with('template:id,nome,assunto,canal,suri_template_id')
+            ->orderByDesc('status')
+            ->orderBy('evento_gatilho')
+            ->get();
+    }
+
+    #[Computed]
+    public function automacaoLoteSelecionada()
+    {
+        if (!$this->modalDisparoAutomacaoAberto || empty($this->automacaoLoteId)) {
+            return null;
+        }
+
+        return \App\Modules\Comunicacao\Domain\Models\Automacao::with('template')->find((int) $this->automacaoLoteId);
+    }
+
+    public function dispararAutomacaoEmLote(): void
+    {
+        if (!$this->autorizarAcao('inscricao.inscritos.comunicar', 'disparar automação em lote')) {
+            return;
+        }
+
+        $this->validate([
+            'automacaoLoteId' => 'required|integer',
+            'selecionadas'    => 'required|array|min:1',
+        ], [
+            'automacaoLoteId.required' => 'Selecione qual automação deseja disparar.',
+            'selecionadas.min'         => 'Selecione pelo menos uma inscrição.',
+        ]);
+
+        $automacao = \App\Modules\Comunicacao\Domain\Models\Automacao::with('template')->find((int) $this->automacaoLoteId);
+        if (!$automacao || !$automacao->template) {
+            $this->addError('automacaoLoteId', 'A automação selecionada não foi encontrada ou não possui template vinculado.');
+            return;
+        }
+
+        $template = $automacao->template;
+        $canal    = $automacao->canal_disparo ?: ($template->canal ?: 'email');
+
+        if (in_array($canal, ['whatsapp', 'ambos'], true) && empty($template->suri_template_id)) {
+            $this->addError('automacaoLoteId', 'O template vinculado a esta automação não possui ID sincronizado na Suri.');
+            return;
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $this->selecionadas))));
+        $inscricoes = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo'])
+            ->whereIn('id', $ids)
+            ->get();
+
+        if ($inscricoes->isEmpty()) {
+            $this->dispatch('erro', msg: 'Nenhuma inscrição selecionada foi localizada.');
+            return;
+        }
+
+        $gatilho        = $automacao->evento_gatilho ?: 'manual.automacao_lote';
+        $operadorNome   = auth()->user()->name ?? 'Equipe';
+        $forcarReenvio  = (bool) $this->automacaoLoteForcarReenvio;
+        $enviados       = 0;
+
+        foreach ($inscricoes as $inscricao) {
+            $tokenRetomada = \Illuminate\Support\Facades\Crypt::encrypt($inscricao->id);
+            $dadosExtras   = [
+                'disparado_por_nome' => $operadorNome,
+                'link_retomada_url'  => route('inscricao.retomar', ['token' => $tokenRetomada]),
+            ];
+
+            \App\Modules\Comunicacao\Jobs\DispararAutomacaoJob::dispatch(
+                $template,
+                (string) ($inscricao->email ?? ''),
+                $inscricao,
+                $dadosExtras,
+                $gatilho,
+                $canal,
+                $forcarReenvio
+            );
+            $enviados++;
+        }
+
+        $this->fecharModalDisparoAutomacao();
+        $this->desmarcarTodas();
+        $this->dispatch('sucesso', msg: "Automação enviada para a fila de disparo ({$enviados} inscrição(ões) via " . strtoupper($canal) . ')!');
+    }
+
+    public function getFabActionsProperty()
+    {
+        $u     = auth()->user();
+        $isDev = $u?->hasRole('dev') ?? false;
+        $acoes = [];
+
+        if (feature('inscricao.inscritos.comunicar') && ($isDev || ($u && $u->can('inscricao.inscritos.comunicar')))) {
+            $acoes[] = [
+                'label'             => 'Disparar Automação',
+                'icon'              => 'ph ph-paper-plane-tilt',
+                'wire_click'        => 'abrirModalDisparoAutomacao',
+                'always_show_label' => true,
+                'bg_color'          => 'bg-emerald-600 hover:bg-emerald-700',
+                'icon_color'        => 'text-white',
+            ];
+        }
+
+        if (feature('inscricao.ciclo.regras') && ($isDev || ($u && $u->can('inscricao.ciclo.regras')))) {
+            $acoes[] = [
                 'label'             => 'Gerar Rankings',
                 'icon'              => 'ph ph-medal',
                 'wire_click'        => 'gerarRankingGlobal',
@@ -2181,8 +2411,8 @@ class RegistrationManager extends Component
                 'bg_color'          => 'bg-indigo-500 hover:bg-indigo-600',
                 'icon_color'        => 'text-white',
                 'confirm'           => 'Gerar a posição de ranking cruzado para as inscrições do Ciclo selecionado no filtro? O motor processará em segundo plano.',
-            ],
-            [
+            ];
+            $acoes[] = [
                 'label'             => 'Recalcular Pontuação',
                 'icon'              => 'ph ph-calculator',
                 'wire_click'        => 'recalcularScoresGlobais',
@@ -2190,8 +2420,10 @@ class RegistrationManager extends Component
                 'bg_color'          => 'bg-orange-500 hover:bg-orange-600',
                 'icon_color'        => 'text-white',
                 'confirm'           => 'Processar as pontuações e regras Multiplicadoras das inscrições do Ciclo selecionado? Essa ação rodará na nuvem.',
-            ],
-        ];
+            ];
+        }
+
+        return $acoes;
     }
 
     public function limparFiltros()
