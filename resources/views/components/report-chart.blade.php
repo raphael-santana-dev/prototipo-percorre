@@ -3,16 +3,20 @@
     'config' => [],
 ])
 
-<div {{ $attributes->merge(['class' => 'bg-white dark:bg-gray-800 p-5 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 w-full flex flex-col justify-between']) }}
+<div {{ $attributes->merge(['class' => 'bg-white dark:bg-gray-800 p-5 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 w-full h-full min-w-0 overflow-hidden flex flex-col justify-between']) }}
      x-data="{
          chartId: @js($chartId),
          chartInstance: null,
          themeObserver: null,
          currentConfig: @js($config),
+         lastSig: null,
          hasData: false,
 
          init() {
-             this.$nextTick(() => this.renderOrUpdate(this.currentConfig));
+             this.hasData = this.checkHasData(this.currentConfig);
+             this.$nextTick(() => {
+                 requestAnimationFrame(() => this.renderOrUpdate(this.currentConfig));
+             });
 
              this.themeObserver = new MutationObserver(() => {
                  if (this.chartInstance) {
@@ -65,6 +69,7 @@
                  colors: ['#7C3AED', '#10B981', '#F59E0B', '#3B82F6', '#EC4899', '#6366F1', '#14B8A6', '#F97316', '#84CC16', '#06B6D4'],
                  chart: {
                      type: type,
+                     width: '100%',
                      height: raw.height || 300,
                      background: 'transparent',
                      fontFamily: 'inherit',
@@ -173,13 +178,17 @@
 
          renderOrUpdate(config) {
              if (!config) return;
-             const raw = JSON.parse(JSON.stringify(config));
+             const sig = JSON.stringify(config);
+             if (sig === this.lastSig && this.chartInstance) return;
+
+             const raw = JSON.parse(sig);
              const prevType = this.currentConfig?.type;
              const prevHorizontal = Boolean(this.currentConfig?.horizontal);
              this.currentConfig = raw;
              this.hasData = this.checkHasData(raw);
 
              if (!this.hasData) {
+                 this.lastSig = sig;
                  if (this.chartInstance) {
                      this.chartInstance.destroy();
                      this.chartInstance = null;
@@ -194,6 +203,8 @@
 
              if (typeof ApexCharts === 'undefined' || !this.$refs.graficoCanvas) return;
 
+             this.lastSig = sig;
+
              if (this.chartInstance) {
                  this.chartInstance.updateOptions({
                      series: raw.series,
@@ -202,6 +213,7 @@
                      chart: { height: raw.height || 300 }
                  }, false, true);
              } else {
+                 this.$refs.graficoCanvas.innerHTML = '';
                  this.chartInstance = new ApexCharts(this.$refs.graficoCanvas, this.buildOptions(raw));
                  this.chartInstance.render();
              }
@@ -209,19 +221,19 @@
      }"
      @dashboard-charts-updated.window="if ($event.detail?.charts && $event.detail.charts[chartId]) { renderOrUpdate($event.detail.charts[chartId]); }">
 
-    <div class="flex items-start justify-between gap-2 mb-3">
+    <div class="flex items-start justify-between gap-2 mb-3 min-w-0">
         <div class="min-w-0">
             <h4 class="text-sm font-bold text-gray-800 dark:text-gray-100 truncate" x-text="currentConfig.title || ''" :title="currentConfig.title || ''"></h4>
-            <p x-show="currentConfig.subtitle" x-cloak class="text-[11px] text-gray-400 dark:text-gray-400 mt-0.5" x-text="currentConfig.subtitle"></p>
+            <p x-show="currentConfig.subtitle" x-cloak class="text-[11px] text-gray-400 dark:text-gray-400 mt-0.5 truncate" x-text="currentConfig.subtitle"></p>
         </div>
         <span x-show="currentConfig.clickable" x-cloak class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-purpura-50 text-purpura-700 border border-purpura-200 dark:bg-purpura-950/40 dark:text-purpura-300 dark:border-purpura-800 shrink-0">
             Interativo
         </span>
     </div>
 
-    <div x-show="hasData" x-ref="graficoCanvas" wire:ignore class="w-full min-h-[260px]"></div>
+    <div x-show="hasData" x-ref="graficoCanvas" wire:ignore class="w-full min-w-0 overflow-hidden flex-1"></div>
 
-    <div x-show="!hasData" x-cloak class="flex flex-col items-center justify-center py-12 text-center text-gray-400 dark:text-gray-500">
+    <div x-show="!hasData" x-cloak class="flex flex-col items-center justify-center py-12 text-center text-gray-400 dark:text-gray-500 flex-1">
         <i class="ph ph-chart-bar text-3xl mb-2 opacity-60"></i>
         <p class="text-xs font-medium">Sem dados disponíveis para os filtros aplicados.</p>
     </div>

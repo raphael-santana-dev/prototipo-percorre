@@ -1,12 +1,19 @@
-<div class="w-full relative font-sans"
-     x-data="{ secaoAtiva: 'todos' }"
+<div class="w-full pb-10 relative font-sans"
+     x-data="{
+        secaoAtiva: 'todos',
+        init() {
+            this.$watch('secaoAtiva', () => {
+                this.$nextTick(() => window.dispatchEvent(new Event('resize')));
+            });
+        }
+     }"
      wire:init="carregarDados"
      wire:poll.120s.visible="carregarDados">
 
     {{-- CABEÇALHO + CONTROLES + FILTROS --}}
     <div class="mb-6 bg-white dark:bg-gray-800 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 space-y-3.5">
         <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-            <div>
+            <div class="min-w-0">
                 <h2 class="text-xl font-black text-gray-900 dark:text-white flex items-center gap-2">
                     <i class="ph-fill ph-chart-pie-slice text-purpura-500"></i>
                     <span>Dashboard de Relatórios</span>
@@ -110,16 +117,16 @@
 
             <div class="inline-flex items-center gap-1 bg-gray-100 dark:bg-gray-900 p-1 rounded-lg border border-gray-200 dark:border-gray-700 overflow-x-auto shrink-0">
                 <button type="button" @click="secaoAtiva = 'todos'" :class="secaoAtiva === 'todos' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap">Todos</button>
-                <button type="button" @click="secaoAtiva = 'funil'" :class="secaoAtiva === 'funil' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap">Evolução & Funil</button>
-                <button type="button" @click="secaoAtiva = 'oferta'" :class="secaoAtiva === 'oferta' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap">Cursos & Unidades</button>
-                <button type="button" @click="secaoAtiva = 'perfil'" :class="secaoAtiva === 'perfil' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap">Perfil & Formulário</button>
+                <button type="button" @click="secaoAtiva = 'funil'" :class="secaoAtiva === 'funil' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap">Evolução &amp; Funil</button>
+                <button type="button" @click="secaoAtiva = 'oferta'" :class="secaoAtiva === 'oferta' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap">Cursos &amp; Unidades</button>
+                <button type="button" @click="secaoAtiva = 'perfil'" :class="secaoAtiva === 'perfil' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap">Perfil &amp; Formulário</button>
             </div>
         </div>
     </div>
 
     @if($carregando)
         <div class="space-y-6 animate-pulse">
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 @for ($i = 0; $i < 4; $i++)
                     <div class="h-24 bg-gray-200 dark:bg-gray-700 rounded-xl"></div>
                 @endfor
@@ -136,8 +143,8 @@
 
             {{-- KPIs PRINCIPAIS --}}
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3">
-                    <div>
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Inscritos (Filtrados)</span>
                         <div class="text-2xl font-black text-gray-900 dark:text-white mt-1">
                             {{ number_format($resumoKpis['total_inscricoes'] ?? 0, 0, ',', '.') }}
@@ -151,8 +158,8 @@
                     </span>
                 </div>
 
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3">
-                    <div>
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Concluídos</span>
                         <div class="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
                             {{ number_format($resumoKpis['total_finalizados'] ?? 0, 0, ',', '.') }}
@@ -166,8 +173,8 @@
                     </span>
                 </div>
 
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3">
-                    <div>
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Vagas Ofertadas</span>
                         <div class="text-2xl font-black text-gray-900 dark:text-white mt-1">
                             {{ number_format($resumoKpis['total_vagas'] ?? 0, 0, ',', '.') }}
@@ -181,8 +188,8 @@
                     </span>
                 </div>
 
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3">
-                    <div>
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Candidatos / Vaga</span>
                         <div class="text-2xl font-black text-purpura-600 dark:text-purpura-400 mt-1">
                             {{ $resumoKpis['candidatos_por_vaga'] ?? 0 }}
@@ -214,9 +221,9 @@
                             <button type="button"
                                     wire:key="dash-int-{{ $itemInt['id'] }}"
                                     wire:click="alternarIntervaloMetrica('{{ $itemInt['id'] }}')"
-                                    class="text-left p-3.5 rounded-xl border transition flex flex-col justify-between gap-1.5 {{ $isAtivoInt ? 'border-purpura-600 bg-purpura-50/50 dark:bg-purpura-950/30 ring-1 ring-purpura-600/30' : 'border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/40 hover:border-gray-300' }}">
+                                    class="text-left p-3.5 rounded-xl border transition flex flex-col justify-between gap-1.5 min-w-0 {{ $isAtivoInt ? 'border-purpura-600 bg-purpura-50/50 dark:bg-purpura-950/30 ring-1 ring-purpura-600/30' : 'border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/40 hover:border-gray-300' }}">
                                 <div class="flex items-start justify-between gap-2 w-full">
-                                    <span class="text-xs font-bold text-gray-900 dark:text-white">{{ $itemInt['nome'] }}</span>
+                                    <span class="text-xs font-bold text-gray-900 dark:text-white truncate">{{ $itemInt['nome'] }}</span>
                                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purpura-50 text-purpura-700 border border-purpura-200 dark:bg-purpura-950/40 dark:text-purpura-300 dark:border-purpura-800 shrink-0">
                                         {{ $itemInt['percentual'] }}%
                                     </span>
@@ -244,16 +251,16 @@
 
             {{-- DRILL-DOWN INTERATIVO (APARECE AO CLICAR EM UMA BARRA DE STATUS) --}}
             @if(!empty($graficoDetalhado))
-                <div class="mb-6 bg-white dark:bg-gray-800 p-5 rounded-xl shadow-sm border border-indigo-200 dark:border-indigo-800 border-t-4 border-t-indigo-500 transition-all"
+                <div class="mb-6 bg-white dark:bg-gray-800 p-5 rounded-xl shadow-sm border border-indigo-200 dark:border-indigo-800 border-t-4 border-t-indigo-500 transition-all min-w-0"
                      wire:key="painel-drilldown">
                     <div class="flex justify-between items-center gap-3 mb-3">
-                        <h3 class="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                            <i class="ph-fill ph-magnifying-glass-plus text-indigo-500"></i>
-                            <span>{{ $tituloDetalhado }}</span>
+                        <h3 class="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2 min-w-0">
+                            <i class="ph-fill ph-magnifying-glass-plus text-indigo-500 shrink-0"></i>
+                            <span class="truncate">{{ $tituloDetalhado }}</span>
                         </h3>
                         <button type="button"
                                 wire:click="fecharDrilldown"
-                                class="text-gray-400 hover:text-red-500 bg-gray-100 dark:bg-gray-700 hover:bg-red-50 p-1.5 rounded-lg transition"
+                                class="text-gray-400 hover:text-red-500 bg-gray-100 dark:bg-gray-700 hover:bg-red-50 p-1.5 rounded-lg transition shrink-0"
                                 title="Fechar detalhamento">
                             <i class="ph-bold ph-x text-base"></i>
                         </button>
@@ -271,14 +278,14 @@
                     <i class="ph-bold ph-trend-up text-purpura-500"></i> Evolução, Funil e Ocupação
                 </h3>
 
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                    <div class="lg:col-span-12">
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                    <div class="lg:col-span-12 min-w-0">
                         <x-report-chart chartId="grafico-inscricoes-dia" :config="$graficos['grafico-inscricoes-dia'] ?? []" />
                     </div>
-                    <div class="lg:col-span-8">
+                    <div class="lg:col-span-8 min-w-0">
                         <x-report-chart chartId="grafico-status" :config="$graficos['grafico-status'] ?? []" />
                     </div>
-                    <div class="lg:col-span-4">
+                    <div class="lg:col-span-4 min-w-0">
                         <x-report-chart chartId="grafico-vagas" :config="$graficos['grafico-vagas'] ?? []" />
                     </div>
                 </div>
@@ -290,11 +297,11 @@
                     <i class="ph-bold ph-map-pin text-purpura-500"></i> Distribuição por Curso e Unidade
                 </h3>
 
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                    <div class="lg:col-span-7">
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                    <div class="lg:col-span-7 min-w-0">
                         <x-report-chart chartId="grafico-cursos" :config="$graficos['grafico-cursos'] ?? []" />
                     </div>
-                    <div class="lg:col-span-5">
+                    <div class="lg:col-span-5 min-w-0">
                         <x-report-chart chartId="grafico-unidades" :config="$graficos['grafico-unidades'] ?? []" />
                     </div>
                 </div>
@@ -306,12 +313,16 @@
                     <i class="ph-bold ph-users-three text-purpura-500"></i> Perfil, Demografia e Campos do Formulário
                 </h3>
 
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                    <x-report-chart chartId="grafico-idades" :config="$graficos['grafico-idades'] ?? []" />
-                    <x-report-chart chartId="grafico-pcd" :config="$graficos['grafico-pcd'] ?? []" />
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+                    <div class="min-w-0">
+                        <x-report-chart chartId="grafico-idades" :config="$graficos['grafico-idades'] ?? []" />
+                    </div>
+                    <div class="min-w-0">
+                        <x-report-chart chartId="grafico-pcd" :config="$graficos['grafico-pcd'] ?? []" />
+                    </div>
 
                     @foreach($graficosDinamicos as $grafico)
-                        <div wire:key="dyn-chart-{{ $filtroCiclo }}-{{ $grafico['id'] }}">
+                        <div class="min-w-0" wire:key="dyn-chart-{{ $filtroCiclo }}-{{ $grafico['id'] }}">
                             <x-report-chart :chartId="$grafico['id']" :config="$grafico['config']" />
                         </div>
                     @endforeach
@@ -322,8 +333,10 @@
     @endif
 
     {{-- DRAWER LATERAL DE FILTROS AVANÇADOS --}}
-    <x-dynamic-filter
-        mode="drawer"
-        :schema="$this->esquemaFiltros"
-        :filtrosAtivos="$filtrosAvancados" />
+    <div>
+        <x-dynamic-filter
+            mode="drawer"
+            :schema="$this->esquemaFiltros"
+            :filtrosAtivos="$filtrosAvancados" />
+    </div>
 </div>
