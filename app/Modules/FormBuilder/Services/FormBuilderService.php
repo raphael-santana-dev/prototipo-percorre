@@ -9,16 +9,18 @@ use App\Models\FormularioFase;
 use App\Models\CampoFormulario;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use Carbon\Carbon;
-use Illuminate\Support\Str;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class FormBuilderService
 {
     public function resolverContextoInicial(string $tipo, int $id): array
     {
         if ($tipo === 'ciclo') {
-            $model = Ciclo::findOrFail($id);
+            $model    = Ciclo::select(['id', 'nome', 'tipo_ciclo', 'slug', 'encerrado'])->findOrFail($id);
             $isCustom = ($model->tipo_ciclo ?? 'regular') === 'customizado';
 
             return [
@@ -27,10 +29,18 @@ class FormBuilderService
                 'badge'              => $isCustom ? 'Projeto Customizado' : 'Inscrição Oficial',
                 'slug'               => $model->slug ?? '',
                 'encerrado'          => (bool) ($model->encerrado ?? false),
+                'tipoFormulario'     => null,
             ];
         }
 
-        $model = Formulario::with(['faseAprendizagem.ciclo', 'cicloSeletivo', 'unidade', 'curso'])->findOrFail($id);
+        $model = Formulario::select(['id', 'titulo', 'tipo', 'slug', 'encerrado', 'fase_aprendizagem_id', 'unidade_id', 'curso_id'])
+            ->with([
+                'faseAprendizagem:id,ciclo_id,nome',
+                'faseAprendizagem.ciclo:id,nome',
+                'unidade:id,nome',
+                'curso:id,nome',
+            ])
+            ->findOrFail($id);
 
         if ($model->tipo === 'aprendizagem') {
             $cicloNome = $model->faseAprendizagem->ciclo->nome ?? 'Ciclo Indefinido';
@@ -53,35 +63,73 @@ class FormBuilderService
             'badge'              => $badge,
             'slug'               => $model->slug ?? '',
             'encerrado'          => (bool) ($model->encerrado ?? false),
+            'tipoFormulario'     => $model->tipo,
         ];
     }
 
     public function sincronizarEtapas(string $colunaFk, int $contextoId): Collection
     {
-        $etapas = Etapa::where($colunaFk, $contextoId)->orderBy('numero', 'asc')->get();
+        $etapas = Etapa::where($colunaFk, $contextoId)
+            ->orderBy('numero', 'asc')
+            ->get(['id', 'ciclo_id', 'formulario_id', 'numero', 'nome']);
 
         $numerosExistentes = CampoFormulario::where($colunaFk, $contextoId)
             ->where('tipo', '!=', 'config')
             ->distinct()
             ->pluck('etapa')
-            ->toArray();
+            ->map(fn($v) => (int) $v)
+            ->all();
 
-        if (!in_array(1, $numerosExistentes)) {
+        if (!in_array(1, $numerosExistentes, true)) {
             $numerosExistentes[] = 1;
         }
 
+        $numerosAtuais = $etapas->pluck('numero')->map(fn($v) => (int) $v)->flip()->all();
+        $faltantes     = [];
+
         foreach ($numerosExistentes as $num) {
-            if (!$etapas->contains('numero', $num)) {
-                $novaEtapa = Etapa::create([
+            if ($num > 0 && !isset($numerosAtuais[$num])) {
+                $faltantes[] = $num;
+            }
+        }
+
+        if (!empty($faltantes)) {
+            sort($faltantes);
+            foreach ($faltantes as $num) {
+                $etapas->push(Etapa::create([
                     $colunaFk => $contextoId,
                     'numero'  => $num,
                     'nome'    => $num . 'º Fase',
-                ]);
-                $etapas->push($novaEtapa);
+                ]));
             }
         }
 
         return $etapas->sortBy('numero')->values();
+    }
+
+    /**
+     * Atualiza a ordem de vários campos em 1 única instrução SQL (CASE WHEN).
+     */
+    private function atualizarOrdensEmLote(array $mapaIdOrdem): void
+    {
+        if (empty($mapaIdOrdem)) {
+            return;
+        }
+
+        $cases = [];
+        $ids   = [];
+
+        foreach ($mapaIdOrdem as $id => $ordem) {
+            $idInt    = (int) $id;
+            $ordemInt = (int) $ordem;
+            $cases[]  = "WHEN {$idInt} THEN {$ordemInt}";
+            $ids[]    = $idInt;
+        }
+
+        $idsSql   = implode(',', $ids);
+        $casesSql = implode(' ', $cases);
+
+        DB::statement("UPDATE campo_formularios SET ordem = CASE id {$casesSql} END, updated_at = NOW() WHERE id IN ({$idsSql})");
     }
 
     public function reindexarOrdensDaEtapa(string $colunaFk, int $contextoId, int $numeroEtapa): void
@@ -91,49 +139,62 @@ class FormBuilderService
             ->where('tipo', '!=', 'config')
             ->orderBy('ordem')
             ->orderBy('id')
-            ->get();
+            ->get(['id', 'ordem']);
 
-        $ordem = 1;
+        $alteracoes = [];
+        $ordem      = 1;
+
         foreach ($campos as $c) {
             if ((int) $c->ordem !== $ordem) {
-                $c->update(['ordem' => $ordem]);
+                $alteracoes[$c->id] = $ordem;
             }
             $ordem++;
         }
+
+        $this->atualizarOrdensEmLote($alteracoes);
     }
 
     public function moverCamposParaEtapa(string $colunaFk, int $contextoId, array $camposIds, int $destino): int
     {
+        $idsInt = array_values(array_unique(array_filter(array_map('intval', $camposIds))));
+        if (empty($idsInt)) {
+            return 0;
+        }
+
         $camposMover = CampoFormulario::where($colunaFk, $contextoId)
-            ->whereIn('id', $camposIds)
+            ->whereIn('id', $idsInt)
             ->where('tipo', '!=', 'config')
             ->orderBy('etapa')
             ->orderBy('ordem')
-            ->get();
+            ->get(['id', 'etapa', 'ordem']);
 
         if ($camposMover->isEmpty()) {
             return 0;
         }
 
-        $etapasAfetadas = $camposMover->pluck('etapa')->push($destino)->unique()->values()->toArray();
+        $etapasAfetadas = $camposMover->pluck('etapa')->push($destino)->map(fn($v) => (int) $v)->unique()->values()->all();
 
         DB::transaction(function () use ($colunaFk, $contextoId, $destino, $camposMover, $etapasAfetadas) {
-            $maxOrdemDestino = CampoFormulario::where($colunaFk, $contextoId)
+            $moverIds = $camposMover->pluck('id')->all();
+            $maxOrdem = (int) (CampoFormulario::where($colunaFk, $contextoId)
                 ->where('etapa', $destino)
                 ->where('tipo', '!=', 'config')
-                ->whereNotIn('id', $camposMover->pluck('id'))
-                ->max('ordem') ?? 0;
+                ->whereNotIn('id', $moverIds)
+                ->max('ordem') ?? 0);
 
+            CampoFormulario::where($colunaFk, $contextoId)
+                ->whereIn('id', $moverIds)
+                ->update(['etapa' => $destino]);
+
+            $mapaOrdens = [];
             foreach ($camposMover as $campo) {
-                $maxOrdemDestino++;
-                $campo->update([
-                    'etapa' => $destino,
-                    'ordem' => $maxOrdemDestino,
-                ]);
+                $maxOrdem++;
+                $mapaOrdens[$campo->id] = $maxOrdem;
             }
+            $this->atualizarOrdensEmLote($mapaOrdens);
 
             foreach ($etapasAfetadas as $numEtapa) {
-                $this->reindexarOrdensDaEtapa($colunaFk, $contextoId, (int) $numEtapa);
+                $this->reindexarOrdensDaEtapa($colunaFk, $contextoId, $numEtapa);
             }
         });
 
@@ -142,57 +203,74 @@ class FormBuilderService
 
     public function moverSelecionadosNaMesmaEtapa(string $colunaFk, int $contextoId, array $camposIds, string $posicao = 'topo'): void
     {
+        $idsStr = array_values(array_unique(array_map('strval', $camposIds)));
+        if (empty($idsStr)) {
+            return;
+        }
+
         $etapasDosSelecionados = CampoFormulario::where($colunaFk, $contextoId)
-            ->whereIn('id', $camposIds)
+            ->whereIn('id', $idsStr)
             ->where('tipo', '!=', 'config')
             ->distinct()
             ->pluck('etapa')
-            ->toArray();
+            ->map(fn($v) => (int) $v)
+            ->all();
 
-        DB::transaction(function () use ($colunaFk, $contextoId, $camposIds, $etapasDosSelecionados, $posicao) {
+        $idsSet = array_flip($idsStr);
+
+        DB::transaction(function () use ($colunaFk, $contextoId, $idsSet, $etapasDosSelecionados, $posicao) {
             foreach ($etapasDosSelecionados as $numEtapa) {
                 $todosDaEtapa = CampoFormulario::where($colunaFk, $contextoId)
                     ->where('etapa', $numEtapa)
                     ->where('tipo', '!=', 'config')
                     ->orderBy('ordem')
                     ->orderBy('id')
-                    ->get();
+                    ->get(['id', 'ordem']);
 
-                $selecionados    = $todosDaEtapa->filter(fn($c) => in_array((string) $c->id, $camposIds, true));
-                $naoSelecionados = $todosDaEtapa->reject(fn($c) => in_array((string) $c->id, $camposIds, true));
+                $selecionados    = $todosDaEtapa->filter(fn($c) => isset($idsSet[(string) $c->id]));
+                $naoSelecionados = $todosDaEtapa->reject(fn($c) => isset($idsSet[(string) $c->id]));
 
                 $novaLista = ($posicao === 'topo')
                     ? $selecionados->concat($naoSelecionados)
                     : $naoSelecionados->concat($selecionados);
 
-                $ordem = 1;
+                $alteracoes = [];
+                $ordem      = 1;
                 foreach ($novaLista as $item) {
                     if ((int) $item->ordem !== $ordem) {
-                        $item->update(['ordem' => $ordem]);
+                        $alteracoes[$item->id] = $ordem;
                     }
                     $ordem++;
                 }
+
+                $this->atualizarOrdensEmLote($alteracoes);
             }
         });
     }
 
     public function excluirCamposEmLote(string $colunaFk, int $contextoId, array $camposIds): void
     {
+        $idsInt = array_values(array_unique(array_filter(array_map('intval', $camposIds))));
+        if (empty($idsInt)) {
+            return;
+        }
+
         $etapasAfetadas = CampoFormulario::where($colunaFk, $contextoId)
-            ->whereIn('id', $camposIds)
+            ->whereIn('id', $idsInt)
             ->where('tipo', '!=', 'config')
             ->distinct()
             ->pluck('etapa')
-            ->toArray();
+            ->map(fn($v) => (int) $v)
+            ->all();
 
-        DB::transaction(function () use ($colunaFk, $contextoId, $camposIds, $etapasAfetadas) {
+        DB::transaction(function () use ($colunaFk, $contextoId, $idsInt, $etapasAfetadas) {
             CampoFormulario::where($colunaFk, $contextoId)
-                ->whereIn('id', $camposIds)
+                ->whereIn('id', $idsInt)
                 ->where('tipo', '!=', 'config')
                 ->delete();
 
             foreach ($etapasAfetadas as $numEtapa) {
-                $this->reindexarOrdensDaEtapa($colunaFk, $contextoId, (int) $numEtapa);
+                $this->reindexarOrdensDaEtapa($colunaFk, $contextoId, $numEtapa);
             }
         });
     }
@@ -209,12 +287,12 @@ class FormBuilderService
 
             $etapasRestantes = Etapa::where($colunaFk, $contextoId)
                 ->orderBy('numero', 'asc')
-                ->get();
+                ->get(['id', 'numero', 'nome']);
 
             foreach ($etapasRestantes as $idx => $etapaRestante) {
                 $novoNumero = $idx + 1;
                 if ((int) $etapaRestante->numero !== $novoNumero) {
-                    $novoNome = preg_replace('/^(\d+)(º\s*Fase|ª\s*Fase|ª\s*Etapa|º\s*Passo)$/iu', $novoNumero . '$2', trim($etapaRestante->nome));
+                    $novoNome = preg_replace('/^(\d+)(º\s*Fase|ª\s*Fase|ª\s*Etapa|º\s*Passo)$/iu', $novoNumero . '$2', trim((string) $etapaRestante->nome));
                     $novoNome = preg_replace('/^(Página|Etapa|Fase|Passo)\s+\d+$/iu', '$1 ' . $novoNumero, $novoNome);
 
                     $etapaRestante->update([
@@ -225,7 +303,7 @@ class FormBuilderService
             }
 
             if (class_exists(FormularioFase::class)) {
-                $fases = FormularioFase::where($colunaFk, $contextoId)->get();
+                $fases = FormularioFase::where($colunaFk, $contextoId)->get(['id', 'paginas']);
                 foreach ($fases as $fase) {
                     $pags = is_string($fase->paginas) ? json_decode($fase->paginas, true) : ($fase->paginas ?? []);
                     if (is_array($pags)) {
@@ -244,12 +322,12 @@ class FormBuilderService
 
     public function carregarDadosModalFases(string $colunaFk, int $contextoId, Collection $etapasDisponiveis): array
     {
-        $paginasEtapas = $etapasDisponiveis->pluck('numero')->toArray();
+        $paginasEtapas = $etapasDisponiveis->pluck('numero')->all();
         $paginasCampos = CampoFormulario::where($colunaFk, $contextoId)
             ->where('tipo', '!=', 'config')
             ->distinct()
             ->pluck('etapa')
-            ->toArray();
+            ->all();
 
         $todasPaginas = array_unique(array_merge($paginasEtapas, $paginasCampos));
         sort($todasPaginas);
@@ -276,21 +354,23 @@ class FormBuilderService
                     'variaveis_map'     => $varsMap,
                 ];
             })
-            ->toArray();
+            ->all();
 
         $templatesDeEmail = class_exists(EmailTemplate::class)
-            ? EmailTemplate::ativos()
-                ->orderBy('nome')
-                ->get(['id', 'nome', 'assunto', 'canal', 'suri_template_id'])
-                ->map(fn($t) => [
-                    'id'               => (string) $t->id,
-                    'nome'             => $t->nome,
-                    'assunto'          => $t->assunto,
-                    'canal'            => $t->canal ?: 'email',
-                    'suri_template_id' => $t->suri_template_id,
-                ])
-                ->values()
-                ->toArray()
+            ? Cache::remember('fb_templates_ativos_fases_v1', 120, fn() =>
+                EmailTemplate::ativos()
+                    ->orderBy('nome')
+                    ->get(['id', 'nome', 'assunto', 'canal', 'suri_template_id'])
+                    ->map(fn($t) => [
+                        'id'               => (string) $t->id,
+                        'nome'             => $t->nome,
+                        'assunto'          => $t->assunto,
+                        'canal'            => $t->canal ?: 'email',
+                        'suri_template_id' => $t->suri_template_id,
+                    ])
+                    ->values()
+                    ->all()
+            )
             : [];
 
         return [
@@ -302,55 +382,60 @@ class FormBuilderService
 
     public function salvarFasesTemporais(string $contextoTipo, int $contextoId, array $fasesConfig): void
     {
-        $temCanalDisparo = \Illuminate\Support\Facades\Schema::hasColumn('formulario_fases', 'canal_disparo');
-        $temVariaveisMap = \Illuminate\Support\Facades\Schema::hasColumn('formulario_fases', 'variaveis_map');
+        $colsSchema = Cache::remember('schema_form_fases_cols_v1', 3600, fn() => [
+            'canal_disparo' => Schema::hasColumn('formulario_fases', 'canal_disparo'),
+            'variaveis_map' => Schema::hasColumn('formulario_fases', 'variaveis_map'),
+        ]);
 
-        foreach ($fasesConfig as $cfg) {
-            $dadosFase = [
-                'ciclo_id'          => $contextoTipo === 'ciclo' ? $contextoId : null,
-                'formulario_id'     => $contextoTipo === 'formulario' ? $contextoId : null,
-                'nome'              => trim((string) $cfg['nome']),
-                'paginas'           => array_values(array_map('intval', $cfg['paginas'] ?? [])),
-                'data_liberacao'    => $cfg['data_liberacao'],
-                'data_encerramento' => !empty($cfg['data_encerramento']) ? $cfg['data_encerramento'] : null,
-                'email_template_id' => !empty($cfg['email_template_id']) ? (int) $cfg['email_template_id'] : null,
-            ];
+        $idsExistentes = array_values(array_filter(array_column($fasesConfig, 'id')));
+        $existentesMap = !empty($idsExistentes)
+            ? FormularioFase::whereIn('id', $idsExistentes)->get()->keyBy('id')
+            : collect();
 
-            if ($temCanalDisparo) {
-                $dadosFase['canal_disparo'] = !empty($cfg['canal_disparo']) ? $cfg['canal_disparo'] : 'email';
-            }
+        DB::transaction(function () use ($contextoTipo, $contextoId, $fasesConfig, $colsSchema, $existentesMap) {
+            foreach ($fasesConfig as $cfg) {
+                $dadosFase = [
+                    'ciclo_id'          => $contextoTipo === 'ciclo' ? $contextoId : null,
+                    'formulario_id'     => $contextoTipo === 'formulario' ? $contextoId : null,
+                    'nome'              => trim((string) $cfg['nome']),
+                    'paginas'           => array_values(array_map('intval', $cfg['paginas'] ?? [])),
+                    'data_liberacao'    => $cfg['data_liberacao'],
+                    'data_encerramento' => !empty($cfg['data_encerramento']) ? $cfg['data_encerramento'] : null,
+                    'email_template_id' => !empty($cfg['email_template_id']) ? (int) $cfg['email_template_id'] : null,
+                ];
 
-            if ($temVariaveisMap) {
-                $dadosFase['variaveis_map'] = !empty($cfg['variaveis_map']) && is_array($cfg['variaveis_map'])
-                    ? $cfg['variaveis_map']
-                    : null;
-            }
+                if ($colsSchema['canal_disparo']) {
+                    $dadosFase['canal_disparo'] = !empty($cfg['canal_disparo']) ? $cfg['canal_disparo'] : 'email';
+                }
 
-            if (!empty($cfg['id'])) {
-                $faseExistente = FormularioFase::find($cfg['id']);
-                if ($faseExistente) {
-                    $novaData = Carbon::parse($cfg['data_liberacao']);
-                    $dataAnterior = $faseExistente->data_liberacao ? Carbon::parse($faseExistente->data_liberacao) : null;
+                if ($colsSchema['variaveis_map']) {
+                    $dadosFase['variaveis_map'] = !empty($cfg['variaveis_map']) && is_array($cfg['variaveis_map'])
+                        ? $cfg['variaveis_map']
+                        : null;
+                }
 
-                    if (!$dataAnterior || !$dataAnterior->equalTo($novaData)) {
-                        if ($novaData->isFuture()) {
-                            $dadosFase['notificacao_enviada_em'] = null;
-                        }
+                if (!empty($cfg['id']) && $existentesMap->has($cfg['id'])) {
+                    $faseExistente = $existentesMap->get($cfg['id']);
+                    $novaData      = Carbon::parse($cfg['data_liberacao']);
+                    $dataAnterior  = $faseExistente->data_liberacao ? Carbon::parse($faseExistente->data_liberacao) : null;
+
+                    if ((!$dataAnterior || !$dataAnterior->equalTo($novaData)) && $novaData->isFuture()) {
+                        $dadosFase['notificacao_enviada_em'] = null;
                     }
 
                     $faseExistente->update($dadosFase);
+                } else {
+                    FormularioFase::create($dadosFase);
                 }
-            } else {
-                FormularioFase::create($dadosFase);
             }
-        }
+        });
     }
 
     public function limparHtmlQuill(?string $html): string
     {
         if ($html === null) return '';
         $limpo = trim($html);
-        if (in_array($limpo, ['<p><br></p>', '<p></p>', '<br>'])) {
+        if (in_array($limpo, ['<p><br></p>', '<p></p>', '<br>'], true)) {
             return '';
         }
         if (substr_count($limpo, '<p>') === 1 && str_starts_with($limpo, '<p>') && str_ends_with($limpo, '</p>')) {
@@ -359,10 +444,28 @@ class FormBuilderService
         return trim($limpo);
     }
 
+    public static function formatRichFormText(?string $text): string
+    {
+        if (empty($text)) {
+            return '';
+        }
+
+        if ($text !== strip_tags($text)) {
+            return strip_tags($text, '<strong><b><em><i><u><s><del><span><br><p><ul><ol><li><a>');
+        }
+
+        $escaped = htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+        $escaped = preg_replace('/\*(.*?)\*/s', '<strong>$1</strong>', $escaped);
+        $escaped = preg_replace('/\_(.*?)\_/s', '<em>$1</em>', $escaped);
+        $escaped = preg_replace('/\~(.*?)\~/s', '<del>$1</del>', $escaped);
+
+        return nl2br($escaped);
+    }
+
     public function reposicionarOrdemCampo(string $colunaFk, int $contextoId, ?int $campoId, int $etapaNova, int $ordemNova): void
     {
         if ($campoId) {
-            $campo = CampoFormulario::findOrFail($campoId);
+            $campo       = CampoFormulario::select(['id', 'etapa', 'ordem'])->findOrFail($campoId);
             $ordemAntiga = (int) $campo->ordem;
             $etapaAntiga = (int) $campo->etapa;
 
@@ -411,7 +514,7 @@ class FormBuilderService
         $irmas = CampoFormulario::where($colunaFk, $contextoId)
             ->where('id', '!=', $campoId)
             ->where('tipo', 'system')
-            ->get();
+            ->get(['id', 'configuracoes']);
 
         foreach ($irmas as $irma) {
             $cfgIrma = is_string($irma->configuracoes) ? json_decode($irma->configuracoes, true) : ($irma->configuracoes ?? []);
@@ -429,7 +532,7 @@ class FormBuilderService
 
     public function gerarCamposEnderecoViaCep(string $contextoTipo, int $contextoId, int $etapa, int $ordemCep, string $cepFieldName, bool $obrigatorio, bool $exibirNoTopo): void
     {
-        $colunaFk = $contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
+        $colunaFk       = $contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
         $camposEndereco = [
             ['sufixo' => 'logradouro',  'label' => 'Endereço / Logradouro', 'largura' => 6, 'obrigatorio' => $obrigatorio],
             ['sufixo' => 'numero',      'label' => 'Número',                'largura' => 3, 'obrigatorio' => $obrigatorio],
@@ -439,78 +542,109 @@ class FormBuilderService
             ['sufixo' => 'uf',          'label' => 'Estado (UF)',           'largura' => 1, 'obrigatorio' => $obrigatorio],
         ];
 
-        $ordemAtual = $ordemCep;
-
-        foreach ($camposEndereco as $item) {
-            $nomeCampo = $cepFieldName . '_' . $item['sufixo'];
-
-            $jaExiste = CampoFormulario::where($colunaFk, $contextoId)->where('name', $nomeCampo)->exists();
-            if ($jaExiste) continue;
-
-            $ordemAtual++;
-
+        $nomesAlvo       = array_map(fn($item) => $cepFieldName . '_' . $item['sufixo'], $camposEndereco);
+        $existentesSet   = array_flip(
             CampoFormulario::where($colunaFk, $contextoId)
-                ->where('etapa', $etapa)
-                ->where('tipo', '!=', 'config')
-                ->where('ordem', '>=', $ordemAtual)
-                ->increment('ordem');
+                ->whereIn('name', $nomesAlvo)
+                ->pluck('name')
+                ->all()
+        );
 
-            CampoFormulario::create([
+        $novos = array_values(array_filter(
+            $camposEndereco,
+            fn($item) => !isset($existentesSet[$cepFieldName . '_' . $item['sufixo']])
+        ));
+
+        if (empty($novos)) {
+            return;
+        }
+
+        // Desloca os campos posteriores em 1 única query e insere todos em lote
+        CampoFormulario::where($colunaFk, $contextoId)
+            ->where('etapa', $etapa)
+            ->where('tipo', '!=', 'config')
+            ->where('ordem', '>', $ordemCep)
+            ->increment('ordem', count($novos));
+
+        $agora      = now();
+        $ordemAtual = $ordemCep;
+        $lote       = [];
+
+        foreach ($novos as $item) {
+            $ordemAtual++;
+            $lote[] = [
                 'ciclo_id'      => $contextoTipo === 'ciclo' ? $contextoId : null,
                 'formulario_id' => $contextoTipo === 'formulario' ? $contextoId : null,
                 'etapa'         => $etapa,
                 'ordem'         => $ordemAtual,
                 'label'         => $item['label'],
-                'name'          => $nomeCampo,
+                'name'          => $cepFieldName . '_' . $item['sufixo'],
                 'tipo'          => 'text',
                 'subtipo'       => 'text',
                 'largura'       => $item['largura'],
                 'obrigatorio'   => $item['obrigatorio'],
-                'configuracoes' => [
+                'configuracoes' => json_encode([
                     'viacep_parent'  => $cepFieldName,
                     'viacep_target'  => $item['sufixo'],
                     'exibir_no_topo' => $exibirNoTopo,
-                ],
-            ]);
+                ], JSON_UNESCAPED_UNICODE),
+                'created_at'    => $agora,
+                'updated_at'    => $agora,
+            ];
         }
+
+        CampoFormulario::insert($lote);
     }
 
     public function gerarCamposComboAcademico(string $contextoTipo, int $contextoId, int $etapa, int $ordemUnidade, string $baseFieldName, bool $obrigatorio, bool $exibirNoTopo, array $cfgBase): void
     {
-        $colunaFk = $contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
+        $colunaFk    = $contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
         $camposCombo = [
             ['sufixo' => 'curso', 'subtipo' => 'curso', 'label' => 'Curso', 'largura' => 4],
             ['sufixo' => 'turno', 'subtipo' => 'turno', 'label' => 'Turno', 'largura' => 4],
         ];
 
-        $ordemAtual = $ordemUnidade;
-
-        foreach ($camposCombo as $item) {
-            $nomeCampo = $baseFieldName . '_' . $item['sufixo'];
-
-            $jaExiste = CampoFormulario::where($colunaFk, $contextoId)->where('name', $nomeCampo)->exists();
-            if ($jaExiste) continue;
-
-            $ordemAtual++;
-
+        $nomesAlvo     = array_map(fn($item) => $baseFieldName . '_' . $item['sufixo'], $camposCombo);
+        $existentesSet = array_flip(
             CampoFormulario::where($colunaFk, $contextoId)
-                ->where('etapa', $etapa)
-                ->where('tipo', '!=', 'config')
-                ->where('ordem', '>=', $ordemAtual)
-                ->increment('ordem');
+                ->whereIn('name', $nomesAlvo)
+                ->pluck('name')
+                ->all()
+        );
 
-            CampoFormulario::create([
+        $novos = array_values(array_filter(
+            $camposCombo,
+            fn($item) => !isset($existentesSet[$baseFieldName . '_' . $item['sufixo']])
+        ));
+
+        if (empty($novos)) {
+            return;
+        }
+
+        CampoFormulario::where($colunaFk, $contextoId)
+            ->where('etapa', $etapa)
+            ->where('tipo', '!=', 'config')
+            ->where('ordem', '>', $ordemUnidade)
+            ->increment('ordem', count($novos));
+
+        $agora      = now();
+        $ordemAtual = $ordemUnidade;
+        $lote       = [];
+
+        foreach ($novos as $item) {
+            $ordemAtual++;
+            $lote[] = [
                 'ciclo_id'      => $contextoTipo === 'ciclo' ? $contextoId : null,
                 'formulario_id' => $contextoTipo === 'formulario' ? $contextoId : null,
                 'etapa'         => $etapa,
                 'ordem'         => $ordemAtual,
                 'label'         => $item['label'],
-                'name'          => $nomeCampo,
+                'name'          => $baseFieldName . '_' . $item['sufixo'],
                 'tipo'          => 'system',
                 'subtipo'       => $item['subtipo'],
                 'largura'       => $item['largura'],
                 'obrigatorio'   => $obrigatorio,
-                'configuracoes' => [
+                'configuracoes' => json_encode([
                     'combo_group'            => $baseFieldName,
                     'combo_role'             => $item['subtipo'],
                     'combo_parent_unidade'   => $baseFieldName,
@@ -523,9 +657,13 @@ class FormBuilderService
                     'cursos_permitidos'      => $cfgBase['cursos_permitidos'] ?? [],
                     'turnos_permitidos'      => $cfgBase['turnos_permitidos'] ?? [],
                     'exibir_no_topo'         => $exibirNoTopo,
-                ],
-            ]);
+                ], JSON_UNESCAPED_UNICODE),
+                'created_at'    => $agora,
+                'updated_at'    => $agora,
+            ];
         }
+
+        CampoFormulario::insert($lote);
     }
 
     public function getOperadoresCondicionais(): array
@@ -549,8 +687,12 @@ class FormBuilderService
         ];
     }
 
-    public function getCamposDisponiveisParaCondicao(string $contextoTipo, int $contextoId, ?int $campoIdIgnorar = null): array
-    {
+    public function getCamposDisponiveisParaCondicao(
+        string $contextoTipo,
+        int $contextoId,
+        ?int $campoIdIgnorar = null,
+        ?Collection $camposPreCarregados = null
+    ): array {
         $lista = [];
 
         if ($contextoTipo === 'ciclo') {
@@ -568,18 +710,22 @@ class FormBuilderService
             ];
         }
 
-        $colunaFk = $contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
-        $campos = CampoFormulario::where($colunaFk, $contextoId)
-            ->where('tipo', '!=', 'config')
-            ->orderBy('etapa')
-            ->orderBy('ordem')
-            ->get();
+        if ($camposPreCarregados !== null) {
+            $campos = $camposPreCarregados;
+        } else {
+            $colunaFk = $contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
+            $campos   = CampoFormulario::where($colunaFk, $contextoId)
+                ->where('tipo', '!=', 'config')
+                ->orderBy('etapa')
+                ->orderBy('ordem')
+                ->get(['id', 'etapa', 'ordem', 'name', 'label', 'tipo']);
+        }
 
         foreach ($campos as $c) {
             if ($campoIdIgnorar && (int) $c->id === (int) $campoIdIgnorar) continue;
             if (in_array($c->tipo, ['html', 'divider', 'media', 'spacer', 'link'], true)) continue;
 
-            $limpo = trim(strip_tags((string) $c->label)) ?: $c->name;
+            $limpo          = trim(strip_tags((string) $c->label)) ?: $c->name;
             $lista[$c->name] = "Pág. #{$c->etapa} — " . Str::limit($limpo, 40) . " ({$c->name})";
         }
 
@@ -614,7 +760,7 @@ class FormBuilderService
         $valorSimulado = $valoresSimulacao[$campo] ?? '';
 
         $norm = function ($v): string {
-            $s = mb_strtolower(trim((string) $v), 'UTF-8');
+            $s        = mb_strtolower(trim((string) $v), 'UTF-8');
             $unaccent = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
             return $unaccent !== false ? $unaccent : $s;
         };
@@ -732,7 +878,7 @@ class FormBuilderService
                 $passou = $this->avaliarRegraIndividual($regra, $valoresSimulacao);
                 $regrasStatus["{$gIdx}_{$rIdx}"] = $passou;
 
-                $conectorRegra = strtoupper((string) ($regra['conector'] ?? 'AND')) === 'OR' ? 'OR' : 'AND';
+                $conectorRegra  = strtoupper((string) ($regra['conector'] ?? 'AND')) === 'OR' ? 'OR' : 'AND';
                 $resultadoGrupo = ($resultadoGrupo === null)
                     ? $passou
                     : (($conectorRegra === 'OR') ? ($resultadoGrupo || $passou) : ($resultadoGrupo && $passou));
@@ -769,11 +915,6 @@ class FormBuilderService
         ];
     }
 
-    /**
-     * Registro centralizado e extensível de tabelas disponíveis como fonte de opções
-     * para campos de escolha (select, radio, check).
-     * Para adicionar novas tabelas no futuro, basta incluir uma nova entrada neste array.
-     */
     public static function getFontesOpcoesTabela(): array
     {
         return [
@@ -787,42 +928,36 @@ class FormBuilderService
         ];
     }
 
-    /**
-     * Busca os registros ativos da tabela configurada e retorna a lista de nomes.
-     */
     public static function resolverOpcoesTabela(string $fonte): array
     {
         $fontes = self::getFontesOpcoesTabela();
-        $cfg = $fontes[$fonte] ?? null;
+        $cfg    = $fontes[$fonte] ?? null;
 
         if (!$cfg || empty($cfg['model']) || !class_exists($cfg['model'])) {
             return [];
         }
 
-        $modelClass  = $cfg['model'];
-        $valueColumn = $cfg['value_column'] ?? 'nome';
-        $orderBy     = $cfg['order_by'] ?? $valueColumn;
-        $statusCol   = $cfg['status_col'] ?? null;
+        return Cache::remember("fb_opcoes_tabela_{$fonte}_v1", 300, function () use ($cfg) {
+            $modelClass  = $cfg['model'];
+            $valueColumn = $cfg['value_column'] ?? 'nome';
+            $orderBy     = $cfg['order_by'] ?? $valueColumn;
+            $statusCol   = $cfg['status_col'] ?? null;
 
-        $query = $modelClass::query();
+            $query = $modelClass::query();
+            if ($statusCol) {
+                $query->where($statusCol, true);
+            }
 
-        if ($statusCol) {
-            $query->where($statusCol, true);
-        }
-
-        return $query->orderBy($orderBy)
-            ->pluck($valueColumn)
-            ->map(fn($v) => trim((string) $v))
-            ->filter(fn($v) => $v !== '')
-            ->unique()
-            ->values()
-            ->toArray();
+            return $query->orderBy($orderBy)
+                ->pluck($valueColumn)
+                ->map(fn($v) => trim((string) $v))
+                ->filter(fn($v) => $v !== '')
+                ->unique()
+                ->values()
+                ->all();
+        });
     }
 
-    /**
-     * Resolve a lista final de opções de um campo (manual ou tabela do BD)
-     * e acrescenta automaticamente "Outro" caso a opção esteja habilitada.
-     */
     public static function resolverOpcoesCampo($campo): array
     {
         $config = is_string($campo->configuracoes)

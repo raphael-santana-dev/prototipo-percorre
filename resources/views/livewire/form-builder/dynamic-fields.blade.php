@@ -2,21 +2,55 @@
     $u = auth()->user();
     $isDev = $u?->hasRole('dev') ?? false;
     $pode = fn(string $chave) => $chave !== '' && feature($chave) && ($isDev || ($u && $u->can($chave)));
+
+    $podeConstruir = $pode($permissaoConstruir);
+    $podeEncerrar  = $pode($permissaoEncerrar);
+    $podeTestar    = $podeConstruir || $pode('inscricao.inscritos.criar');
+    $urlTeste      = $contextoTipo === 'ciclo'
+        ? url('/inscricao?modo=teste&ciclo_id=' . $contextoId)
+        : url('/f/' . $slug . '?modo=teste');
 @endphp
 
-<div class="font-sans flex flex-col bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden w-full relative"
-     wire:poll.5s="pingLock"
-     x-data="{ modoExpandido: true, navbarOculta: true }"
-     x-init="
-        $watch('modoExpandido', val => document.body.classList.toggle('modo-expandido', val));
-        $watch('navbarOculta', val => document.body.classList.toggle('navbar-oculta', val));
-        document.body.classList.toggle('modo-expandido', modoExpandido);
-        document.body.classList.toggle('navbar-oculta', navbarOculta);
-     "
-     :class="modoExpandido ? 'h-screen border-none rounded-none' : 'min-h-[680px] h-[calc(100vh-140px)]'">
-
+@assets
     <link href="https://cdn.quilljs.com/1.3.6/quill.snow.css" rel="stylesheet">
     <script src="https://cdn.quilljs.com/1.3.6/quill.min.js"></script>
+@endassets
+
+<div class="font-sans flex flex-col bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden w-full relative"
+     wire:poll.15s.visible="pingLock"
+     x-data="{
+        modoExpandido: true,
+        navbarOculta: true,
+        camposSelecionados: $wire.entangle('camposSelecionados'),
+        drawerFormSettingsAberto: $wire.entangle('drawerFormSettingsAberto'),
+        formSettings: $wire.entangle('formSettings'),
+        init() {
+            this.$watch('modoExpandido', val => document.body.classList.toggle('modo-expandido', val));
+            this.$watch('navbarOculta', val => document.body.classList.toggle('navbar-oculta', val));
+            document.body.classList.toggle('modo-expandido', this.modoExpandido);
+            document.body.classList.toggle('navbar-oculta', this.navbarOculta);
+        },
+        destroy() {
+            document.body.classList.remove('modo-expandido', 'navbar-oculta');
+        },
+        toggleEtapaSelecao(idsEtapa) {
+            const ids = (idsEtapa || []).map(String);
+            if (ids.length === 0) return;
+            const atual = (this.camposSelecionados || []).map(String);
+            const atualSet = new Set(atual);
+            const todosJa = ids.every(id => atualSet.has(id));
+            if (todosJa) {
+                const remover = new Set(ids);
+                this.camposSelecionados = atual.filter(id => !remover.has(id));
+            } else {
+                this.camposSelecionados = Array.from(new Set([...atual, ...ids]));
+            }
+        },
+        limparSelecaoLocal() {
+            this.camposSelecionados = [];
+        }
+     }"
+     :class="modoExpandido ? 'h-screen border-none rounded-none' : 'min-h-[680px] h-[calc(100vh-140px)]'">
 
     <style>
         main > div.py-6 > div { max-width: 100% !important; }
@@ -62,7 +96,7 @@
     @endif
 
     <fieldset @if($isLockedByOther) disabled class="pointer-events-none opacity-60 blur-[2px]" @endif class="flex flex-col flex-1 h-full w-full overflow-hidden">
-        
+
         {{-- BARRA SUPERIOR FIXA --}}
         <div class="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 z-[60] shrink-0">
             <div class="flex items-center gap-3">
@@ -94,7 +128,7 @@
                     </button>
                 </div>
 
-                @if($pode($permissaoEncerrar))
+                @if($podeEncerrar)
                     <button type="button"
                             wire:click="toggleEncerradoContexto"
                             class="btn btn--secondary btn--small {{ $isEncerrado ? '!bg-amber-50 !border-amber-300 !text-amber-800 dark:!bg-amber-900/30 dark:!border-amber-700 dark:!text-amber-300' : '' }}"
@@ -104,22 +138,19 @@
                     </button>
                 @endif
 
-                @if(!$isEncerrado && $pode($permissaoConstruir))
+                @if(!$isEncerrado && $podeConstruir)
                     <button type="button" wire:click="abrirModalFases" class="btn btn--secondary btn--small">
                         <i class="ph ph-calendar-plus"></i> Fases
                     </button>
                 @endif
 
-                @if($pode($permissaoConstruir) || $pode('inscricao.inscritos.criar'))
-                    @php
-                        $urlTeste = $contextoTipo === 'ciclo' ? url('/inscricao?modo=teste&ciclo_id=' . $contextoId) : url('/f/' . $slug . '?modo=teste');
-                    @endphp
+                @if($podeTestar)
                     <a href="{{ $urlTeste }}" target="_blank" class="btn btn--secondary btn--small">
                         <i class="ph ph-flask"></i> <span class="hidden md:inline">Testar</span>
                     </a>
                 @endif
 
-                <button type="button" @click="$wire.set('drawerFormSettingsAberto', true)" class="btn btn--primary btn--small bg-gray-900 hover:bg-black border-none">
+                <button type="button" @click="drawerFormSettingsAberto = true" class="btn btn--primary btn--small bg-gray-900 hover:bg-black border-none">
                     <i class="ph ph-sliders-horizontal"></i> Aparência
                 </button>
             </div>

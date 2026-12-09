@@ -5,17 +5,24 @@ namespace App\Modules\FormBuilder\UI\Livewire;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use App\Models\Ciclo;
 use App\Models\Etapa;
 use App\Models\Curso;
 use App\Models\Formulario;
+use App\Models\FormularioFase;
 use App\Models\CampoFormulario;
 use App\Modules\Unidade\Domain\Models\Unidade;
+use App\Modules\Turno\Domain\Models\Turno;
 use App\Modules\FormBuilder\Services\FormBuilderService;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Comunicacao\Services\EmailParserService;
 use App\Traits\WithEditingLock;
 use App\Traits\ValidaAcesso;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -23,8 +30,10 @@ use Illuminate\Validation\Rule;
 class DynamicFields extends Component
 {
     use WithFileUploads;
-    use WithEditingLock;
     use ValidaAcesso;
+    use WithEditingLock {
+        WithEditingLock::pingLock as traitPingLock;
+    }
 
     public $campoId = null;
     public $etapa = 1;
@@ -63,84 +72,44 @@ class DynamicFields extends Component
     public $slug = '';
     public $bg_image_upload;
     public $link_file_upload;
+
+    #[Locked]
     public bool $isCicloCustomizado = false;
     public bool $isEncerrado = false;
+
+    #[Locked]
     public string $permissaoConstruir = '';
+
+    #[Locked]
     public string $permissaoEncerrar = '';
-
-    private function podeAcessarChave(string $chave): bool
-    {
-        $u = auth()->user();
-        return feature($chave) && ($u && ($u->hasRole('dev') || $u->can($chave)));
-    }
-
-    private function resolverPermissoesContexto(): void
-    {
-        if ($this->contextoTipo === 'ciclo') {
-            $this->permissaoConstruir = 'inscricao.ciclo.construir';
-            $this->permissaoEncerrar  = 'inscricao.ciclo.encerrar';
-            return;
-        }
-
-        $form = Formulario::findOrFail($this->contextoId);
-
-        if ($form->tipo === 'aprendizagem') {
-            $this->permissaoConstruir = 'instituicao.formbuilder.construir_form_aprendizagem';
-            $this->permissaoEncerrar  = 'instituicao.formbuilder.editar_form_aprendizagem';
-            return;
-        }
-
-        $this->permissaoConstruir = $this->podeAcessarChave('instituicao.formularios.construir')
-            ? 'instituicao.formularios.construir'
-            : 'instituicao.formbuilder.construir_form_geral';
-
-        $this->permissaoEncerrar = $this->podeAcessarChave('instituicao.formularios.bloquear')
-            ? 'instituicao.formularios.bloquear'
-            : 'instituicao.formbuilder.editar_form_geral';
-    }
-
-    public function toggleEncerradoContexto(): void
-    {
-        if (!$this->autorizarAcao($this->permissaoEncerrar, 'encerrar ou reabrir edição do formulário')) {
-            return;
-        }
-
-        $model = $this->contextoTipo === 'ciclo'
-            ? Ciclo::findOrFail($this->contextoId)
-            : Formulario::findOrFail($this->contextoId);
-
-        $this->isEncerrado = !($model->encerrado ?? false);
-        $model->update(['encerrado' => $this->isEncerrado]);
-
-        if ($this->isEncerrado) {
-            $this->cancelarEdicao();
-        }
-
-        $this->dispatch('sucesso', msg: $this->isEncerrado
-            ? 'Formulário/Ciclo marcado como Encerrado (somente visualização)!'
-            : 'Edição do Formulário/Ciclo reaberta!');
-    }
 
     public array $formSettings = [
         'bg_image'              => null,
         'bg_color'              => '#ffffff',
         'bg_opacity'            => '0.0',
         'bg_size'               => 'cover',
+        'form_bg_color'         => '',
+        'form_text_color'       => '',
         'form_width'            => 'max-w-4xl',
         'translucent_card'      => false,
         'use_vacancy_limit'     => false,
         'enable_fixed_personal' => true,
         'enable_fixed_address'  => true,
         'enable_fixed_course'   => true,
-        'fixed_fields_etapa'    => 1
+        'fixed_fields_etapa'    => 1,
     ];
 
+    #[Locked]
     public string $contextoTipo;
-    public int $contextoId;
-    public string $contextoNome = '';
-    public string $badgeContexto = '';
 
-    public $etapasDisponiveis = [];
+    #[Locked]
+    public int $contextoId;
+
+    #[Locked]
+    public string $contextoNome = '';
+
+    #[Locked]
+    public string $badgeContexto = '';
 
     public bool $modalFasesAberto = false;
     public array $fasesConfig = [];
@@ -159,15 +128,228 @@ class DynamicFields extends Component
         return app(FormBuilderService::class);
     }
 
+    private function getContextColumn(): string
+    {
+        return $this->contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
+    }
+
+    private function podeAcessarChave(string $chave): bool
+    {
+        $u = auth()->user();
+        return feature($chave) && ($u && ($u->hasRole('dev') || $u->can($chave)));
+    }
+
+    private function resolverPermissoesContexto(?string $tipoFormulario = null): void
+    {
+        if ($this->contextoTipo === 'ciclo') {
+            $this->permissaoConstruir = 'inscricao.ciclo.construir';
+            $this->permissaoEncerrar  = 'inscricao.ciclo.encerrar';
+            return;
+        }
+
+        if ($tipoFormulario === 'aprendizagem') {
+            $this->permissaoConstruir = 'instituicao.formbuilder.construir_form_aprendizagem';
+            $this->permissaoEncerrar  = 'instituicao.formbuilder.editar_form_aprendizagem';
+            return;
+        }
+
+        $this->permissaoConstruir = $this->podeAcessarChave('instituicao.formularios.construir')
+            ? 'instituicao.formularios.construir'
+            : 'instituicao.formbuilder.construir_form_geral';
+
+        $this->permissaoEncerrar = $this->podeAcessarChave('instituicao.formularios.bloquear')
+            ? 'instituicao.formularios.bloquear'
+            : 'instituicao.formbuilder.editar_form_geral';
+    }
+
+    private function limparCachesContexto(bool $limparEtapas = false): void
+    {
+        unset(
+            $this->camposCadastrados,
+            $this->limiteOrdem,
+            $this->camposDisponiveisParaCondicao
+        );
+
+        if ($limparEtapas) {
+            unset($this->etapasDisponiveis);
+        }
+
+        if ($this->contextoTipo === 'ciclo') {
+            Cache::forget("reg_details_campos_ciclo_{$this->contextoId}");
+            Cache::forget("regras_campos_ciclo_{$this->contextoId}");
+            Cache::forget("ciclo_campos_count_{$this->contextoId}");
+            Cache::forget("report_dashboard_campos_ciclo_{$this->contextoId}");
+            Cache::forget("report_dashboard_campos_graficos_{$this->contextoId}");
+            Cache::forget("report_dashboard_campos_export_{$this->contextoId}");
+            if ($limparEtapas) {
+                Cache::forget("report_dashboard_etapas_{$this->contextoId}");
+            }
+        }
+    }
+
+    /**
+     * Evita re-renderizar o construtor inteiro a cada poll quando o estado do lock não mudou.
+     */
+    public function pingLock(): void
+    {
+        $estadoAntes = [
+            $this->isLockedByOther,
+            $this->lockOwnerName,
+            $this->transferRejected,
+            $this->hasTransferRequest,
+            $this->requesterName,
+        ];
+
+        $this->traitPingLock();
+
+        $estadoDepois = [
+            $this->isLockedByOther,
+            $this->lockOwnerName,
+            $this->transferRejected,
+            $this->hasTransferRequest,
+            $this->requesterName,
+        ];
+
+        if (!$this->isLockedByOther && $estadoAntes === $estadoDepois) {
+            $this->skipRender();
+        }
+    }
+
+    #[Computed]
+    public function camposCadastrados(): Collection
+    {
+        return CampoFormulario::where($this->getContextColumn(), $this->contextoId)
+            ->where('tipo', '!=', 'config')
+            ->orderBy('etapa')
+            ->orderBy('ordem')
+            ->orderBy('id')
+            ->get([
+                'id',
+                'ciclo_id',
+                'formulario_id',
+                'etapa',
+                'ordem',
+                'label',
+                'name',
+                'tipo',
+                'largura',
+                'subtipo',
+                'obrigatorio',
+                'depende_de',
+                'configuracoes',
+            ]);
+    }
+
+    #[Computed]
+    public function etapasDisponiveis(): Collection
+    {
+        return Etapa::where($this->getContextColumn(), $this->contextoId)
+            ->orderBy('numero', 'asc')
+            ->get(['id', 'ciclo_id', 'formulario_id', 'numero', 'nome']);
+    }
+
     #[Computed]
     public function fontesOpcoesTabela(): array
     {
         return FormBuilderService::getFontesOpcoesTabela();
     }
 
-    private function getContextColumn(): string
+    #[Computed]
+    public function comboCatalogos(): array
     {
-        return $this->contextoTipo === 'ciclo' ? 'ciclo_id' : 'formulario_id';
+        if (!$this->modalConfigComboAberto) {
+            return [
+                'unidades'         => [],
+                'cursosPorUnidade' => [],
+                'turnosPorUC'      => [],
+                'unidadesModels'   => collect(),
+                'cursosModels'     => collect(),
+            ];
+        }
+
+        return Cache::remember('fb_combo_catalogos_v1', 300, function () {
+            $unidades = Unidade::whereIn('status', ['Ativa', '1', true])
+                ->orderBy('nome')
+                ->get(['id', 'nome']);
+
+            $cursos = Curso::with(['unidades:id', 'turnosVinculados:id,nome'])
+                ->whereIn('status', ['Ativo', '1', true])
+                ->orderBy('nome')
+                ->get(['id', 'nome']);
+
+            $turnosAtivosMap = Turno::where('status', true)
+                ->orderBy('horario_inicio')
+                ->orderBy('nome')
+                ->get(['id', 'nome'])
+                ->keyBy('id');
+
+            $cursosPorUnidade = [];
+            foreach ($cursos as $c) {
+                foreach ($c->unidades as $uRel) {
+                    $cursosPorUnidade[(string) $uRel->id][] = [
+                        'id'   => (string) $c->id,
+                        'nome' => $c->nome,
+                    ];
+                }
+            }
+
+            $turnosPorUC = [];
+            if (Schema::hasTable('unidade_curso_turno')) {
+                foreach (DB::table('unidade_curso_turno')->get(['unidade_id', 'curso_id', 'turno_id']) as $row) {
+                    if ($turnosAtivosMap->has($row->turno_id)) {
+                        $t = $turnosAtivosMap->get($row->turno_id);
+                        $turnosPorUC["{$row->unidade_id}-{$row->curso_id}"][$t->id] = [
+                            'id'   => (string) $t->id,
+                            'nome' => $t->nome,
+                        ];
+                    }
+                }
+            }
+
+            foreach ($cursos as $c) {
+                $fallback = $c->turnosVinculados
+                    ->map(fn($t) => ['id' => (string) $t->id, 'nome' => $t->nome])
+                    ->values()
+                    ->all();
+
+                foreach ($c->unidades as $uRel) {
+                    $chave = "{$uRel->id}-{$c->id}";
+                    $turnosPorUC[$chave] = empty($turnosPorUC[$chave])
+                        ? $fallback
+                        : array_values($turnosPorUC[$chave]);
+                }
+            }
+
+            return [
+                'unidades'         => $unidades->map(fn($u) => ['id' => (string) $u->id, 'nome' => $u->nome])->values()->all(),
+                'cursosPorUnidade' => $cursosPorUnidade,
+                'turnosPorUC'      => $turnosPorUC,
+                'unidadesModels'   => $unidades,
+                'cursosModels'     => $cursos,
+            ];
+        });
+    }
+
+    public function toggleEncerradoContexto(): void
+    {
+        if (!$this->autorizarAcao($this->permissaoEncerrar, 'encerrar ou reabrir edição do formulário')) {
+            return;
+        }
+
+        $model = $this->contextoTipo === 'ciclo'
+            ? Ciclo::select(['id', 'encerrado'])->findOrFail($this->contextoId)
+            : Formulario::select(['id', 'encerrado'])->findOrFail($this->contextoId);
+
+        $this->isEncerrado = !($model->encerrado ?? false);
+        $model->update(['encerrado' => $this->isEncerrado]);
+
+        if ($this->isEncerrado) {
+            $this->cancelarEdicao();
+        }
+
+        $this->dispatch('sucesso', msg: $this->isEncerrado
+            ? 'Formulário/Ciclo marcado como Encerrado (somente visualização)!'
+            : 'Edição do Formulário/Ciclo reaberta!');
     }
 
     public function moverCamposFixosParaEtapa($novaEtapa): void
@@ -176,51 +358,55 @@ class DynamicFields extends Component
             return;
         }
 
-        if ($this->isLockedByOther || $this->contextoTipo !== 'ciclo') return;
+        if ($this->isLockedByOther || $this->isEncerrado || $this->contextoTipo !== 'ciclo') {
+            return;
+        }
 
-     $destino = max(1, (int) $novaEtapa);
-     $this->formSettings['fixed_fields_etapa'] = $destino;
+        $destino = max(1, (int) $novaEtapa);
+        $this->formSettings['fixed_fields_etapa'] = $destino;
 
-     CampoFormulario::updateOrCreate(
-         [$this->getContextColumn() => $this->contextoId, 'name' => '_form_config'],
-         [
-             'ciclo_id'      => $this->contextoTipo === 'ciclo' ? $this->contextoId : null,
-             'formulario_id' => $this->contextoTipo === 'formulario' ? $this->contextoId : null,
-             'etapa'         => 0,
-             'ordem'         => 0,
-             'label'         => 'Configurações Globais',
-             'tipo'          => 'config',
-             'largura'       => 12,
-             'configuracoes' => $this->formSettings,
-         ]
-     );
+        CampoFormulario::updateOrCreate(
+            [$this->getContextColumn() => $this->contextoId, 'name' => '_form_config'],
+            [
+                'ciclo_id'      => $this->contextoId,
+                'formulario_id' => null,
+                'etapa'         => 0,
+                'ordem'         => 0,
+                'label'         => 'Configurações Globais',
+                'tipo'          => 'config',
+                'largura'       => 12,
+                'configuracoes' => $this->formSettings,
+            ]
+        );
 
-     $this->etapa = $destino;
-     $this->dispatch('sucesso', msg: "Bloco de Campos Fixos movido para a Página #{$destino}!");
- }
+        $this->etapa = $destino;
+        $this->atualizarProximaOrdem();
+        $this->dispatch('sucesso', msg: "Bloco de Campos Fixos movido para a Página #{$destino}!");
+    }
 
     public function mount($tipo, $id): void
     {
-        $this->contextoTipo     = $tipo;
-        $this->contextoId       = (int) $id;
+        $this->contextoTipo = (string) $tipo;
+        $this->contextoId   = (int) $id;
 
-        $this->resolverPermissoesContexto();
+        $ctx = $this->service()->resolverContextoInicial($this->contextoTipo, $this->contextoId);
+
+        $this->resolverPermissoesContexto($ctx['tipoFormulario'] ?? null);
         $this->autorizarTela($this->permissaoConstruir, 'construtor de formulários');
 
-        $this->resourceLockType = $tipo;
+        $this->resourceLockType = $this->contextoTipo;
         $this->resourceLockId   = $this->contextoId;
         $this->checkAndAcquireLock();
 
-        $ctx = $this->service()->resolverContextoInicial($tipo, $this->contextoId);
         $this->contextoNome       = $ctx['nome'];
         $this->isCicloCustomizado = $ctx['isCicloCustomizado'];
         $this->badgeContexto      = $ctx['badge'];
         $this->slug               = $ctx['slug'];
         $this->isEncerrado        = (bool) ($ctx['encerrado'] ?? false);
 
-        $this->carregarEtapas();
-        if ($this->etapasDisponiveis->count() > 0) {
-            $this->etapa = $this->etapasDisponiveis->first()->numero;
+        $etapas = $this->service()->sincronizarEtapas($this->getContextColumn(), $this->contextoId);
+        if ($etapas->isNotEmpty()) {
+            $this->etapa = (int) $etapas->first()->numero;
         }
 
         $this->loadFormSettings();
@@ -243,7 +429,7 @@ class DynamicFields extends Component
 
         if (count($this->camposSelecionados) > 1) {
             $this->painelCampoAtivo = false;
-            $this->campoId = null;
+            $this->campoId          = null;
         } elseif (count($this->camposSelecionados) === 1) {
             $unicoId = (int) $this->camposSelecionados[0];
             if ($this->campoId !== $unicoId) {
@@ -271,12 +457,12 @@ class DynamicFields extends Component
     public function selecionarTodosDaEtapa(?int $numEtapa = null): void
     {
         $alvoEtapa = $numEtapa ?: (int) $this->etapa;
-        $idsEtapa  = CampoFormulario::where($this->getContextColumn(), $this->contextoId)
+        $idsEtapa  = $this->camposCadastrados
             ->where('etapa', $alvoEtapa)
-            ->where('tipo', '!=', 'config')
             ->pluck('id')
             ->map(fn($id) => (string) $id)
-            ->toArray();
+            ->values()
+            ->all();
 
         $todosJa = !empty($idsEtapa) && empty(array_diff($idsEtapa, $this->camposSelecionados));
         $this->camposSelecionados = $todosJa
@@ -285,7 +471,7 @@ class DynamicFields extends Component
 
         if (count($this->camposSelecionados) > 1) {
             $this->painelCampoAtivo = false;
-            $this->campoId = null;
+            $this->campoId          = null;
         }
     }
 
@@ -298,7 +484,8 @@ class DynamicFields extends Component
     public function moverCamposSelecionadosParaEtapa(): void
     {
         if (!$this->autorizarAcao($this->permissaoConstruir, 'mover campos entre páginas')) return;
-        if ($this->isLockedByOther) return;
+        if ($this->isLockedByOther || $this->isEncerrado) return;
+
         $destino = (int) $this->etapaDestinoLote;
         if ($destino < 1 || empty($this->camposSelecionados)) {
             $this->dispatch('erro', msg: 'Selecione uma página de destino e pelo menos um campo.');
@@ -309,6 +496,7 @@ class DynamicFields extends Component
         if ($qtd > 0) {
             $this->etapa = $destino;
             $this->limparSelecaoCampos();
+            $this->limparCachesContexto();
             $this->atualizarProximaOrdem();
             $this->dispatch('sucesso', msg: "{$qtd} campo(s) movido(s) para a Página #{$destino}!");
         }
@@ -317,8 +505,10 @@ class DynamicFields extends Component
     public function moverSelecionadosNaMesmaEtapa(string $posicao = 'topo'): void
     {
         if (!$this->autorizarAcao($this->permissaoConstruir, 'reordenar campos')) return;
-        if ($this->isLockedByOther || empty($this->camposSelecionados)) return;
+        if ($this->isLockedByOther || $this->isEncerrado || empty($this->camposSelecionados)) return;
+
         $this->service()->moverSelecionadosNaMesmaEtapa($this->getContextColumn(), $this->contextoId, $this->camposSelecionados, $posicao);
+        $this->limparCachesContexto();
         $this->atualizarProximaOrdem();
         $this->dispatch('sucesso', msg: 'Posição dos campos selecionados atualizada!');
     }
@@ -326,12 +516,14 @@ class DynamicFields extends Component
     public function excluirCamposSelecionados(): void
     {
         if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir campos em lote')) return;
-        if ($this->isLockedByOther || empty($this->camposSelecionados)) return;
-        $qtd = count($this->camposSelecionados);
+        if ($this->isLockedByOther || $this->isEncerrado || empty($this->camposSelecionados)) return;
+
+        $qtd            = count($this->camposSelecionados);
         $estavaEmEdicao = $this->campoId && in_array((string) $this->campoId, $this->camposSelecionados, true);
 
         $this->service()->excluirCamposEmLote($this->getContextColumn(), $this->contextoId, $this->camposSelecionados);
         $this->limparSelecaoCampos();
+        $this->limparCachesContexto();
 
         $estavaEmEdicao ? $this->cancelarEdicao() : $this->atualizarProximaOrdem();
         $this->dispatch('sucesso', msg: "{$qtd} bloco(s) excluído(s) com sucesso!");
@@ -343,32 +535,42 @@ class DynamicFields extends Component
 
     public function carregarEtapas(): void
     {
-        $this->etapasDisponiveis = $this->service()->sincronizarEtapas($this->getContextColumn(), $this->contextoId);
+        $this->service()->sincronizarEtapas($this->getContextColumn(), $this->contextoId);
+        unset($this->etapasDisponiveis);
     }
 
     public function adicionarEtapa(): void
     {
         if (!$this->autorizarAcao($this->permissaoConstruir, 'adicionar página ao formulário')) return;
+        if ($this->isLockedByOther || $this->isEncerrado) return;
 
-        $proxNumero = $this->etapasDisponiveis->max('numero') + 1;
-        Etapa::create([$this->getContextColumn() => $this->contextoId, 'numero' => $proxNumero, 'nome' => $proxNumero . 'º Fase']);
-        $this->carregarEtapas();
+        $proxNumero = ((int) $this->etapasDisponiveis->max('numero')) + 1;
+        Etapa::create([
+            $this->getContextColumn() => $this->contextoId,
+            'numero'                  => $proxNumero,
+            'nome'                    => $proxNumero . 'º Fase',
+        ]);
+
+        $this->limparCachesContexto(limparEtapas: true);
         $this->dispatch('sucesso', msg: 'Nova página adicionada!');
     }
 
     public function atualizarNomeEtapa($id, $novoNome): void
     {
         if (!$this->autorizarAcao($this->permissaoConstruir, 'renomear página do formulário')) return;
+        if ($this->isLockedByOther || $this->isEncerrado) return;
 
-        if (!empty(trim($novoNome))) {
-            Etapa::where('id', $id)->update(['nome' => trim($novoNome)]);
-            $this->carregarEtapas();
+        $nomeLimpo = trim((string) $novoNome);
+        if ($nomeLimpo !== '') {
+            Etapa::where('id', $id)->update(['nome' => $nomeLimpo]);
+            $this->limparCachesContexto(limparEtapas: true);
         }
     }
 
     public function excluirEtapa($id): void
     {
         if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir página do formulário')) return;
+        if ($this->isLockedByOther || $this->isEncerrado) return;
 
         $etapa = Etapa::find($id);
         if (!$etapa) return;
@@ -380,13 +582,13 @@ class DynamicFields extends Component
             $this->dispatch('erro', msg: 'A 1º Fase é obrigatória e não pode ser excluída.');
             return;
         }
-        if (CampoFormulario::where($col, $this->contextoId)->where('etapa', $num)->where('tipo', '!=', 'config')->exists()) {
+        if ($this->camposCadastrados->where('etapa', $num)->isNotEmpty()) {
             $this->dispatch('erro', msg: 'Esta página possui campos. Mova-os ou exclua-os primeiro.');
             return;
         }
 
         $this->service()->excluirEtapaERenumerar($etapa, $col, $this->contextoId, $num);
-        $this->carregarEtapas();
+        $this->limparCachesContexto(limparEtapas: true);
 
         if ((int) $this->etapa >= $num) {
             $this->etapa = max(1, (int) $this->etapa - 1);
@@ -429,10 +631,11 @@ class DynamicFields extends Component
         $tplId = $this->fasesConfig[$index]['email_template_id'] ?? '';
 
         if (!empty($tplId)) {
-            $tpl = EmailTemplate::find($tplId);
-            if ($tpl && !$this->templateCompativelComCanalFase($tpl->canal ?? 'email', $novoCanal)) {
+            $tpl = collect($this->templatesDeEmail)->firstWhere('id', (string) $tplId);
+            $canalTpl = is_array($tpl) ? ($tpl['canal'] ?? 'email') : (EmailTemplate::where('id', $tplId)->value('canal') ?? 'email');
+            if (!$this->templateCompativelComCanalFase($canalTpl, $novoCanal)) {
                 $this->fasesConfig[$index]['email_template_id'] = '';
-                $this->fasesConfig[$index]['variaveis_map'] = [];
+                $this->fasesConfig[$index]['variaveis_map']     = [];
             }
         }
     }
@@ -455,7 +658,7 @@ class DynamicFields extends Component
             return;
         }
 
-        $tpl = EmailTemplate::find($templateId);
+        $tpl = EmailTemplate::select(['id', 'corpo', 'configuracoes_suri'])->find($templateId);
         if (!$tpl) {
             return;
         }
@@ -476,6 +679,7 @@ class DynamicFields extends Component
         $this->fasesConfig[$index]['variaveis_map'] = $mapaFinal;
     }
 
+    #[Renderless]
     public function abrirQuickViewTemplateFase(int $index): void
     {
         $tplId = $this->fasesConfig[$index]['email_template_id'] ?? null;
@@ -483,12 +687,12 @@ class DynamicFields extends Component
             return;
         }
 
-        $tpl = EmailTemplate::find($tplId);
+        $tpl = EmailTemplate::select(['id', 'nome', 'assunto', 'canal', 'suri_template_id', 'corpo'])->find($tplId);
         if (!$tpl) {
             return;
         }
 
-        $canal = strtoupper($tpl->canal ?? 'email');
+        $canal    = strtoupper($tpl->canal ?? 'email');
         $suriInfo = $tpl->suri_template_id ? "<span class='font-mono text-xs text-emerald-600'>Suri ID: {$tpl->suri_template_id}</span>" : '';
 
         $this->dispatch('load-quick-view', [
@@ -519,7 +723,7 @@ class DynamicFields extends Component
         }
 
         $this->resetErrorBag();
-        $this->modalFasesAberto   = true;
+        $this->modalFasesAberto = true;
     }
 
     public function adicionarFase(): void
@@ -539,7 +743,9 @@ class DynamicFields extends Component
     public function removerFase($index): void
     {
         $faseId = $this->fasesConfig[$index]['id'] ?? null;
-        if ($faseId) \App\Models\FormularioFase::where('id', $faseId)->delete();
+        if ($faseId) {
+            FormularioFase::where('id', $faseId)->delete();
+        }
         unset($this->fasesConfig[$index]);
         $this->fasesConfig = array_values($this->fasesConfig);
     }
@@ -562,13 +768,20 @@ class DynamicFields extends Component
                 'fasesConfig.*.paginas.min'             => 'Selecione pelo menos uma página.',
             ]);
 
+            $tplIds = array_values(array_unique(array_filter(array_column($this->fasesConfig, 'email_template_id'))));
+            $tplMap = !empty($tplIds)
+                ? EmailTemplate::whereIn('id', $tplIds)->get()->keyBy('id')
+                : collect();
+
+            $temCfgSuri = Cache::remember('schema_email_tpl_has_cfg_suri', 3600, fn() => Schema::hasColumn('email_templates', 'configuracoes_suri'));
+
             foreach ($this->fasesConfig as $idx => $fase) {
                 if (empty($fase['email_template_id'])) {
                     continue;
                 }
 
                 $canalDisparo = $fase['canal_disparo'] ?? 'email';
-                $template = EmailTemplate::find($fase['email_template_id']);
+                $template     = $tplMap->get((int) $fase['email_template_id']);
 
                 if (!$template || !($template->status ?? true)) {
                     $this->addError("fasesConfig.{$idx}.email_template_id", 'O template selecionado está desativado e não pode ser utilizado.');
@@ -578,7 +791,7 @@ class DynamicFields extends Component
                 if (!$this->templateCompativelComCanalFase($template->canal ?? 'email', $canalDisparo)) {
                     $this->addError(
                         "fasesConfig.{$idx}.email_template_id",
-                        "O template '{$template->nome}' é do tipo [" . strtoupper($template->canal ?? 'email') . "] e não é compatível com [" . strtoupper($canalDisparo) . "]."
+                        "O template '{$template->nome}' é do tipo [" . strtoupper($template->canal ?? 'email') . '] e não é compatível com [' . strtoupper($canalDisparo) . '].'
                     );
                     return;
                 }
@@ -591,7 +804,7 @@ class DynamicFields extends Component
                     return;
                 }
 
-                if (!empty($fase['variaveis_map']) && Schema::hasColumn('email_templates', 'configuracoes_suri')) {
+                if (!empty($fase['variaveis_map']) && $temCfgSuri) {
                     $cfgSuri = is_array($template->configuracoes_suri)
                         ? $template->configuracoes_suri
                         : (json_decode($template->configuracoes_suri ?? '{}', true) ?: []);
@@ -649,10 +862,14 @@ class DynamicFields extends Component
 
     public function loadFormSettings(): void
     {
-        $cfg = CampoFormulario::where($this->getContextColumn(), $this->contextoId)->where('name', '_form_config')->first();
+        $cfg = CampoFormulario::select(['id', 'configuracoes'])
+            ->where($this->getContextColumn(), $this->contextoId)
+            ->where('name', '_form_config')
+            ->first();
+
         if ($cfg && $cfg->configuracoes) {
-            $saved = is_string($cfg->configuracoes) ? json_decode($cfg->configuracoes, true) : $cfg->configuracoes;
-            $this->formSettings = array_merge($this->formSettings, $saved ?? []);
+            $saved              = is_string($cfg->configuracoes) ? json_decode($cfg->configuracoes, true) : $cfg->configuracoes;
+            $this->formSettings = array_merge($this->formSettings, is_array($saved) ? $saved : []);
         }
     }
 
@@ -661,7 +878,7 @@ class DynamicFields extends Component
         if (!$this->autorizarAcao($this->permissaoConstruir, 'salvar aparência do formulário')) return;
 
         $tabelaFoco = $this->contextoTipo === 'ciclo' ? 'ciclos' : 'formularios';
-        $this->slug = Str::slug($this->slug);
+        $this->slug = Str::slug((string) $this->slug);
 
         $this->validate([
             'bg_image_upload' => 'nullable|mimes:jpg,jpeg,png,webp|max:10240',
@@ -670,24 +887,28 @@ class DynamicFields extends Component
 
         if ($this->bg_image_upload) {
             $this->formSettings['bg_image'] = 'storage/' . $this->bg_image_upload->store('formularios/bg', 'public');
-            $this->bg_image_upload = null;
+            $this->bg_image_upload          = null;
         }
 
-        ($this->contextoTipo === 'ciclo' ? Ciclo::query() : Formulario::query())->where('id', $this->contextoId)->update(['slug' => $this->slug]);
+        DB::transaction(function () {
+            ($this->contextoTipo === 'ciclo' ? Ciclo::query() : Formulario::query())
+                ->where('id', $this->contextoId)
+                ->update(['slug' => $this->slug]);
 
-        CampoFormulario::updateOrCreate(
-            [$this->getContextColumn() => $this->contextoId, 'name' => '_form_config'],
-            [
-                'ciclo_id'      => $this->contextoTipo === 'ciclo' ? $this->contextoId : null,
-                'formulario_id' => $this->contextoTipo === 'formulario' ? $this->contextoId : null,
-                'etapa'         => 0,
-                'ordem'         => 0,
-                'label'         => 'Configurações Globais',
-                'tipo'          => 'config',
-                'largura'       => 12,
-                'configuracoes' => $this->formSettings,
-            ]
-        );
+            CampoFormulario::updateOrCreate(
+                [$this->getContextColumn() => $this->contextoId, 'name' => '_form_config'],
+                [
+                    'ciclo_id'      => $this->contextoTipo === 'ciclo' ? $this->contextoId : null,
+                    'formulario_id' => $this->contextoTipo === 'formulario' ? $this->contextoId : null,
+                    'etapa'         => 0,
+                    'ordem'         => 0,
+                    'label'         => 'Configurações Globais',
+                    'tipo'          => 'config',
+                    'largura'       => 12,
+                    'configuracoes' => $this->formSettings,
+                ]
+            );
+        });
 
         $this->drawerFormSettingsAberto = false;
         $this->dispatch('sucesso', msg: 'Tema e aparência aplicados com sucesso!');
@@ -709,10 +930,12 @@ class DynamicFields extends Component
         $this->painelCampoAtivo   = true;
         $this->tipo               = $tipo;
         $this->subtipo            = ($tipo === 'file' && $subtipo === 'text') ? 'file' : $subtipo;
-        if (!$this->campoId) $this->regex_mascara = '';
+        if (!$this->campoId) {
+            $this->regex_mascara = '';
+        }
         $this->inicializarDefaultsDicas();
 
-        if (in_array($tipo, ['html', 'divider', 'media', 'social', 'spacer', 'link']) && !$this->campoId) {
+        if (in_array($tipo, ['html', 'divider', 'media', 'social', 'spacer', 'link'], true) && !$this->campoId) {
             $this->name = 'ui_' . time() . '_' . rand(10, 99);
         }
 
@@ -735,7 +958,9 @@ class DynamicFields extends Component
                     $this->largura = $p['w'];
                 }
             }
-            if ($subtipo === 'cpf') $this->configuracoes['validar_cpf'] = $this->configuracoes['validar_cpf'] ?? true;
+            if ($subtipo === 'cpf') {
+                $this->configuracoes['validar_cpf'] = $this->configuracoes['validar_cpf'] ?? true;
+            }
             if ($subtipo === 'cep') {
                 $this->configuracoes['viacep']                = $this->configuracoes['viacep'] ?? true;
                 $this->configuracoes['criar_campos_endereco'] = $this->configuracoes['criar_campos_endereco'] ?? true;
@@ -753,7 +978,7 @@ class DynamicFields extends Component
                 $this->name  = Str::slug($this->label, '_') . '_' . rand(10, 99);
             }
         } elseif ($tipo === 'link') {
-            $this->subtipo = 'link';
+            $this->subtipo                           = 'link';
             $this->configuracoes['tipo_destino']      = $this->configuracoes['tipo_destino'] ?? 'externo';
             $this->configuracoes['permitir_download'] = $this->configuracoes['permitir_download'] ?? true;
             $this->configuracoes['abrir_preview']     = $this->configuracoes['abrir_preview'] ?? true;
@@ -779,7 +1004,9 @@ class DynamicFields extends Component
         if ($this->tipo !== 'signature') return;
         $this->subtipo = $valor;
         $this->label   = $valor === 'responsavel' ? 'Assinatura do responsável' : 'Sua assinatura';
-        if (!$this->campoId) $this->name = Str::slug($this->label, '_') . '_' . rand(10, 99);
+        if (!$this->campoId) {
+            $this->name = Str::slug($this->label, '_') . '_' . rand(10, 99);
+        }
     }
 
     public function updatedConfiguracoesTipoArquivo($valor): void
@@ -796,8 +1023,8 @@ class DynamicFields extends Component
     public function updatedLabel($valor): void
     {
         $limpo = trim(html_entity_decode(strip_tags((string) $valor), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        if (!$this->campoId && !in_array($this->tipo, ['html', 'divider', 'media', 'social', 'spacer', 'link'])) {
-            $slug = Str::slug($limpo, '_');
+        if (!$this->campoId && !in_array($this->tipo, ['html', 'divider', 'media', 'social', 'spacer', 'link'], true)) {
+            $slug       = Str::slug($limpo, '_');
             $this->name = !empty($slug) ? substr($slug, 0, 50) : 'campo_' . time();
         }
     }
@@ -805,18 +1032,29 @@ class DynamicFields extends Component
     #[Computed]
     public function limiteOrdem(): int
     {
-        if (empty($this->etapa)) return 1;
-        $count = CampoFormulario::where($this->getContextColumn(), $this->contextoId)->where('etapa', $this->etapa)->where('tipo', '!=', 'config')->count();
-        if ($this->campoId) {
-            $atual = CampoFormulario::find($this->campoId);
-            if ($atual && $atual->etapa == $this->etapa) return max(1, $count);
+        if (empty($this->etapa)) {
+            return 1;
         }
+
+        $etapaInt = (int) $this->etapa;
+        $count    = $this->camposCadastrados->where('etapa', $etapaInt)->count();
+
+        if ($this->campoId) {
+            $atual = $this->camposCadastrados->firstWhere('id', (int) $this->campoId);
+            if ($atual && (int) $atual->etapa === $etapaInt) {
+                return max(1, $count);
+            }
+        }
+
         return $count + 1;
     }
 
     public function atualizarProximaOrdem(): void
     {
-        if (!empty($this->etapa)) $this->ordem = $this->limiteOrdem();
+        if (!empty($this->etapa)) {
+            unset($this->limiteOrdem);
+            $this->ordem = $this->limiteOrdem;
+        }
     }
 
     public function updatedEtapa(): void
@@ -837,7 +1075,12 @@ class DynamicFields extends Component
     #[Computed]
     public function camposDisponiveisParaCondicao(): array
     {
-        return $this->service()->getCamposDisponiveisParaCondicao($this->contextoTipo, $this->contextoId, $this->campoId ? (int) $this->campoId : null);
+        return $this->service()->getCamposDisponiveisParaCondicao(
+            $this->contextoTipo,
+            $this->contextoId,
+            $this->campoId ? (int) $this->campoId : null,
+            $this->camposCadastrados
+        );
     }
 
     #[Computed]
@@ -863,11 +1106,15 @@ class DynamicFields extends Component
         } elseif ($modo === 'avancado') {
             if (empty($this->gruposCondicionais)) {
                 $this->gruposCondicionais = [[
-                    'id' => 'grp_' . uniqid(), 'conector' => 'AND',
-                    'regras' => [[
-                        'id' => 'rule_' . uniqid(), 'conector' => 'AND',
-                        'campo' => $this->depende_de ?: '', 'operador' => $this->depende_operador ?: '=',
-                        'valor' => $this->depende_valor ?: '', 'valor_max' => $this->depende_valor_max ?: '',
+                    'id'       => 'grp_' . uniqid(),
+                    'conector' => 'AND',
+                    'regras'   => [[
+                        'id'        => 'rule_' . uniqid(),
+                        'conector'  => 'AND',
+                        'campo'     => $this->depende_de ?: '',
+                        'operador'  => $this->depende_operador ?: '=',
+                        'valor'     => $this->depende_valor ?: '',
+                        'valor_max' => $this->depende_valor_max ?: '',
                     ]],
                 ]];
             }
@@ -878,15 +1125,25 @@ class DynamicFields extends Component
     public function abrirModalCondicoesAvancadas(): void
     {
         $this->modoCondicional = 'avancado';
-        if (empty($this->gruposCondicionais)) $this->adicionarGrupoCondicional();
+        if (empty($this->gruposCondicionais)) {
+            $this->adicionarGrupoCondicional();
+        }
         $this->modalCondicoesAvancadasAberto = true;
     }
 
     public function adicionarGrupoCondicional(string $conector = 'AND'): void
     {
         $this->gruposCondicionais[] = [
-            'id' => 'grp_' . uniqid(), 'conector' => in_array($conector, ['AND', 'OR'], true) ? $conector : 'AND',
-            'regras' => [['id' => 'rule_' . uniqid(), 'conector' => 'AND', 'campo' => '', 'operador' => '=', 'valor' => '', 'valor_max' => '']],
+            'id'       => 'grp_' . uniqid(),
+            'conector' => in_array($conector, ['AND', 'OR'], true) ? $conector : 'AND',
+            'regras'   => [[
+                'id'        => 'rule_' . uniqid(),
+                'conector'  => 'AND',
+                'campo'     => '',
+                'operador'  => '=',
+                'valor'     => '',
+                'valor_max' => '',
+            ]],
         ];
     }
 
@@ -894,15 +1151,21 @@ class DynamicFields extends Component
     {
         unset($this->gruposCondicionais[$gIndex]);
         $this->gruposCondicionais = array_values($this->gruposCondicionais);
-        if (empty($this->gruposCondicionais)) $this->adicionarGrupoCondicional();
+        if (empty($this->gruposCondicionais)) {
+            $this->adicionarGrupoCondicional();
+        }
     }
 
     public function adicionarRegraNoGrupo(int $gIndex, string $conector = 'AND'): void
     {
         if (!isset($this->gruposCondicionais[$gIndex])) return;
         $this->gruposCondicionais[$gIndex]['regras'][] = [
-            'id' => 'rule_' . uniqid(), 'conector' => in_array($conector, ['AND', 'OR'], true) ? $conector : 'AND',
-            'campo' => '', 'operador' => '=', 'valor' => '', 'valor_max' => '',
+            'id'        => 'rule_' . uniqid(),
+            'conector'  => in_array($conector, ['AND', 'OR'], true) ? $conector : 'AND',
+            'campo'     => '',
+            'operador'  => '=',
+            'valor'     => '',
+            'valor_max' => '',
         ];
     }
 
@@ -911,7 +1174,9 @@ class DynamicFields extends Component
         if (!isset($this->gruposCondicionais[$gIndex]['regras'][$rIndex])) return;
         unset($this->gruposCondicionais[$gIndex]['regras'][$rIndex]);
         $this->gruposCondicionais[$gIndex]['regras'] = array_values($this->gruposCondicionais[$gIndex]['regras']);
-        if (empty($this->gruposCondicionais[$gIndex]['regras'])) $this->removerGrupoCondicional($gIndex);
+        if (empty($this->gruposCondicionais[$gIndex]['regras'])) {
+            $this->removerGrupoCondicional($gIndex);
+        }
     }
 
     public function confirmarCondicoesAvancadas(): void
@@ -924,7 +1189,7 @@ class DynamicFields extends Component
                 }
             }
         }
-        $this->modoCondicional = 'avancado';
+        $this->modoCondicional               = 'avancado';
         $this->modalCondicoesAvancadasAberto = false;
         $this->dispatch('sucesso', msg: 'Condições aplicadas ao input! Clique em Guardar/Atualizar Bloco para persistir.');
     }
@@ -935,7 +1200,7 @@ class DynamicFields extends Component
 
     public function editar($id): void
     {
-        $campo = CampoFormulario::findOrFail($id);
+        $campo                    = CampoFormulario::findOrFail($id);
         $this->camposSelecionados = [(string) $campo->id];
         $this->painelCampoAtivo   = true;
         $this->campoId            = $campo->id;
@@ -955,15 +1220,15 @@ class DynamicFields extends Component
         $this->depende_operador   = $campo->depende_operador ?: '=';
         $this->depende_valor      = $campo->depende_valor;
 
-        $opcoesDecod = is_string($campo->opcoes) ? json_decode($campo->opcoes, true) : $campo->opcoes;
+        $opcoesDecod   = is_string($campo->opcoes) ? json_decode($campo->opcoes, true) : $campo->opcoes;
         $origemBdSalva = is_array($opcoesDecod) ? ($opcoesDecod['origem_bd'] ?? null) : null;
 
         $this->opcoes = is_array($opcoesDecod)
             ? ($origemBdSalva ? '' : implode("\n", $opcoesDecod))
             : ($campo->opcoes ?? '');
 
-        $config = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
-        $this->configuracoes = $config ?: [];
+        $config              = is_string($campo->configuracoes) ? json_decode($campo->configuracoes, true) : ($campo->configuracoes ?? []);
+        $this->configuracoes = is_array($config) ? $config : [];
 
         if (in_array($campo->tipo, ['select', 'radio', 'check'], true)) {
             $this->configuracoes['usar_fonte_tabela'] = (bool) ($this->configuracoes['usar_fonte_tabela'] ?? !empty($origemBdSalva));
@@ -991,8 +1256,11 @@ class DynamicFields extends Component
             $this->matriz_linhas  = implode("\n", $this->configuracoes['linhas'] ?? []);
             $this->matriz_colunas = implode(', ', $this->configuracoes['colunas'] ?? []);
         }
-        if ($campo->tipo === 'link') $this->link_file_upload = null;
+        if ($campo->tipo === 'link') {
+            $this->link_file_upload = null;
+        }
 
+        unset($this->limiteOrdem, $this->camposDisponiveisParaCondicao);
         $this->dispatch('sincronizar-quill-builder');
     }
 
@@ -1022,22 +1290,29 @@ class DynamicFields extends Component
             return;
         }
 
-        $srv = $this->service();
+        $srv         = $this->service();
         $this->label = $srv->limparHtmlQuill($this->label);
+
+        // Garante geração do ID no banco caso o usuário não tenha preenchido manualmente
+        if (empty(trim((string) $this->name))) {
+            $limpo      = trim(html_entity_decode(strip_tags((string) $this->label), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $slugGerado = Str::slug($limpo, '_');
+            $this->name = !empty($slugGerado) ? substr($slugGerado, 0, 50) : 'campo_' . time();
+        }
 
         $this->validate([
             'etapa'   => 'required',
-            'ordem'   => 'required|integer|min:1|max:' . $this->limiteOrdem(),
+            'ordem'   => 'required|integer|min:1|max:' . $this->limiteOrdem,
             'name'    => ['required', 'regex:/^[a-z0-9_]+$/', Rule::unique('campo_formularios', 'name')->where($this->getContextColumn(), $this->contextoId)->ignore($this->campoId)],
             'tipo'    => 'required',
             'largura' => 'required|integer',
         ]);
 
-        $cfg = $this->configuracoes ?? [];
+        $cfg         = $this->configuracoes ?? [];
         $arrayOpcoes = null;
 
         if (in_array($this->tipo, ['select', 'radio', 'check'], true)) {
-            $usarTabela = !empty($cfg['usar_fonte_tabela']);
+            $usarTabela               = !empty($cfg['usar_fonte_tabela']);
             $cfg['usar_fonte_tabela'] = $usarTabela;
             $cfg['habilitar_outro']   = !empty($cfg['habilitar_outro']);
 
@@ -1054,26 +1329,29 @@ class DynamicFields extends Component
             } else {
                 $cfg['fonte_tabela'] = '';
                 if (!empty($this->opcoes)) {
-                    $opLimpas = trim($this->opcoes);
+                    $opLimpas    = trim((string) $this->opcoes);
                     $arrayOpcoes = str_starts_with(strtolower($opLimpas), 'bd:')
                         ? ['origem_bd' => trim(substr($opLimpas, 3))]
-                        : array_values(array_filter(array_map('trim', explode("\n", $this->opcoes)), fn($v) => $v !== ''));
+                        : array_values(array_filter(array_map('trim', explode("\n", (string) $this->opcoes)), fn($v) => $v !== ''));
                 }
             }
         }
+
         $cfg['dica_1_texto'] = $srv->limparHtmlQuill($cfg['dica_1_texto'] ?? '');
         $cfg['dica_2_texto'] = $srv->limparHtmlQuill($cfg['dica_2_texto'] ?? '');
-        if (!empty($cfg['descricao'])) $cfg['descricao'] = $srv->limparHtmlQuill($cfg['descricao']);
+        if (!empty($cfg['descricao'])) {
+            $cfg['descricao'] = $srv->limparHtmlQuill($cfg['descricao']);
+        }
 
         if ($this->tipo === 'matriz') {
-            $cfg['linhas']  = array_values(array_filter(array_map('trim', explode("\n", $this->matriz_linhas ?? '')), fn($v) => $v !== ''));
-            $cfg['colunas'] = array_values(array_filter(array_map('trim', explode(',', $this->matriz_colunas ?? '')), fn($v) => $v !== ''));
+            $cfg['linhas']  = array_values(array_filter(array_map('trim', explode("\n", (string) ($this->matriz_linhas ?? ''))), fn($v) => $v !== ''));
+            $cfg['colunas'] = array_values(array_filter(array_map('trim', explode(',', (string) ($this->matriz_colunas ?? ''))), fn($v) => $v !== ''));
         } elseif ($this->tipo === 'link') {
             if (($cfg['tipo_destino'] ?? 'externo') === 'arquivo') {
                 $rule = empty($cfg['arquivo_path']) ? 'required|file|mimes:pdf,doc,docx,xls,xlsx|max:20480' : 'nullable|file|mimes:pdf,doc,docx,xls,xlsx|max:20480';
                 $this->validate(['link_file_upload' => $rule]);
                 if ($this->link_file_upload) {
-                    $path = $this->link_file_upload->store('formularios/links', 'public');
+                    $path                    = $this->link_file_upload->store('formularios/links', 'public');
                     $cfg['arquivo_path']     = $path;
                     $cfg['arquivo_nome']     = $this->link_file_upload->getClientOriginalName();
                     $cfg['arquivo_extensao'] = strtolower($this->link_file_upload->getClientOriginalExtension());
@@ -1085,7 +1363,7 @@ class DynamicFields extends Component
             }
         }
 
-        $isEditing = (bool) $this->campoId;
+        $isEditing   = (bool) $this->campoId;
         $criarViaCep = ($this->tipo === 'text' && $this->subtipo === 'cep' && !empty($cfg['viacep']) && (!$isEditing || !empty($cfg['criar_campos_endereco'])));
         $criarCombo  = ($this->tipo === 'system' && $this->subtipo === 'combo_academico' && !$isEditing);
 
@@ -1096,20 +1374,32 @@ class DynamicFields extends Component
             $cfg['combo_map']   = ['unidade' => $this->name, 'curso' => $this->name . '_curso', 'turno' => $this->name . '_turno'];
         }
 
-        $srv->reposicionarOrdemCampo($this->getContextColumn(), $this->contextoId, $this->campoId ? (int) $this->campoId : null, (int) $this->etapa, (int) $this->ordem);
-
         if ($this->modoCondicional === 'nenhum') {
             $this->depende_de = $this->depende_valor = null;
             unset($cfg['condicoes_visibilidade'], $cfg['depende_valor_max']);
         } elseif ($this->modoCondicional === 'simples') {
             $cfg['depende_valor_max']      = $this->depende_valor_max;
-            $cfg['condicoes_visibilidade'] = ['modo' => 'simples', 'grupos' => !empty($this->depende_de) ? [['id' => 'grp_simples', 'conector' => 'AND', 'regras' => [['id' => 'rule_simples', 'conector' => 'AND', 'campo' => $this->depende_de, 'operador' => $this->depende_operador ?: '=', 'valor' => (string) $this->depende_valor, 'valor_max' => (string) $this->depende_valor_max]]]] : []];
+            $cfg['condicoes_visibilidade'] = [
+                'modo'   => 'simples',
+                'grupos' => !empty($this->depende_de) ? [[
+                    'id'       => 'grp_simples',
+                    'conector' => 'AND',
+                    'regras'   => [[
+                        'id'        => 'rule_simples',
+                        'conector'  => 'AND',
+                        'campo'     => $this->depende_de,
+                        'operador'  => $this->depende_operador ?: '=',
+                        'valor'     => (string) $this->depende_valor,
+                        'valor_max' => (string) $this->depende_valor_max,
+                    ]],
+                ]] : [],
+            ];
         } elseif ($this->modoCondicional === 'avancado') {
             $cfg['condicoes_visibilidade'] = ['modo' => 'avancado', 'grupos' => array_values($this->gruposCondicionais)];
-            $pRegra = $this->gruposCondicionais[0]['regras'][0] ?? null;
-            $this->depende_de       = $pRegra['campo'] ?? null;
-            $this->depende_operador = $pRegra['operador'] ?? '=';
-            $this->depende_valor    = $pRegra['valor'] ?? null;
+            $pRegra                        = $this->gruposCondicionais[0]['regras'][0] ?? null;
+            $this->depende_de              = $pRegra['campo'] ?? null;
+            $this->depende_operador        = $pRegra['operador'] ?? '=';
+            $this->depende_valor           = $pRegra['valor'] ?? null;
         }
 
         $dados = [
@@ -1127,23 +1417,34 @@ class DynamicFields extends Component
             'regex_mascara'    => $this->regex_mascara ?: null,
             'opcoes'           => $arrayOpcoes,
             'configuracoes'    => $cfg ?: null,
-            'obrigatorio'      => in_array($this->tipo, ['html', 'divider', 'media', 'social', 'spacer', 'link']) ? false : (bool) $this->obrigatorio,
+            'obrigatorio'      => in_array($this->tipo, ['html', 'divider', 'media', 'social', 'spacer', 'link'], true) ? false : (bool) $this->obrigatorio,
             'regras_validacao' => $this->regras_validacao,
             'depende_de'       => $this->depende_de ?: null,
             'depende_operador' => $this->depende_operador ?: '=',
             'depende_valor'    => $this->depende_valor ?: null,
         ];
 
-        if ($this->campoId) {
-            CampoFormulario::findOrFail($this->campoId)->update($dados);
-            if ($this->tipo === 'system') $srv->sincronizarIrmasComboAcademico($this->getContextColumn(), $this->contextoId, (int) $this->campoId, $cfg);
-        } else {
-            CampoFormulario::create($dados);
-        }
+        DB::transaction(function () use ($srv, $dados, $cfg, $criarViaCep, $criarCombo) {
+            $srv->reposicionarOrdemCampo($this->getContextColumn(), $this->contextoId, $this->campoId ? (int) $this->campoId : null, (int) $this->etapa, (int) $this->ordem);
 
-        if ($criarViaCep) $srv->gerarCamposEnderecoViaCep($this->contextoTipo, $this->contextoId, (int) $this->etapa, (int) $this->ordem, $this->name, (bool) $this->obrigatorio, !empty($cfg['exibir_no_topo']));
-        if ($criarCombo)  $srv->gerarCamposComboAcademico($this->contextoTipo, $this->contextoId, (int) $this->etapa, (int) $this->ordem, $this->name, (bool) $this->obrigatorio, !empty($cfg['exibir_no_topo']), $cfg);
+            if ($this->campoId) {
+                CampoFormulario::where('id', $this->campoId)->update($dados);
+                if ($this->tipo === 'system') {
+                    $srv->sincronizarIrmasComboAcademico($this->getContextColumn(), $this->contextoId, (int) $this->campoId, $cfg);
+                }
+            } else {
+                CampoFormulario::create($dados);
+            }
 
+            if ($criarViaCep) {
+                $srv->gerarCamposEnderecoViaCep($this->contextoTipo, $this->contextoId, (int) $this->etapa, (int) $this->ordem, $this->name, (bool) $this->obrigatorio, !empty($cfg['exibir_no_topo']));
+            }
+            if ($criarCombo) {
+                $srv->gerarCamposComboAcademico($this->contextoTipo, $this->contextoId, (int) $this->etapa, (int) $this->ordem, $this->name, (bool) $this->obrigatorio, !empty($cfg['exibir_no_topo']), $cfg);
+            }
+        });
+
+        $this->limparCachesContexto();
         $this->cancelarEdicao();
         $this->dispatch('sucesso', msg: 'Bloco configurado e estruturado com sucesso!');
     }
@@ -1151,13 +1452,19 @@ class DynamicFields extends Component
     public function excluir($id): void
     {
         if (!$this->autorizarAcao($this->permissaoConstruir, 'excluir bloco do formulário')) return;
+        if ($this->isLockedByOther || $this->isEncerrado) return;
 
-        $campo = CampoFormulario::findOrFail($id);
+        $campo         = CampoFormulario::select(['id', 'etapa'])->findOrFail($id);
         $etapaExcluida = (int) $campo->etapa;
-        $campo->delete();
 
-        $this->service()->reindexarOrdensDaEtapa($this->getContextColumn(), $this->contextoId, $etapaExcluida);
+        DB::transaction(function () use ($campo, $etapaExcluida) {
+            $campo->delete();
+            $this->service()->reindexarOrdensDaEtapa($this->getContextColumn(), $this->contextoId, $etapaExcluida);
+        });
+
         $this->camposSelecionados = array_values(array_diff($this->camposSelecionados, [(string) $id]));
+        $this->limparCachesContexto();
+
         $this->campoId == $id ? $this->cancelarEdicao() : $this->atualizarProximaOrdem();
         $this->dispatch('sucesso', msg: 'Bloco removido do formulário!');
     }
@@ -1179,23 +1486,27 @@ class DynamicFields extends Component
 
     public function updatedComboUnidadesSelecionadas(): void
     {
-        $ativas = array_map('strval', $this->comboUnidadesSelecionadas);
-        $this->comboCursosSelecionados = array_values(array_filter($this->comboCursosSelecionados, fn($i) => in_array(explode('-', (string) $i)[0] ?? '', $ativas, true)));
-        $this->comboTurnosSelecionados = array_values(array_filter($this->comboTurnosSelecionados, fn($i) => in_array(explode('-', (string) $i)[0] ?? '', $ativas, true)));
+        $ativas                        = array_flip(array_map('strval', $this->comboUnidadesSelecionadas));
+        $this->comboCursosSelecionados = array_values(array_filter($this->comboCursosSelecionados, fn($i) => isset($ativas[explode('-', (string) $i)[0] ?? ''])));
+        $this->comboTurnosSelecionados = array_values(array_filter($this->comboTurnosSelecionados, fn($i) => isset($ativas[explode('-', (string) $i)[0] ?? ''])));
     }
 
     public function updatedComboCursosSelecionados(): void
     {
-        $cursosAtivos = array_map('strval', $this->comboCursosSelecionados);
+        $cursosAtivos    = array_map('strval', $this->comboCursosSelecionados);
+        $cursosAtivosSet = array_flip($cursosAtivos);
+
         foreach ($cursosAtivos as $cKey) {
             if (str_contains($cKey, '-')) {
                 [$uId] = explode('-', $cKey, 2);
-                if (!in_array($uId, $this->comboUnidadesSelecionadas, true)) $this->comboUnidadesSelecionadas[] = $uId;
+                if (!in_array($uId, $this->comboUnidadesSelecionadas, true)) {
+                    $this->comboUnidadesSelecionadas[] = $uId;
+                }
             }
         }
-        $this->comboTurnosSelecionados = array_values(array_filter($this->comboTurnosSelecionados, function ($item) use ($cursosAtivos) {
+        $this->comboTurnosSelecionados = array_values(array_filter($this->comboTurnosSelecionados, function ($item) use ($cursosAtivosSet) {
             $p = explode('-', (string) $item);
-            return count($p) === 3 ? in_array("{$p[0]}-{$p[1]}", $cursosAtivos, true) : true;
+            return count($p) === 3 ? isset($cursosAtivosSet["{$p[0]}-{$p[1]}"]) : true;
         }));
     }
 
@@ -1205,21 +1516,33 @@ class DynamicFields extends Component
             $p = explode('-', (string) $tKey);
             if (count($p) === 3) {
                 [$uId, $cId] = $p;
-                if (!in_array($uId, $this->comboUnidadesSelecionadas, true)) $this->comboUnidadesSelecionadas[] = $uId;
-                if (!in_array("{$uId}-{$cId}", $this->comboCursosSelecionados, true)) $this->comboCursosSelecionados[] = "{$uId}-{$cId}";
+                if (!in_array($uId, $this->comboUnidadesSelecionadas, true)) {
+                    $this->comboUnidadesSelecionadas[] = $uId;
+                }
+                if (!in_array("{$uId}-{$cId}", $this->comboCursosSelecionados, true)) {
+                    $this->comboCursosSelecionados[] = "{$uId}-{$cId}";
+                }
             }
         }
     }
 
-    public function setComboActiveUnidade($id): void { $this->comboActiveUnidadeId = $id; $this->comboActiveCursoId = null; }
-    public function setComboActiveCurso($id): void { $this->comboActiveCursoId = $id; }
+    public function setComboActiveUnidade($id): void
+    {
+        $this->comboActiveUnidadeId = $id;
+        $this->comboActiveCursoId   = null;
+    }
+
+    public function setComboActiveCurso($id): void
+    {
+        $this->comboActiveCursoId = $id;
+    }
 
     public function confirmarConfigComboAcademico(): void
     {
         $this->configuracoes['unidades_permitidas'] = array_values(array_unique(array_map('strval', $this->comboUnidadesSelecionadas)));
         $this->configuracoes['cursos_permitidos']   = array_values(array_unique(array_map('strval', $this->comboCursosSelecionados)));
         $this->configuracoes['turnos_permitidos']   = array_values(array_unique(array_map('strval', $this->comboTurnosSelecionados)));
-        $this->modalConfigComboAberto = false;
+        $this->modalConfigComboAberto               = false;
         $this->dispatch('sucesso', msg: 'Opções aplicadas ao campo dinâmico!');
     }
 
@@ -1231,15 +1554,16 @@ class DynamicFields extends Component
 
     public function render()
     {
-        $camposCadastrados = CampoFormulario::where($this->getContextColumn(), $this->contextoId)
-            ->where('tipo', '!=', 'config')
-            ->orderBy('etapa')->orderBy('ordem')->orderBy('id')->get();
+        $campos = $this->camposCadastrados;
+        $combo  = $this->comboCatalogos;
 
         return view('livewire.form-builder.dynamic-fields', [
-            'camposCadastrados' => $camposCadastrados,
-            'camposPorEtapa'    => $camposCadastrados->groupBy('etapa'),
-            'unidadesDb'        => Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->get(),
-            'cursosDb'          => Curso::with(['unidades', 'turnosVinculados'])->whereIn('status', ['Ativo', '1', true])->orderBy('nome')->get(),
+            'camposCadastrados' => $campos,
+            'camposPorEtapa'    => $campos->groupBy('etapa'),
+            'etapasDisponiveis' => $this->etapasDisponiveis,
+            'unidadesDb'        => $combo['unidadesModels'],
+            'cursosDb'          => $combo['cursosModels'],
+            'comboCatalogos'    => $combo,
         ])->layout('components.layouts.app', ['title' => 'Construtor de Formulário']);
     }
 }

@@ -28,6 +28,10 @@
         'comunicar'              => $pode('inscricao.inscritos.comunicar'),
         'excluir'                => $pode('inscricao.inscritos.excluir'),
     ];
+
+    $urlInscricaoModal = ($cicloAtualModel && ($cicloAtualModel->tipo_ciclo ?? 'regular') === 'customizado' && !empty($cicloAtualModel->slug_projeto))
+        ? url('/inscricao/' . $cicloAtualModel->slug_projeto)
+        : url('/inscricao');
 @endphp
 
 <div class="w-full relative"
@@ -38,100 +42,110 @@
         antiSpamAberto: $wire.entangle('modalAntiSpamAberto'),
         moverCicloAberto: $wire.entangle('modalMoverCicloAberto'),
         togglePagina(marcar, idsPagina) {
+            const ids = idsPagina.map(String);
             if (marcar) {
-                this.selecionadas = Array.from(new Set([...this.selecionadas.map(String), ...idsPagina.map(String)]));
+                this.selecionadas = Array.from(new Set([...this.selecionadas.map(String), ...ids]));
             } else {
-                const remover = new Set(idsPagina.map(String));
+                const remover = new Set(ids);
                 this.selecionadas = this.selecionadas.filter(id => !remover.has(String(id)));
             }
+        },
+        paginaTodaSelecionada(idsPagina) {
+            if (!idsPagina || idsPagina.length === 0) return false;
+            const selecionadasSet = new Set(this.selecionadas.map(String));
+            return idsPagina.every(id => selecionadasSet.has(String(id)));
         }
      }"
-     x-effect="document.body.classList.toggle('overflow-hidden', loteAberto || selecaoAberto || antiSpamAberto || moverCicloAberto)"> 
-    
-    <x-page-header 
-        title="Gestão de Inscrições" 
+     @copiar-para-clipboard.window="if ($event.detail?.text) navigator.clipboard.writeText($event.detail.text)"
+     x-effect="document.body.classList.toggle('overflow-hidden', loteAberto || selecaoAberto || antiSpamAberto || moverCicloAberto)">
+
+    <x-page-header
+        title="Gestão de Inscrições"
         subtitle="Controlo e Triagem de Candidatos"
-        :breadcrumbs="null" 
+        :breadcrumbs="null"
         :metricas="$metricas ?? null">
 
         <x-slot name="actions">
-            
+
             {{-- BOTÃO E MODAL: INCORPORAR INSCRIÇÃO --}}
-            @if($pode('inscricao.ciclo.incorporar'))
-            <div x-data="{ showEmbedInscricao: false }" class="relative inline-block text-left">
-                <button @click="showEmbedInscricao = true" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700 dark:hover:bg-gray-700">
-                    <i class="ph-bold ph-code text-purpura-600"></i> Incorporar / Link
-                </button>
+            @if($perms['incorporar'])
+                <div x-data="{ showEmbedInscricao: false }" @keydown.escape.window="showEmbedInscricao = false" class="relative inline-block text-left">
+                    <button type="button" @click="showEmbedInscricao = true" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700 dark:hover:bg-gray-700">
+                        <i class="ph-bold ph-code text-purpura-600"></i> Incorporar / Link
+                    </button>
 
-                <!-- MODAL EMBED ALPINE -->
-                <div x-show="showEmbedInscricao" x-cloak class="fixed inset-0 z-[150] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-4" x-transition.opacity>
-                    <div class="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-2xl max-w-lg w-full" @click.away="showEmbedInscricao = false" x-transition>
-                        
-                        @php
-                            $cicloModalRef = $cicloAtualModel;
-                            $urlInscricaoModal = ($cicloModalRef && ($cicloModalRef->tipo_ciclo ?? 'regular') === 'customizado' && !empty($cicloModalRef->slug_projeto))
-                                ? url('/inscricao/' . $cicloModalRef->slug_projeto)
-                                : url('/inscricao');
-                        @endphp
+                    <template x-teleport="body">
+                        <div x-show="showEmbedInscricao"
+                             x-cloak
+                             class="fixed inset-0 z-[999] flex items-center justify-center p-4 font-sans"
+                             role="dialog"
+                             aria-modal="true"
+                             x-transition.opacity>
 
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                                <i class="ph-fill ph-code text-purpura-600"></i> Integrar Inscrição Oficial
-                            </h3>
-                            <button @click="showEmbedInscricao = false" class="text-gray-400 hover:text-red-500 transition-colors"><i class="ph-bold ph-x text-xl"></i></button>
-                        </div>
-                        
-                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4 text-left whitespace-normal">
-                            O link oficial redireciona o candidato para o <b>Ciclo Regular Ativo</b> de forma automática. Para projetos customizados, selecione o ciclo no filtro e este link será atualizado.
-                        </p>
-                        
-                        <div class="space-y-4 text-left">
-                            <div>
-                                <label class="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Código Iframe (Embed)</label>
-                                <textarea id="embedCodeInscricaoOficial" readonly class="w-full text-xs font-mono p-3 bg-gray-50 border border-gray-200 rounded-lg dark:bg-gray-900 dark:border-gray-700 dark:text-gray-300 focus:ring-purpura-500 focus:border-purpura-500" rows="3">&lt;iframe src=&quot;{{ $urlInscricaoModal }}?embed=true&quot; width=&quot;100%&quot; height=&quot;800&quot; frameborder=&quot;0&quot; style=&quot;border:none; background:transparent;&quot;&gt;&lt;/iframe&gt;</textarea>
-                                <div class="flex justify-end mt-1">
-                                    <button @click="navigator.clipboard.writeText(document.getElementById('embedCodeInscricaoOficial').value); $dispatch('sucesso', {msg: 'Código Iframe copiado!'});" class="text-xs font-bold text-purpura-600 hover:text-purpura-800 dark:text-purpura-400 transition-colors">
-                                        Copiar Iframe
+                            <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-xs" @click="showEmbedInscricao = false"></div>
+
+                            <div class="relative z-10 bg-white dark:bg-gray-800 p-6 rounded-xl shadow-2xl max-w-lg w-full border border-gray-200 dark:border-gray-700">
+                                <div class="flex justify-between items-center mb-4">
+                                    <h3 class="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                                        <i class="ph-fill ph-code text-purpura-600"></i> Integrar Inscrição Oficial
+                                    </h3>
+                                    <button type="button" @click="showEmbedInscricao = false" class="text-gray-400 hover:text-red-500 transition-colors">
+                                        <i class="ph-bold ph-x text-xl"></i>
+                                    </button>
+                                </div>
+
+                                <p class="text-sm text-gray-500 dark:text-gray-400 mb-4 text-left whitespace-normal">
+                                    O link oficial redireciona o candidato para o <b>Ciclo Regular Ativo</b> de forma automática. Para projetos customizados, selecione o ciclo no filtro e este link será atualizado.
+                                </p>
+
+                                <div class="space-y-4 text-left">
+                                    <div>
+                                        <label class="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Código Iframe (Embed)</label>
+                                        <textarea id="embedCodeInscricaoOficial" readonly class="w-full text-xs font-mono p-3 bg-gray-50 border border-gray-200 rounded-lg dark:bg-gray-900 dark:border-gray-700 dark:text-gray-300 focus:ring-purpura-500 focus:border-purpura-500" rows="3">&lt;iframe src=&quot;{{ $urlInscricaoModal }}?embed=true&quot; width=&quot;100%&quot; height=&quot;800&quot; frameborder=&quot;0&quot; style=&quot;border:none; background:transparent;&quot;&gt;&lt;/iframe&gt;</textarea>
+                                        <div class="flex justify-end mt-1">
+                                            <button type="button" @click="navigator.clipboard.writeText(document.getElementById('embedCodeInscricaoOficial').value); $dispatch('sucesso', {msg: 'Código Iframe copiado!'});" class="text-xs font-bold text-purpura-600 hover:text-purpura-800 dark:text-purpura-400 transition-colors">
+                                                Copiar Iframe
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label class="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Link Público Direto</label>
+                                        <input type="text" id="linkPublicoInscricao" readonly value="{{ $urlInscricaoModal }}" class="w-full text-sm p-2.5 bg-gray-50 border border-gray-200 rounded-lg dark:bg-gray-900 dark:border-gray-700 dark:text-gray-300 focus:ring-purpura-500 focus:border-purpura-500">
+                                    </div>
+                                </div>
+
+                                <div class="mt-6 flex justify-between items-center border-t border-gray-100 dark:border-gray-700 pt-5">
+                                    @if($perms['visualizar_ciclo'] || $perms['criar'])
+                                        <a href="{{ $urlInscricaoModal }}?modo=teste" target="_blank" class="text-xs font-bold text-amber-700 hover:text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors">
+                                            <i class="ph-fill ph-flask"></i> Testar (Sandbox) <i class="ph-bold ph-arrow-up-right"></i>
+                                        </a>
+                                    @else
+                                        <span></span>
+                                    @endif
+                                    <button type="button" @click="navigator.clipboard.writeText(document.getElementById('linkPublicoInscricao').value); $dispatch('sucesso', {msg: 'Link Público copiado!'}); showEmbedInscricao = false;" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none shadow-sm">
+                                        <i class="ph-bold ph-copy"></i> Copiar Link
                                     </button>
                                 </div>
                             </div>
-
-                            <div>
-                                <label class="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Link Público Direto</label>
-                                <input type="text" id="linkPublicoInscricao" readonly value="{{ $urlInscricaoModal }}" class="w-full text-sm p-2.5 bg-gray-50 border border-gray-200 rounded-lg dark:bg-gray-900 dark:border-gray-700 dark:text-gray-300 focus:ring-purpura-500 focus:border-purpura-500">
-                            </div>
                         </div>
-                        
-                        <div class="mt-6 flex justify-between items-center border-t border-gray-100 dark:border-gray-700 pt-5">
-                            @if($pode('inscricao.ciclo.visualizar') || $pode('inscricao.inscritos.criar'))
-                                <a href="{{ $urlInscricaoModal }}?modo=teste" target="_blank" class="text-xs font-bold text-amber-700 hover:text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors">
-                                    <i class="ph-fill ph-flask"></i> Testar (Sandbox) <i class="ph-bold ph-arrow-up-right"></i>
-                                </a>
-                            @else
-                                <span></span>
-                            @endif
-                            <button @click="navigator.clipboard.writeText(document.getElementById('linkPublicoInscricao').value); $dispatch('sucesso', {msg: 'Link Público copiado!'}); showEmbedInscricao = false;" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none shadow-sm">
-                                <i class="ph-bold ph-copy"></i> Copiar Link
-                            </button>
-                        </div>
-                    </div>
+                    </template>
                 </div>
-            </div>
             @endif
-            
+
             @if($perms['exportar'])
                 <div x-data="{ openExport: false }" class="relative inline-block text-left">
-                    <button @click="openExport = !openExport" @click.away="openExport = false" class="btn btn--secondary btn--medium bg-white">
+                    <button type="button" @click="openExport = !openExport" @click.away="openExport = false" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700">
                         <i class="ph-bold ph-export text-purpura-600"></i>
                         <span>Exportar <span x-show="selecionadas.length > 0" x-text="'(' + selecionadas.length + ')'"></span></span>
                     </button>
                     <div x-show="openExport" x-cloak class="absolute right-0 w-56 mt-2 origin-top-right bg-white border border-gray-200 divide-y divide-gray-100 rounded-lg shadow-xl z-50 dark:bg-gray-800 dark:border-gray-700">
                         <div class="py-1">
-                            <button wire:click="solicitarExportacao('csv')" @click="openExport = false" class="flex items-center w-full px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 font-bold text-left gap-2 dark:text-gray-300 dark:hover:bg-gray-700">
+                            <button type="button" wire:click="solicitarExportacao('csv')" @click="openExport = false" class="flex items-center w-full px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 font-bold text-left gap-2 dark:text-gray-300 dark:hover:bg-gray-700">
                                 <i class="ph-fill ph-file-csv text-lg text-purpura-500"></i>
                                 <span>CSV (.csv) — <span x-text="selecionadas.length > 0 ? selecionadas.length + ' Selecionadas' : 'Todas Filtradas'"></span></span>
                             </button>
-                            <button wire:click="solicitarExportacao('xlsx')" @click="openExport = false" class="flex items-center w-full px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 font-bold text-left gap-2 dark:text-gray-300 dark:hover:bg-gray-700">
+                            <button type="button" wire:click="solicitarExportacao('xlsx')" @click="openExport = false" class="flex items-center w-full px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 font-bold text-left gap-2 dark:text-gray-300 dark:hover:bg-gray-700">
                                 <i class="ph-fill ph-file-xls text-lg text-emerald-500"></i>
                                 <span>Excel (.xlsx) — <span x-text="selecionadas.length > 0 ? selecionadas.length + ' Selecionadas' : 'Todas Filtradas'"></span></span>
                             </button>
@@ -140,8 +154,8 @@
                 </div>
             @endif
 
-            @if($pode('inscricao.inscritos.criar'))
-                <button wire:click="abrirModal" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none shadow-none">
+            @if($perms['criar'])
+                <button type="button" wire:click="abrirModal" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none shadow-none">
                     Novo Registo
                 </button>
             @endif
@@ -150,11 +164,11 @@
 
     {{-- LAYOUT LADO A LADO: SIDEBAR DE FILTROS À ESQUERDA + TABELA À DIREITA --}}
     <div class="flex flex-col lg:flex-row gap-5 items-start w-full mt-2">
-        
+
         {{-- SIDEBAR ESQUERDA DE FILTROS DINÂMICOS --}}
-        <x-dynamic-filter 
-            mode="sidebar" 
-            :schema="$this->esquemaFiltros" 
+        <x-dynamic-filter
+            mode="sidebar"
+            :schema="$this->esquemaFiltros"
             :filtrosAtivos="$filtrosAvancados" />
 
         {{-- COLUNA PRINCIPAL DA LISTAGEM --}}
@@ -164,8 +178,7 @@
                 :registros="$registros"
                 :ordenacaoCampo="$ordenacaoCampo"
                 :ordenacaoDirecao="$ordenacaoDirecao"
-                :permiteGrid="$permiteGrid"
-                :modoExibicao="$modoExibicao">
+                :permiteGrid="false">
 
                 {{-- CAMPO DE BUSCA INLINE NA TABELA --}}
                 <x-slot name="search">
@@ -177,24 +190,20 @@
 
                 <x-slot name="filters">
                     <div class="w-full flex flex-col gap-3">
-                        
+
                         {{-- LINHA 1: Seletor de Ciclo Fixo + Botão Mostrar/Ocultar Sidebar + Chips Ativos --}}
                         <div class="flex flex-wrap items-center gap-2">
-                            @php
-                                $cicloSelecionadoObj = $cicloAtualModel;
-                            @endphp
-
                             <div class="flex items-center h-9 px-1.5 rounded-lg border border-indigo-200 bg-white dark:bg-gray-800 dark:border-gray-700 shadow-sm shrink-0 gap-1.5">
                                 <span class="pl-1.5 text-[10px] font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400">Ciclo</span>
                                 <select wire:model.live="filtroCiclo" class="border-none shadow-none bg-transparent text-sm focus:ring-0 py-0 pl-1 pr-7 text-gray-800 dark:text-gray-200 cursor-pointer font-medium max-w-[160px] truncate">
                                     <option value="">Qualquer Ciclo</option>
-                                    @foreach($ciclosDb as $id => $nome) 
-                                        <option value="{{ $id }}">{{ $nome }}</option> 
+                                    @foreach($ciclosDb as $id => $nome)
+                                        <option value="{{ $id }}">{{ $nome }}</option>
                                     @endforeach
                                 </select>
 
-                                @if($cicloSelecionadoObj)
-                                    @if($cicloSelecionadoObj->status && $cicloSelecionadoObj->data_inicio <= now() && $cicloSelecionadoObj->data_fim >= now())
+                                @if($cicloAtualModel)
+                                    @if($cicloAtualModel->status && $cicloAtualModel->data_inicio <= now() && $cicloAtualModel->data_fim >= now())
                                         <span class="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300" title="Ciclo com inscrições abertas e vigentes">
                                             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Ativo
                                         </span>
@@ -207,9 +216,9 @@
                             </div>
 
                             <div class="flex-1 min-w-[200px]">
-                                <x-dynamic-filter-chips 
-                                    :chips="$this->obterChipsAtivos($this->esquemaFiltros)" 
-                                    :showToggleSidebar="true" 
+                                <x-dynamic-filter-chips
+                                    :chips="$this->obterChipsAtivos($this->esquemaFiltros)"
+                                    :showToggleSidebar="true"
                                     :painelAberto="$painelFiltrosAberto" />
                             </div>
                         </div>
@@ -220,14 +229,14 @@
                                 <label class="inline-flex items-center gap-1.5 text-xs font-bold text-gray-700 dark:text-gray-300 cursor-pointer mr-2">
                                     <input type="checkbox"
                                            @change="togglePagina($event.target.checked, @js($idsPaginaStrings))"
-                                           :checked="@js($idsPaginaStrings).length > 0 && @js($idsPaginaStrings).every(id => selecionadas.map(String).includes(id))"
+                                           :checked="paginaTodaSelecionada(@js($idsPaginaStrings))"
                                            class="rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
                                     <span>Selecionar Página</span>
                                 </label>
                                 <span class="text-[10px] font-bold text-gray-500 uppercase tracking-widest">Seleção Rápida:</span>
-                                <button wire:click="selecionarTop(10)" class="text-purpura-600 font-bold hover:underline">Top 10</button> &middot;
-                                <button wire:click="selecionarTop(50)" class="text-purpura-600 font-bold hover:underline">Top 50</button> &middot;
-                                <button wire:click="selecionarTop(100)" class="text-purpura-600 font-bold hover:underline">Top 100</button> &middot;
+                                <button type="button" wire:click="selecionarTop(10)" class="text-purpura-600 font-bold hover:underline">Top 10</button> &middot;
+                                <button type="button" wire:click="selecionarTop(50)" class="text-purpura-600 font-bold hover:underline">Top 50</button> &middot;
+                                <button type="button" wire:click="selecionarTop(100)" class="text-purpura-600 font-bold hover:underline">Top 100</button> &middot;
                                 <button type="button" wire:click="abrirModalSelecaoAvancada" class="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-bold hover:underline">
                                     <i class="ph-bold ph-faders"></i> Seleção Inteligente
                                 </button>
@@ -242,7 +251,7 @@
                                 </div>
 
                                 <div class="flex flex-wrap items-center gap-1.5">
-                                    @if($pode('inscricao.inscritos.exportar'))
+                                    @if($perms['exportar'])
                                         <button type="button" wire:click="solicitarExportacao('xlsx')" class="btn btn--ondark btn--small !bg-emerald-600 hover:!bg-emerald-700 border-none" title="Exportar Selecionadas para Excel">
                                             <i class="ph-bold ph-file-xls"></i> Excel
                                         </button>
@@ -252,7 +261,7 @@
                                         <div class="h-5 w-px bg-gray-700 mx-1"></div>
                                     @endif
 
-                                    @if($pode('inscricao.inscritos.legado'))
+                                    @if($perms['legado'])
                                         <button type="button"
                                                 wire:click="definirLegadoEmLote(true)"
                                                 wire:confirm="Marcar as inscrições selecionadas como Legado (somente visualização)?"
@@ -271,7 +280,7 @@
                                         <div class="h-5 w-px bg-gray-700 mx-1"></div>
                                     @endif
 
-                                    @if($pode('inscricao.inscritos.criar_acesso'))
+                                    @if($perms['criar_acesso'])
                                         <button type="button"
                                                 wire:click="criarAcessosEmLote"
                                                 wire:confirm="Criar/ativar o acesso ao Portal do Estudante para as inscrições selecionadas?"
@@ -281,20 +290,20 @@
                                         </button>
                                     @endif
                                 </div>
-                                
+
                                 @if($cicloBloqueado)
-                                    @if($pode('inscricao.inscritos.status'))
+                                    @if($perms['status'])
                                         <div class="flex items-center gap-2">
                                             <span class="text-xs text-amber-300 font-bold flex items-center gap-1 mr-2">
                                                 <i class="ph-bold ph-lock-key"></i> Ciclo Bloqueado
                                             </span>
-                                            <button wire:click="abrirModalSolicitacao" class="btn btn--primary btn--small bg-amber-600 hover:bg-amber-700 border-none shadow-sm flex items-center gap-1.5">
+                                            <button type="button" wire:click="abrirModalSolicitacao" class="btn btn--primary btn--small bg-amber-600 hover:bg-amber-700 border-none shadow-sm flex items-center gap-1.5">
                                                 <i class="ph-bold ph-paper-plane-tilt"></i> Solicitar Alteração
                                             </button>
                                         </div>
                                     @endif
                                 @else
-                                    @if($pode('inscricao.inscritos.status'))
+                                    @if($perms['status'])
                                         <div class="flex items-center gap-2 w-full sm:w-auto">
                                             <select wire:model="novoStatusId" class="w-full sm:w-auto h-9 !py-0 text-sm border-transparent bg-gray-800 text-white focus:ring-1 focus:ring-white rounded-lg">
                                                 <option value="">Alterar status para...</option>
@@ -302,24 +311,24 @@
                                                     <option value="{{ $id }}">{{ $nome }}</option>
                                                 @endforeach
                                             </select>
-                                            <button wire:click="salvarStatusEmLote" class="btn btn--primary btn--small bg-blue-600 hover:bg-blue-700 border-none">Aplicar</button>
+                                            <button type="button" wire:click="salvarStatusEmLote" wire:loading.attr="disabled" class="btn btn--primary btn--small bg-blue-600 hover:bg-blue-700 border-none disabled:opacity-60">Aplicar</button>
                                         </div>
                                     @endif
-                                    
-                                    @if($pode('inscricao.inscritos.avancar'))
-                                        <button wire:click="avancarSelecionadas" class="btn btn--ondark btn--small">
+
+                                    @if($perms['avancar'])
+                                        <button type="button" wire:click="avancarSelecionadas" wire:loading.attr="disabled" class="btn btn--ondark btn--small disabled:opacity-60">
                                             Avançar Etapa <i class="ph-bold ph-arrow-right"></i>
                                         </button>
                                     @endif
 
-                                    @if($pode('inscricao.inscritos.editar'))
-                                        <button wire:click="abrirModalMoverCiclo" class="btn btn--ondark btn--small border-transparent hover:bg-gray-800 px-3" title="Mover para outro Ciclo">
+                                    @if($perms['editar'])
+                                        <button type="button" wire:click="abrirModalMoverCiclo" class="btn btn--ondark btn--small border-transparent hover:bg-gray-800 px-3" title="Mover para outro Ciclo">
                                             Alterar ciclo <i class="ph-bold ph-calendar text-lg"></i>
                                         </button>
                                     @endif
-                                    
+
                                     @if($perms['status'])
-                                        <button wire:click="abrirModalLote" class="btn btn--ondark btn--small border-transparent hover:bg-gray-800 px-3" title="Visualizar Lote">
+                                        <button type="button" wire:click="abrirModalLote" class="btn btn--ondark btn--small border-transparent hover:bg-gray-800 px-3" title="Visualizar Lote">
                                             <i class="ph-bold ph-list-dashes text-lg"></i>
                                         </button>
                                     @endif
@@ -330,437 +339,339 @@
                     </div>
                 </x-slot>
 
-                @if($modoExibicao !== 'grid')
-                    @forelse($registros as $inscricao)
-                        <tr wire:key="linha-inscricao-{{ $inscricao->id }}" class="bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800/50 transition-colors">
+                @forelse($registros as $inscricao)
+                    @php
+                        $partesNome  = preg_split('/\s+/', trim((string) $inscricao->nome)) ?: ['?'];
+                        $iniciais    = mb_strtoupper(mb_substr($partesNome[0] ?? '', 0, 1) . (count($partesNome) > 1 ? mb_substr(end($partesNome), 0, 1) : ''));
+                        $isPcd       = in_array(strtolower((string) ($inscricao->possui_deficiencia ?? 'nao')), ['sim', '1', 'true', 's'], true);
+                        $temLaudoPcd = (bool) ($inscricao->tem_laudo_pcd ?? false);
 
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap w-12">
-                                @if($perms['selecionar'])
-                                    <input type="checkbox" x-model="selecionadas" value="{{ $inscricao->id }}" wire:key="checkbox-lista-{{ $inscricao->id }}">
-                                @endif
-                            </td>
+                        $cMap        = $contatosResumoMap[$inscricao->id] ?? [];
+                        $qtdEmail    = $cMap['email']['total'] ?? 0;
+                        $temEmail    = $qtdEmail > 0;
+                        $respEmail   = $cMap['email']['teve_resposta'] ?? false;
 
-                            <td class="px-4 py-1.5 whitespace-nowrap min-w-[200px]">
-                                @php
-                                    $partesNome = preg_split('/\s+/', trim((string) $inscricao->nome)) ?: ['?'];
-                                    $iniciais   = mb_strtoupper(mb_substr($partesNome[0] ?? '', 0, 1) . (count($partesNome) > 1 ? mb_substr(end($partesNome), 0, 1) : ''));
-                                @endphp
-                                <div class="flex items-center gap-3">
-                                    <div class="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700 hidden sm:flex items-center justify-center text-xs font-bold shrink-0 select-none">
-                                        {{ $iniciais }}
-                                    </div>
-                                    <div class="flex flex-col">
-                                        <div class="flex items-center gap-1.5">
-                                            <span class="font-bold text-gray-900 text-[13px] leading-tight dark:text-white truncate max-w-[185px]" title="{{ $inscricao->nome }}">{{ $inscricao->nome }}</span>
-                                            @if($inscricao->legado)
-                                                <i class="ph-fill ph-lock-key text-amber-500 text-xs shrink-0" title="Registro Legado (Somente Visualização)"></i>
-                                            @endif
-                                        </div>
-                                        <span class="text-xs text-gray-500 leading-tight truncate max-w-[200px]">{{ $inscricao->email ?? $inscricao->cpf }}</span>
-                                    </div>
+                        $qtdWpp      = $cMap['whatsapp']['total'] ?? 0;
+                        $temWpp      = $qtdWpp > 0;
+                        $respWpp     = $cMap['whatsapp']['teve_resposta'] ?? false;
+
+                        $qtdTel      = $cMap['telefone']['total'] ?? 0;
+                        $temTel      = $qtdTel > 0;
+                        $respTel     = $cMap['telefone']['teve_resposta'] ?? false;
+
+                        $statusFin   = $statusFinalizacaoMap[$inscricao->id] ?? ['tipo' => null, 'data' => null];
+                        $corHex      = $inscricao->statusInscricao->cor ?? '#9CA3AF';
+                        $isMatriculadoRow = $inscricao->student_id ? (bool) ($matriculadosMap[$inscricao->student_id] ?? false) : false;
+
+                        $podeEnviarDocsLinha = !$inscricao->legado
+                            && $inscricao->ciclo
+                            && !empty($inscricao->ciclo->status_documentacao_id)
+                            && (int) $inscricao->status_inscricao_id === (int) $inscricao->ciclo->status_documentacao_id;
+                    @endphp
+                    <tr wire:key="linha-inscricao-{{ $inscricao->id }}" class="bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800/50 transition-colors">
+
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap w-12">
+                            @if($perms['selecionar'])
+                                <input type="checkbox" x-model="selecionadas" value="{{ $inscricao->id }}" class="rounded text-purpura-600 border-gray-300 cursor-pointer" wire:key="checkbox-lista-{{ $inscricao->id }}">
+                            @endif
+                        </td>
+
+                        <td class="px-4 py-1.5 whitespace-nowrap min-w-[200px]">
+                            <div class="flex items-center gap-3">
+                                <div class="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700 hidden sm:flex items-center justify-center text-xs font-bold shrink-0 select-none">
+                                    {{ $iniciais }}
                                 </div>
-                            </td>
-
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap">
-                                @if($perms['legado'])
-                                    <div class="inline-flex items-center justify-center gap-1.5" title="{{ $inscricao->legado ? 'Registro Legado: clique para liberar edição' : 'Clique para marcar como Legado (somente leitura)' }}">
-                                        <x-toggle :status="(bool) $inscricao->legado" action="toggleLegado({{ $inscricao->id }})" />
+                                <div class="flex flex-col">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="font-bold text-gray-900 text-[13px] leading-tight dark:text-white truncate max-w-[185px]" title="{{ $inscricao->nome }}">{{ $inscricao->nome }}</span>
                                         @if($inscricao->legado)
-                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800">
-                                                Legado
-                                            </span>
+                                            <i class="ph-fill ph-lock-key text-amber-500 text-xs shrink-0" title="Registro Legado (Somente Visualização)"></i>
                                         @endif
                                     </div>
-                                @else
-                                    @if($inscricao->legado)
-                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800">
-                                            <i class="ph-fill ph-archive text-xs"></i> Legado
-                                        </span>
-                                    @else
-                                        <span class="text-xs text-gray-300 dark:text-gray-600">-</span>
-                                    @endif
-                                @endif
-                            </td>
+                                    <span class="text-xs text-gray-500 leading-tight truncate max-w-[200px]">{{ $inscricao->email ?? $inscricao->cpf }}</span>
+                                </div>
+                            </div>
+                        </td>
 
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap">
-                                @php
-                                    $isPcd       = in_array(strtolower((string) ($inscricao->possui_deficiencia ?? 'nao')), ['sim', '1', 'true', 's'], true);
-                                    $temLaudoPcd = (bool) ($inscricao->tem_laudo_pcd ?? false);
-                                @endphp
-                                @if($isPcd)
-                                    @if($temLaudoPcd && $perms['visualizar_laudo'])
-                                        <button type="button"
-                                                wire:click.stop="abrirModalLaudoPcd({{ $inscricao->id }})"
-                                                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 hover:bg-indigo-100 hover:border-indigo-400 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-700 transition cursor-pointer shadow-2xs"
-                                                title="PcD ({{ $inscricao->natureza_deficiencia ?: 'Deficiência declarada' }}) — Clique para visualizar ou baixar o Laudo Médico">
-                                            <i class="ph-fill ph-wheelchair text-xs"></i>
-                                            <span>Sim</span>
-                                            <i class="ph-bold ph-file-text text-xs text-purpura-600 dark:text-purpura-400 ml-0.5"></i>
-                                        </button>
-                                    @else
-                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-800"
-                                              title="PcD: {{ $inscricao->natureza_deficiencia ?: 'Deficiência declarada' }}">
-                                            <i class="ph-fill ph-wheelchair text-xs"></i> Sim
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap">
+                            @if($perms['legado'])
+                                <div class="inline-flex items-center justify-center gap-1.5" title="{{ $inscricao->legado ? 'Registro Legado: clique para liberar edição' : 'Clique para marcar como Legado (somente leitura)' }}">
+                                    <x-toggle :status="(bool) $inscricao->legado" action="toggleLegado({{ $inscricao->id }})" />
+                                    @if($inscricao->legado)
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800">
+                                            Legado
                                         </span>
                                     @endif
+                                </div>
+                            @else
+                                @if($inscricao->legado)
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800">
+                                        <i class="ph-fill ph-archive text-xs"></i> Legado
+                                    </span>
                                 @else
                                     <span class="text-xs text-gray-300 dark:text-gray-600">-</span>
                                 @endif
-                            </td>
+                            @endif
+                        </td>
 
-                            {{-- COLUNA DE FLAGS DE CONTATO: E-MAIL, WHATSAPP E TELEFONE --}}
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap">
-                                @php
-                                    $cMap      = $contatosResumoMap[$inscricao->id] ?? [];
-                                    $qtdEmail  = $cMap['email']['total'] ?? 0;
-                                    $temEmail  = $qtdEmail > 0;
-                                    $respEmail = $cMap['email']['teve_resposta'] ?? false;
-
-                                    $qtdWpp    = $cMap['whatsapp']['total'] ?? 0;
-                                    $temWpp    = $qtdWpp > 0;
-                                    $respWpp   = $cMap['whatsapp']['teve_resposta'] ?? false;
-
-                                    $qtdTel    = $cMap['telefone']['total'] ?? 0;
-                                    $temTel    = $qtdTel > 0;
-                                    $respTel   = $cMap['telefone']['teve_resposta'] ?? false;
-                                    $podeRegistrarContato = $perms['registrar_contato'];
-                                @endphp
-                                <div class="inline-flex items-center justify-center gap-1.5">
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap">
+                            @if($isPcd)
+                                @if($temLaudoPcd && $perms['visualizar_laudo'])
                                     <button type="button"
-                                            @if($podeRegistrarContato) wire:click="abrirModalContato({{ $inscricao->id }}, 'email')" @else disabled @endif
-                                            class="relative w-7 h-7 rounded-lg flex items-center justify-center border transition-all shadow-2xs {{ $temEmail ? 'bg-blue-600 text-white border-blue-700' : 'bg-gray-50 text-gray-400 border-gray-200 dark:bg-gray-800 dark:border-gray-700' }} {{ $podeRegistrarContato ? ($temEmail ? 'hover:bg-blue-700' : 'hover:text-blue-600 hover:border-blue-300') : 'cursor-default opacity-80' }}"
-                                            title="{{ $temEmail ? 'E-mail: ' . $qtdEmail . ' tentativa(s) registrada(s)' . ($respEmail ? ' (Respondido)' : '') : 'Contato por E-mail' }}">
-                                        <i class="{{ $temEmail ? 'ph-fill' : 'ph-bold' }} ph-envelope-simple text-sm"></i>
-                                        @if($respEmail)
-                                            <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-gray-900"></span>
-                                        @endif
+                                            wire:click.stop="abrirModalLaudoPcd({{ $inscricao->id }})"
+                                            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 hover:bg-indigo-100 hover:border-indigo-400 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-700 transition cursor-pointer shadow-2xs"
+                                            title="PcD ({{ $inscricao->natureza_deficiencia ?: 'Deficiência declarada' }}) — Clique para visualizar ou baixar o Laudo Médico">
+                                        <i class="ph-fill ph-wheelchair text-xs"></i>
+                                        <span>Sim</span>
+                                        <i class="ph-bold ph-file-text text-xs text-purpura-600 dark:text-purpura-400 ml-0.5"></i>
                                     </button>
-
-                                    <button type="button"
-                                            @if($podeRegistrarContato) wire:click="abrirModalContato({{ $inscricao->id }}, 'whatsapp')" @else disabled @endif
-                                            class="relative w-7 h-7 rounded-lg flex items-center justify-center border transition-all shadow-2xs {{ $temWpp ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-gray-50 text-gray-400 border-gray-200 dark:bg-gray-800 dark:border-gray-700' }} {{ $podeRegistrarContato ? ($temWpp ? 'hover:bg-emerald-700' : 'hover:text-emerald-600 hover:border-emerald-300') : 'cursor-default opacity-80' }}"
-                                            title="{{ $temWpp ? 'WhatsApp: ' . $qtdWpp . ' tentativa(s) registrada(s)' . ($respWpp ? ' (Respondido)' : '') : 'Contato por WhatsApp' }}">
-                                        <i class="{{ $temWpp ? 'ph-fill' : 'ph-bold' }} ph-whatsapp-logo text-sm"></i>
-                                        @if($respWpp)
-                                            <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white dark:ring-gray-900"></span>
-                                        @endif
-                                    </button>
-
-                                    <button type="button"
-                                            @if($podeRegistrarContato) wire:click="abrirModalContato({{ $inscricao->id }}, 'telefone')" @else disabled @endif
-                                            class="relative w-7 h-7 rounded-lg flex items-center justify-center border transition-all shadow-2xs {{ $temTel ? 'bg-purpura-600 text-white border-purpura-700' : 'bg-gray-50 text-gray-400 border-gray-200 dark:bg-gray-800 dark:border-gray-700' }} {{ $podeRegistrarContato ? ($temTel ? 'hover:bg-purpura-700' : 'hover:text-purpura-600 hover:border-purpura-300') : 'cursor-default opacity-80' }}"
-                                            title="{{ $temTel ? 'Telefone: ' . $qtdTel . ' tentativa(s) registrada(s)' . ($respTel ? ' (Atendido/Respondido)' : '') : 'Contato por Telefone' }}">
-                                        <i class="{{ $temTel ? 'ph-fill' : 'ph-bold' }} ph-phone-call text-sm"></i>
-                                        @if($respTel)
-                                            <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-gray-900"></span>
-                                        @endif
-                                    </button>
-                                </div>
-                            </td>
-
-                            {{-- COLUNA: DISPARO DO GATILHO INSCRICAO.FINALIZADA --}}
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap">
-                                @php
-                                    $statusFin = $statusFinalizacaoMap[$inscricao->id] ?? ['tipo' => null, 'data' => null];
-                                @endphp
-                                @if($statusFin['tipo'] === 'ambos')
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purpura-50 text-purpura-700 border border-purpura-200"
-                                          title="Enviado por E-mail e WhatsApp em {{ $statusFin['data'] }}">
-                                        <i class="ph-fill ph-envelope-simple"></i>
-                                        <i class="ph-fill ph-whatsapp-logo"></i>
-                                        <span>Ambos</span>
-                                    </span>
-                                @elseif($statusFin['tipo'] === 'whatsapp')
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                          title="Enviado por WhatsApp em {{ $statusFin['data'] }}">
-                                        <i class="ph-fill ph-whatsapp-logo"></i>
-                                        <span>WhatsApp</span>
-                                    </span>
-                                @elseif($statusFin['tipo'] === 'email')
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200"
-                                          title="Enviado por E-mail em {{ $statusFin['data'] }}">
-                                        <i class="ph-fill ph-envelope-simple"></i>
-                                        <span>E-mail</span>
-                                    </span>
                                 @else
-                                    <span class="text-[11px] text-gray-300 dark:text-gray-600" title="Nenhuma comunicação do gatilho inscricao.finalizada disparada">-</span>
-                                @endif
-                            </td>
-
-                            <td class="px-4 py-1.5 whitespace-nowrap">
-                                @if($inscricao->origem === 'importacao')
-                                    <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1.5"><i class="ph-bold ph-upload-simple"></i> Importação</span>
-                                @elseif($inscricao->origem === 'manual')
-                                    <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1.5"><i class="ph-bold ph-hand-pointing"></i> Manual</span>
-                                @else
-                                    <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1.5"><i class="ph-bold ph-globe"></i> Formulário</span>
-                                @endif
-                            </td>
-
-                            <td class="px-4 py-1.5 whitespace-nowrap">
-                                <div class="font-medium text-gray-700 text-[13px] dark:text-gray-300 truncate max-w-[150px]">{{ $inscricao->curso->nome ?? 'Não selecionado' }}</div>
-                                <div class="text-[11px] text-gray-400 truncate max-w-[150px]">{{ $inscricao->unidade->nome ?? '-' }}</div>
-                            </td>
-
-                            <td class="px-4 py-1.5 text-[13px] text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                                @if($inscricao->etapa_atual == 99)
-                                    <span class="font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5"><i class="ph-bold ph-check-circle"></i> Finalizado</span>
-                                @elseif($inscricao->etapa_atual == 100)
-                                    <span class="font-medium text-orange-500 flex items-center gap-1.5"><i class="ph-bold ph-clock"></i> Em Espera</span>
-                                @else
-                                    Passo {{ $inscricao->etapa_atual }}
-                                @endif
-                            </td>
-
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap">
-                                <span class="font-bold text-gray-800 dark:text-gray-200">
-                                    {{ $inscricao->pontuacao_total ?? 0 }}
-                                </span>
-                            </td>
-
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap">
-                                @if($inscricao->posicao_ranking_geral)
-                                    <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400">
-                                        {{ $inscricao->posicao_ranking_geral }}º
-                                    </span>
-                                @else
-                                    <span class="text-gray-300 dark:text-gray-600">-</span>
-                                @endif
-                            </td>
-
-                            <td class="px-4 py-1.5 whitespace-nowrap">
-                                @php $corHex = $inscricao->statusInscricao->cor ?? '#9CA3AF'; @endphp
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider rounded border" style="background-color: {{ $corHex }}10; color: {{ $corHex }}; border-color: {{ $corHex }}30;">
-                                    <span class="w-1.5 h-1.5 rounded-full" style="background-color: {{ $corHex }};"></span>
-                                    {{ $inscricao->statusInscricao->nome ?? 'Pendente' }}
-                                </span>
-                            </td>
-
-                            <td class="px-4 py-1.5 text-center whitespace-nowrap">
-                                @php
-                                    $isMatriculadoRow = $inscricao->student_id ? (bool) ($matriculadosMap[$inscricao->student_id] ?? false) : false;
-                                @endphp
-                                @if(!$inscricao->legado && $perms['matricular'])
-                                    <div class="inline-flex items-center justify-center gap-1.5"
-                                         title="{{ $isMatriculadoRow ? 'Matriculado (acesso do estudante ativo)' : 'Ativar matrícula e criar acesso do estudante' }}">
-                                        <x-toggle :status="$isMatriculadoRow" action="toggleMatriculaInscricao({{ $inscricao->id }})" />
-                                        <span class="text-[10px] font-semibold {{ $isMatriculadoRow ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
-                                            {{ $isMatriculadoRow ? 'Sim' : 'Não' }}
-                                        </span>
-                                    </div>
-                                @else
-                                    <span class="text-[11px] font-medium {{ $isMatriculadoRow ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
-                                        {{ $isMatriculadoRow ? 'Matriculado' : '-' }}
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-800"
+                                          title="PcD: {{ $inscricao->natureza_deficiencia ?: 'Deficiência declarada' }}">
+                                        <i class="ph-fill ph-wheelchair text-xs"></i> Sim
                                     </span>
                                 @endif
-                            </td>
+                            @else
+                                <span class="text-xs text-gray-300 dark:text-gray-600">-</span>
+                            @endif
+                        </td>
 
-                            <td class="px-4 py-1.5 text-right whitespace-nowrap">
-                                <div class="flex items-center justify-end gap-1">
-                                    @if($perms['visualizar_comunicados'])
-                                        <button type="button"
-                                                wire:click="abrirDrawerComunicacoes({{ $inscricao->id }})"
-                                                class="p-1.5 text-indigo-600 transition-colors rounded hover:text-indigo-800 hover:bg-indigo-50 dark:hover:bg-gray-600"
-                                                title="Ver Comunicações Disparadas (Todas, WhatsApp e E-mail)">
-                                            <i class="text-lg ph-bold ph-chats-circle"></i>
-                                        </button>
+                        {{-- COLUNA DE FLAGS DE CONTATO: E-MAIL, WHATSAPP E TELEFONE --}}
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap">
+                            <div class="inline-flex items-center justify-center gap-1.5">
+                                <button type="button"
+                                        @if($perms['registrar_contato']) wire:click="abrirModalContato({{ $inscricao->id }}, 'email')" @else disabled @endif
+                                        class="relative w-7 h-7 rounded-lg flex items-center justify-center border transition-all shadow-2xs {{ $temEmail ? 'bg-blue-600 text-white border-blue-700' : 'bg-gray-50 text-gray-400 border-gray-200 dark:bg-gray-800 dark:border-gray-700' }} {{ $perms['registrar_contato'] ? ($temEmail ? 'hover:bg-blue-700' : 'hover:text-blue-600 hover:border-blue-300') : 'cursor-default opacity-80' }}"
+                                        title="{{ $temEmail ? 'E-mail: ' . $qtdEmail . ' tentativa(s) registrada(s)' . ($respEmail ? ' (Respondido)' : '') : 'Contato por E-mail' }}">
+                                    <i class="{{ $temEmail ? 'ph-fill' : 'ph-bold' }} ph-envelope-simple text-sm"></i>
+                                    @if($respEmail)
+                                        <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-gray-900"></span>
                                     @endif
+                                </button>
 
-                                    @if($perms['retomar'])
-                                        <button type="button"
-                                            @click="
-                                                $wire.gerarLinkRetomada({{ $inscricao->id }});
-                                                window.addEventListener('copiar-para-clipboard', event => {
-                                                    navigator.clipboard.writeText(event.detail.text);
-                                                }, { once: true });
-                                            "
+                                <button type="button"
+                                        @if($perms['registrar_contato']) wire:click="abrirModalContato({{ $inscricao->id }}, 'whatsapp')" @else disabled @endif
+                                        class="relative w-7 h-7 rounded-lg flex items-center justify-center border transition-all shadow-2xs {{ $temWpp ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-gray-50 text-gray-400 border-gray-200 dark:bg-gray-800 dark:border-gray-700' }} {{ $perms['registrar_contato'] ? ($temWpp ? 'hover:bg-emerald-700' : 'hover:text-emerald-600 hover:border-emerald-300') : 'cursor-default opacity-80' }}"
+                                        title="{{ $temWpp ? 'WhatsApp: ' . $qtdWpp . ' tentativa(s) registrada(s)' . ($respWpp ? ' (Respondido)' : '') : 'Contato por WhatsApp' }}">
+                                    <i class="{{ $temWpp ? 'ph-fill' : 'ph-bold' }} ph-whatsapp-logo text-sm"></i>
+                                    @if($respWpp)
+                                        <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white dark:ring-gray-900"></span>
+                                    @endif
+                                </button>
+
+                                <button type="button"
+                                        @if($perms['registrar_contato']) wire:click="abrirModalContato({{ $inscricao->id }}, 'telefone')" @else disabled @endif
+                                        class="relative w-7 h-7 rounded-lg flex items-center justify-center border transition-all shadow-2xs {{ $temTel ? 'bg-purpura-600 text-white border-purpura-700' : 'bg-gray-50 text-gray-400 border-gray-200 dark:bg-gray-800 dark:border-gray-700' }} {{ $perms['registrar_contato'] ? ($temTel ? 'hover:bg-purpura-700' : 'hover:text-purpura-600 hover:border-purpura-300') : 'cursor-default opacity-80' }}"
+                                        title="{{ $temTel ? 'Telefone: ' . $qtdTel . ' tentativa(s) registrada(s)' . ($respTel ? ' (Atendido/Respondido)' : '') : 'Contato por Telefone' }}">
+                                    <i class="{{ $temTel ? 'ph-fill' : 'ph-bold' }} ph-phone-call text-sm"></i>
+                                    @if($respTel)
+                                        <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-gray-900"></span>
+                                    @endif
+                                </button>
+                            </div>
+                        </td>
+
+                        {{-- COLUNA: DISPARO DO GATILHO INSCRICAO.FINALIZADA --}}
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap">
+                            @if($statusFin['tipo'] === 'ambos')
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purpura-50 text-purpura-700 border border-purpura-200"
+                                      title="Enviado por E-mail e WhatsApp em {{ $statusFin['data'] }}">
+                                    <i class="ph-fill ph-envelope-simple"></i>
+                                    <i class="ph-fill ph-whatsapp-logo"></i>
+                                    <span>Ambos</span>
+                                </span>
+                            @elseif($statusFin['tipo'] === 'whatsapp')
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      title="Enviado por WhatsApp em {{ $statusFin['data'] }}">
+                                    <i class="ph-fill ph-whatsapp-logo"></i>
+                                    <span>WhatsApp</span>
+                                </span>
+                            @elseif($statusFin['tipo'] === 'email')
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200"
+                                      title="Enviado por E-mail em {{ $statusFin['data'] }}">
+                                    <i class="ph-fill ph-envelope-simple"></i>
+                                    <span>E-mail</span>
+                                </span>
+                            @else
+                                <span class="text-[11px] text-gray-300 dark:text-gray-600" title="Nenhuma comunicação do gatilho inscricao.finalizada disparada">-</span>
+                            @endif
+                        </td>
+
+                        <td class="px-4 py-1.5 whitespace-nowrap">
+                            @if($inscricao->origem === 'importacao')
+                                <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1.5"><i class="ph-bold ph-upload-simple"></i> Importação</span>
+                            @elseif($inscricao->origem === 'manual')
+                                <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1.5"><i class="ph-bold ph-hand-pointing"></i> Manual</span>
+                            @else
+                                <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1.5"><i class="ph-bold ph-globe"></i> Formulário</span>
+                            @endif
+                        </td>
+
+                        <td class="px-4 py-1.5 whitespace-nowrap">
+                            <div class="font-medium text-gray-700 text-[13px] dark:text-gray-300 truncate max-w-[150px]">{{ $inscricao->curso->nome ?? 'Não selecionado' }}</div>
+                            <div class="text-[11px] text-gray-400 truncate max-w-[150px]">{{ $inscricao->unidade->nome ?? '-' }}</div>
+                        </td>
+
+                        <td class="px-4 py-1.5 text-[13px] text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                            @if($inscricao->etapa_atual == 99)
+                                <span class="font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5"><i class="ph-bold ph-check-circle"></i> Finalizado</span>
+                            @elseif($inscricao->etapa_atual == 100)
+                                <span class="font-medium text-orange-500 flex items-center gap-1.5"><i class="ph-bold ph-clock"></i> Em Espera</span>
+                            @else
+                                Passo {{ $inscricao->etapa_atual }}
+                            @endif
+                        </td>
+
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap">
+                            <span class="font-bold text-gray-800 dark:text-gray-200">
+                                {{ $inscricao->pontuacao_total ?? 0 }}
+                            </span>
+                        </td>
+
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap">
+                            @if($inscricao->posicao_ranking_geral)
+                                <span class="text-[13px] font-medium text-gray-600 dark:text-gray-400">
+                                    {{ $inscricao->posicao_ranking_geral }}º
+                                </span>
+                            @else
+                                <span class="text-gray-300 dark:text-gray-600">-</span>
+                            @endif
+                        </td>
+
+                        <td class="px-4 py-1.5 whitespace-nowrap">
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider rounded border" style="background-color: {{ $corHex }}10; color: {{ $corHex }}; border-color: {{ $corHex }}30;">
+                                <span class="w-1.5 h-1.5 rounded-full" style="background-color: {{ $corHex }};"></span>
+                                {{ $inscricao->statusInscricao->nome ?? 'Pendente' }}
+                            </span>
+                        </td>
+
+                        <td class="px-4 py-1.5 text-center whitespace-nowrap">
+                            @if(!$inscricao->legado && $perms['matricular'])
+                                <div class="inline-flex items-center justify-center gap-1.5"
+                                     title="{{ $isMatriculadoRow ? 'Matriculado (acesso do estudante ativo)' : 'Ativar matrícula e criar acesso do estudante' }}">
+                                    <x-toggle :status="$isMatriculadoRow" action="toggleMatriculaInscricao({{ $inscricao->id }})" />
+                                    <span class="text-[10px] font-semibold {{ $isMatriculadoRow ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
+                                        {{ $isMatriculadoRow ? 'Sim' : 'Não' }}
+                                    </span>
+                                </div>
+                            @else
+                                <span class="text-[11px] font-medium {{ $isMatriculadoRow ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400' }}">
+                                    {{ $isMatriculadoRow ? 'Matriculado' : '-' }}
+                                </span>
+                            @endif
+                        </td>
+
+                        <td class="px-4 py-1.5 text-right whitespace-nowrap">
+                            <div class="flex items-center justify-end gap-1">
+                                @if($perms['visualizar_comunicados'])
+                                    <button type="button"
+                                            wire:click="abrirDrawerComunicacoes({{ $inscricao->id }})"
+                                            class="p-1.5 text-indigo-600 transition-colors rounded hover:text-indigo-800 hover:bg-indigo-50 dark:hover:bg-gray-600"
+                                            title="Ver Comunicações Disparadas (Todas, WhatsApp e E-mail)">
+                                        <i class="text-lg ph-bold ph-chats-circle"></i>
+                                    </button>
+                                @endif
+
+                                @if($perms['retomar'])
+                                    <button type="button"
+                                            wire:click="gerarLinkRetomada({{ $inscricao->id }})"
                                             class="p-1.5 text-gray-400 transition-colors rounded hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600"
                                             title="Copiar Link de Retomada">
-                                            <i class="text-lg ph-bold ph-link"></i>
-                                        </button>
-                                    @endif
+                                        <i class="text-lg ph-bold ph-link"></i>
+                                    </button>
+                                @endif
 
-                                    @if($this->inscricaoPodeEnviarDocumentos($inscricao) && ($perms['enviar_docs'] || $perms['validar_docs']))
-                                        <button type="button"
-                                                wire:click="abrirModalDocumentacao({{ $inscricao->id }})"
-                                                class="p-1.5 text-purpura-600 bg-purpura-50 hover:bg-purpura-100 border border-purpura-200 transition-colors rounded dark:bg-purpura-900/30 dark:border-purpura-800 dark:text-purpura-300"
-                                                title="Enviar / Gerenciar Documentação Exigida de Matrícula">
-                                            <i class="text-lg ph-fill ph-folder-open"></i>
-                                        </button>
-                                    @endif
+                                @if($podeEnviarDocsLinha && ($perms['enviar_docs'] || $perms['validar_docs']))
+                                    <button type="button"
+                                            wire:click="abrirModalDocumentacao({{ $inscricao->id }})"
+                                            class="p-1.5 text-purpura-600 bg-purpura-50 hover:bg-purpura-100 border border-purpura-200 transition-colors rounded dark:bg-purpura-900/30 dark:border-purpura-800 dark:text-purpura-300"
+                                            title="Enviar / Gerenciar Documentação Exigida de Matrícula">
+                                        <i class="text-lg ph-fill ph-folder-open"></i>
+                                    </button>
+                                @endif
 
-                                    @if($perms['baixar_fichar'])
-                                        <button type="button"
-                                                wire:click="baixarFichaInscricaoPdf({{ $inscricao->id }})"
-                                                wire:loading.attr="disabled"
-                                                class="p-1.5 text-gray-400 transition-colors rounded hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-600"
-                                                title="Baixar Ficha de Inscrição (PDF)">
-                                            <i class="text-lg ph-bold ph-file-pdf"></i>
-                                        </button>
-                                    @endif
+                                @if($perms['baixar_fichar'])
+                                    <button type="button"
+                                            wire:click="baixarFichaInscricaoPdf({{ $inscricao->id }})"
+                                            wire:loading.attr="disabled"
+                                            class="p-1.5 text-gray-400 transition-colors rounded hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-600"
+                                            title="Baixar Ficha de Inscrição (PDF)">
+                                        <i class="text-lg ph-bold ph-file-pdf"></i>
+                                    </button>
+                                @endif
 
-                                    @if($perms['visualizar'])
-                                        <button wire:click="showQuickView({{ $inscricao->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Visualização Rápida"><i class="text-lg ph ph-info"></i></button>
-                                        <button wire:click="abrirRegras({{ $inscricao->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Visualizar Critérios e Acertos"><i class="text-lg ph ph-star"></i></button>
-                                    @endif
+                                @if($perms['visualizar'])
+                                    <button type="button" wire:click="showQuickView({{ $inscricao->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Visualização Rápida">
+                                        <i class="text-lg ph ph-info"></i>
+                                    </button>
+                                    <button type="button" wire:click="abrirRegras({{ $inscricao->id }})" class="p-1.5 text-gray-400 transition-colors rounded hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Visualizar Critérios e Acertos">
+                                        <i class="text-lg ph ph-star"></i>
+                                    </button>
+                                @endif
 
-                                    @if($perms['detalhar'])
-                                        <a href="{{ route('inscricoes.show', $inscricao->id) }}" class="p-1.5 text-gray-400 font-bold hover:text-blue-400" title="Ver Perfil Completo">
-                                            <i class="text-lg ph-bold ph-eye"></i>
-                                        </a>
-                                    @endif
+                                @if($perms['detalhar'])
+                                    <a href="{{ route('inscricoes.show', $inscricao->id) }}" class="p-1.5 text-gray-400 font-bold hover:text-blue-400" title="Ver Perfil Completo">
+                                        <i class="text-lg ph-bold ph-eye"></i>
+                                    </a>
+                                @endif
 
-                                    @if(!$inscricao->legado && $perms['avancar'])
-                                        <button type="button"
-                                                wire:click="avancarEtapaIndividual({{ $inscricao->id }})"
-                                                class="p-1.5 text-blue-600 transition-colors rounded hover:text-blue-800 hover:bg-blue-50 dark:hover:bg-gray-600"
-                                                title="Avançar Etapa no Funil">
-                                            <i class="text-lg ph-bold ph-arrow-circle-right"></i>
-                                        </button>
-                                    @endif
+                                @if(!$inscricao->legado && $perms['avancar'])
+                                    <button type="button"
+                                            wire:click="avancarEtapaIndividual({{ $inscricao->id }})"
+                                            class="p-1.5 text-blue-600 transition-colors rounded hover:text-blue-800 hover:bg-blue-50 dark:hover:bg-gray-600"
+                                            title="Avançar Etapa no Funil">
+                                        <i class="text-lg ph-bold ph-arrow-circle-right"></i>
+                                    </button>
+                                @endif
 
-                                    @if(!in_array((int) $inscricao->etapa_atual, [99, 100], true) && $perms['comunicar_retomada'])
-                                        <button type="button"
-                                                wire:click="abrirModalContinuidade({{ $inscricao->id }})"
-                                                class="p-1.5 text-amber-600 transition-colors rounded hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-gray-600"
-                                                title="Formulário não concluído (Passo {{ $inscricao->etapa_atual }}) — Disparar Mensagem de Continuidade">
-                                            <i class="text-lg ph-bold ph-clock-clockwise"></i>
-                                        </button>
-                                    @endif
+                                @if(!in_array((int) $inscricao->etapa_atual, [99, 100], true) && $perms['comunicar_retomada'])
+                                    <button type="button"
+                                            wire:click="abrirModalContinuidade({{ $inscricao->id }})"
+                                            class="p-1.5 text-amber-600 transition-colors rounded hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-gray-600"
+                                            title="Formulário não concluído (Passo {{ $inscricao->etapa_atual }}) — Disparar Mensagem de Continuidade">
+                                        <i class="text-lg ph-bold ph-clock-clockwise"></i>
+                                    </button>
+                                @endif
 
-                                    @if($perms['comunicar'])
-                                        <button type="button"
-                                                wire:click="abrirModalPrimeiroContato({{ $inscricao->id }})"
-                                                class="p-1.5 text-emerald-600 transition-colors rounded hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-gray-600"
-                                                title="Disparar 1ª Mensagem de Contato (E-mail / WhatsApp Suri)">
-                                            <i class="text-lg ph-bold ph-paper-plane-tilt"></i>
-                                        </button>
-                                    @endif
+                                @if($perms['comunicar'])
+                                    <button type="button"
+                                            wire:click="abrirModalPrimeiroContato({{ $inscricao->id }})"
+                                            class="p-1.5 text-emerald-600 transition-colors rounded hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-gray-600"
+                                            title="Disparar 1ª Mensagem de Contato (E-mail / WhatsApp Suri)">
+                                        <i class="text-lg ph-bold ph-paper-plane-tilt"></i>
+                                    </button>
+                                @endif
 
-                                    @if(!$inscricao->legado && $perms['excluir'])
-                                        <button wire:click="excluirInscricao({{ $inscricao->id }})" class="p-1.5 text-gray-400 hover:text-red-600 transition" title="Excluir" onclick="confirm('Excluir permanentemente essa inscrição do sistema?') || event.stopImmediatePropagation()">
-                                            <i class="text-lg ph-bold ph-trash"></i>
-                                        </button>
-                                    @endif
-                                </div>
-                            </td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="14" class="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
-                                <div class="flex flex-col items-center justify-center">
-                                    <i class="ph ph-magnifying-glass text-4xl text-gray-300 dark:text-gray-600 mb-3"></i>
-                                    <p class="font-medium text-gray-600 dark:text-gray-300">Nenhuma inscrição encontrada.</p>
-                                    <p class="text-xs mt-1">Tente ajustar ou limpar os filtros de busca.</p>
-                                </div>
-                            </td>
-                        </tr>
-                    @endforelse
-                @endif
-
-                <x-slot name="gridSlot">
-                    @if($modoExibicao === 'grid')
-                        @foreach($registros as $inscricao)
-                            <div wire:key="card-inscricao-{{ $inscricao->id }}" class="card !p-4 !gap-0 hover:border-gray-300 dark:hover:border-gray-600 transition-colors">
-                                <div class="flex items-center justify-between mb-4 w-full">
-                                    <div class="flex items-center gap-1.5 flex-wrap">
-                                        @php
-                                            $corHex       = $inscricao->statusInscricao->cor ?? '#6B7280';
-                                            $isPcdCard    = in_array(strtolower((string) ($inscricao->possui_deficiencia ?? 'nao')), ['sim', '1', 'true', 's'], true);
-                                            $temLaudoCard = (bool) ($inscricao->tem_laudo_pcd ?? false);
-                                            $partesCard   = preg_split('/\s+/', trim((string) $inscricao->nome)) ?: ['?'];
-                                            $iniciaisCard = mb_strtoupper(mb_substr($partesCard[0] ?? '', 0, 1) . (count($partesCard) > 1 ? mb_substr(end($partesCard), 0, 1) : ''));
-                                        @endphp
-                                        <span class="inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider rounded border" style="background-color: {{ $corHex }}10; color: {{ $corHex }}; border-color: {{ $corHex }}30;">
-                                            <span class="w-1.5 h-1.5 rounded-full" style="background-color: {{ $corHex }};"></span>
-                                            {{ $inscricao->statusInscricao->nome ?? 'Pendente' }}
-                                        </span>
-
-                                        @if($isPcdCard)
-                                            @if($temLaudoCard && $perms['visualizar_laudo'])
-                                                <button type="button"
-                                                        wire:click.stop="abrirModalLaudoPcd({{ $inscricao->id }})"
-                                                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 hover:bg-indigo-100 transition cursor-pointer"
-                                                        title="Clique para visualizar/baixar o Laudo PcD">
-                                                    <i class="ph-fill ph-wheelchair"></i> PcD <i class="ph-bold ph-file-text text-purpura-600"></i>
-                                                </button>
-                                            @else
-                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200" title="PcD: {{ $inscricao->natureza_deficiencia ?: 'Sim' }}">
-                                                    <i class="ph-fill ph-wheelchair"></i> PcD
-                                                </span>
-                                            @endif
-                                        @endif
-                                    </div>
-
-                                    @if($perms['selecionar'])
-                                        <div class="flex items-center gap-2">
-                                            <input type="checkbox" x-model="selecionadas" value="{{ $inscricao->id }}" wire:key="checkbox-card-{{ $inscricao->id }}">
-                                        </div>
-                                    @endif
-                                </div>
-
-                                <div class="flex items-center gap-3 mb-4 w-full">
-                                    <div class="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-sm font-bold shrink-0 select-none">
-                                        {{ $iniciaisCard }}
-                                    </div>
-                                    <div class="overflow-hidden">
-                                        <h4 class="text-sm font-medium text-gray-900 truncate dark:text-white">{{ $inscricao->nome }}</h4>
-                                        <p class="text-xs text-gray-500 truncate dark:text-gray-400">ID: {{ $inscricao->id }} • {{ $inscricao->cpf }}</p>
-                                    </div>
-                                </div>
-
-                                <div class="divider divider--horizontal border-dashed my-2"></div>
-
-                                <div class="flex items-center justify-between mt-2 w-full">
-                                    <div class="flex items-center gap-1.5 text-[10px] font-medium text-gray-600 dark:text-gray-400">
-                                        <i class="text-xs ph-fill ph-{{ $inscricao->origem === 'importacao' ? 'upload-simple' : ($inscricao->origem === 'manual' ? 'hand-pointing' : 'globe') }}"></i>
-                                        @if($inscricao->etapa_atual == 99)
-                                            <span class="text-emerald-600 dark:text-emerald-400">Finalizado</span>
-                                        @elseif($inscricao->etapa_atual == 100)
-                                            <span class="text-orange-500">Em Espera</span>
-                                        @else
-                                            Passo {{ $inscricao->etapa_atual }}
-                                        @endif
-                                    </div>
-                                    <div class="flex flex-col items-end gap-1">
-                                        <div class="text-xs font-bold text-gray-900 dark:text-white">
-                                            {{ $inscricao->pontuacao_total ?? 0 }} pts
-                                        </div>
-                                        <div class="flex flex-wrap justify-end gap-1 mt-1">
-                                            @if($inscricao->posicao_ranking_geral)
-                                                <span class="tag tag--small tag--outline tag--neutral" title="Ranking Geral">G: {{ $inscricao->posicao_ranking_geral }}º</span>
-                                            @endif
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="flex items-center justify-end gap-1 mt-4 pt-4 border-t border-gray-100 dark:border-gray-700 w-full">
-                                    @if($perms['visualizar'])
-                                        <button wire:click="showQuickView({{ $inscricao->id }})" class="p-1.5 text-gray-400 hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-700 rounded-md transition" title="Visualização Rápida"><i class="text-lg ph ph-info"></i></button>
-                                    @endif
-                                    @if($perms['detalhar'])
-                                        <a href="{{ route('inscricoes.show', $inscricao->id) }}" class="p-1.5 text-gray-400 hover:text-gray-900 hover:bg-gray-100 dark:hover:text-white dark:hover:bg-gray-700 rounded-md transition" title="Ver Perfil Completo"><i class="text-lg ph ph-arrow-right"></i></a>
-                                    @endif
-                                    @if(!$inscricao->legado && $perms['excluir'])
-                                        <button wire:click="excluirInscricao({{ $inscricao->id }})" class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-700 rounded-md transition" title="Excluir" onclick="confirm('Excluir permanentemente essa inscrição?') || event.stopImmediatePropagation()"><i class="text-lg ph ph-trash"></i></button>
-                                    @endif
-                                </div>
-
+                                @if(!$inscricao->legado && $perms['excluir'])
+                                    <button type="button" wire:click="excluirInscricao({{ $inscricao->id }})" class="p-1.5 text-gray-400 hover:text-red-600 transition" title="Excluir" onclick="confirm('Excluir permanentemente essa inscrição do sistema?') || event.stopImmediatePropagation()">
+                                        <i class="text-lg ph-bold ph-trash"></i>
+                                    </button>
+                                @endif
                             </div>
-                        @endforeach
-                    @endif
-                </x-slot>
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="14" class="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                            <div class="flex flex-col items-center justify-center">
+                                <i class="ph ph-magnifying-glass text-4xl text-gray-300 dark:text-gray-600 mb-3"></i>
+                                <p class="font-medium text-gray-600 dark:text-gray-300">Nenhuma inscrição encontrada.</p>
+                                <p class="text-xs mt-1">Tente ajustar ou limpar os filtros de busca.</p>
+                            </div>
+                        </td>
+                    </tr>
+                @endforelse
 
             </x-table>
         </div>
     </div>
 
-    {{-- MODAL DE LOTE E OUTROS --}}
+    {{-- MODAL DE ALTERAÇÃO EM LOTE --}}
     @if($modalLoteAberto)
         <div class="fixed inset-0 z-[100] flex flex-col bg-gray-50 dark:bg-gray-900 overflow-hidden">
             <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-4 lg:px-8 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 shadow-sm shrink-0">
                 <div class="flex items-center gap-4 w-full md:w-auto">
-                    <button wire:click="$set('modalLoteAberto', false)" class="p-2 text-gray-400 hover:text-gray-900 hover:bg-gray-100 dark:hover:bg-gray-700 dark:hover:text-white rounded-md transition" title="Fechar e Cancelar">
+                    <button type="button" wire:click="$set('modalLoteAberto', false)" class="p-2 text-gray-400 hover:text-gray-900 hover:bg-gray-100 dark:hover:bg-gray-700 dark:hover:text-white rounded-md transition" title="Fechar e Cancelar">
                         <i class="text-xl ph-bold ph-x"></i>
                     </button>
                     <div>
@@ -770,7 +681,7 @@
                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Selecionou <strong>{{ count($selecionadas) }}</strong> inscrições para alterar simultaneamente.</p>
                     </div>
                 </div>
-                
+
                 <div class="flex items-center gap-3 w-full md:w-auto bg-gray-50 dark:bg-gray-900 p-2 lg:px-4 rounded-lg border border-gray-200 dark:border-gray-700">
                     <span class="text-xs font-medium text-gray-600 dark:text-gray-400 uppercase hidden lg:block">Mover para:</span>
                     <select wire:model="novoStatusId" class="w-full md:w-56 font-medium text-sm border-gray-300">
@@ -779,12 +690,12 @@
                             <option value="{{ $id }}">{{ $nome }}</option>
                         @endforeach
                     </select>
-                    <button wire:click="salvarStatusEmLote" class="btn btn--primary btn--medium whitespace-nowrap bg-blue-600 hover:bg-blue-700 border-none">
+                    <button type="button" wire:click="salvarStatusEmLote" wire:loading.attr="disabled" class="btn btn--primary btn--medium whitespace-nowrap bg-blue-600 hover:bg-blue-700 border-none disabled:opacity-60">
                         Confirmar Ação
                     </button>
                 </div>
             </div>
-            
+
             <div class="flex-1 overflow-auto p-4 md:p-6 lg:px-8 custom-scrollbar">
                 <div class="max-w-7xl mx-auto card !p-0 overflow-hidden">
                     <div class="overflow-x-auto w-full">
@@ -800,9 +711,10 @@
                             </thead>
                             <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                                 @foreach($this->getInscricoesModal() as $insc)
+                                    @php $corHexStatus = $insc->statusInscricao->cor ?? '#9CA3AF'; @endphp
                                     <tr class="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors" wire:key="lote-{{ $insc->id }}">
                                         <td class="p-3 text-center">
-                                            <button wire:click="desmarcarIndividual({{ $insc->id }})" class="text-gray-400 hover:text-red-500 transition">
+                                            <button type="button" wire:click="desmarcarIndividual({{ $insc->id }})" class="text-gray-400 hover:text-red-500 transition">
                                                 <i class="ph-bold ph-minus-circle text-lg"></i>
                                             </button>
                                         </td>
@@ -820,7 +732,6 @@
                                             </span>
                                         </td>
                                         <td class="p-3">
-                                            @php $corHexStatus = $insc->statusInscricao->cor ?? '#9CA3AF'; @endphp
                                             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider rounded border" style="background-color: {{ $corHexStatus }}10; color: {{ $corHexStatus }}; border-color: {{ $corHexStatus }}30;">
                                                 <span class="w-1.5 h-1.5 rounded-full" style="background-color: {{ $corHexStatus }};"></span>
                                                 {{ $insc->statusInscricao->nome ?? 'Pendente' }}
@@ -836,33 +747,38 @@
         </div>
     @endif
 
-    {{-- MODAL DE SELEÇÃO AVANÇADA --}}
+    {{-- MODAL DE SELEÇÃO AVANÇADA (INTERAÇÃO INSTANTÂNEA EM ALPINE) --}}
     @if($modalSelecaoAvancadaAberto)
-        <div class="fixed inset-0 z-[110] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-4">
+        <div x-data="{
+                preencherVagas: $wire.entangle('selecaoPreencherVagas'),
+                qtd: $wire.entangle('selecaoQtd')
+             }"
+             class="fixed inset-0 z-[110] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-4">
             <div class="card !w-full !max-w-2xl !p-0 shadow-2xl overflow-hidden">
-                
+
                 <div class="flex items-center justify-between p-5 border-b border-gray-200 dark:border-gray-800 w-full bg-gray-50/50 dark:bg-gray-800/50">
                     <div>
                         <h3 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2"><i class="ph-fill ph-faders text-purpura-500"></i> Seleção Inteligente</h3>
                         <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Defina os parâmetros para capturar candidatos em lote.</p>
                     </div>
-                    <button wire:click="$set('modalSelecaoAvancadaAberto', false)" class="text-gray-400 hover:text-gray-900 dark:hover:text-white transition"><i class="text-xl ph ph-x"></i></button>
+                    <button type="button" wire:click="$set('modalSelecaoAvancadaAberto', false)" class="text-gray-400 hover:text-gray-900 dark:hover:text-white transition"><i class="text-xl ph ph-x"></i></button>
                 </div>
-                
+
                 <div class="p-6 space-y-5 overflow-y-auto max-h-[60vh] w-full">
-                    <label class="flex items-start gap-3 p-4 transition border rounded-xl cursor-pointer hover:bg-purpura-50 dark:hover:bg-gray-800 {{ $selecaoPreencherVagas ? 'border-purpura-500 bg-purpura-50/50 dark:bg-purpura-900/30 ring-1 ring-purpura-500' : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900' }}">
-                        <input type="checkbox" wire:model.live="selecaoPreencherVagas" class="mt-0.5 w-4 h-4 text-purpura-600 rounded border-gray-300">
+                    <label class="flex items-start gap-3 p-4 transition border rounded-xl cursor-pointer hover:bg-purpura-50 dark:hover:bg-gray-800"
+                           :class="preencherVagas ? 'border-purpura-500 bg-purpura-50/50 dark:bg-purpura-900/30 ring-1 ring-purpura-500' : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900'">
+                        <input type="checkbox" x-model="preencherVagas" class="mt-0.5 w-4 h-4 text-purpura-600 rounded border-gray-300">
                         <div class="flex flex-col">
                             <span class="font-medium text-gray-900 text-sm dark:text-white">Preencher Vagas Automaticamente</span>
                             <span class="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">O sistema lerá as matrizes de ofertas do semestre e selecionará o Top X de cada turma exatamente até o limite configurado de vagas de cada uma.</span>
                         </div>
                     </label>
 
-                    @if(!$selecaoPreencherVagas)
+                    <div x-show="!preencherVagas" x-cloak class="space-y-4">
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-gray-100 dark:border-gray-800">
                             <div>
                                 <label class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 block">Quantidade</label>
-                                <input type="number" wire:model="selecaoQtd" min="1" class="w-full">
+                                <input type="number" x-model.number="qtd" min="1" class="w-full">
                             </div>
                             <div>
                                 <label class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 block">Base de Referência</label>
@@ -877,16 +793,16 @@
                         <div>
                             <label class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 block">Modo de Seleção</label>
                             <select wire:model="selecaoModo" class="w-full">
-                                <option value="global">Selecionar os {{$selecaoQtd}} melhores do contexto atual</option>
-                                <option value="por_turma">Selecionar os {{$selecaoQtd}} melhores DE CADA Turma (Unidade + Curso + Turno)</option>
+                                <option value="global" x-text="'Selecionar os ' + (qtd || 0) + ' melhores do contexto atual'">Selecionar os {{ $selecaoQtd }} melhores do contexto atual</option>
+                                <option value="por_turma" x-text="'Selecionar os ' + (qtd || 0) + ' melhores DE CADA Turma (Unidade + Curso + Turno)'">Selecionar os {{ $selecaoQtd }} melhores DE CADA Turma (Unidade + Curso + Turno)</option>
                             </select>
                         </div>
-                    @endif
+                    </div>
                 </div>
-                
+
                 <div class="flex justify-end gap-3 p-5 border-t bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-800 w-full">
-                    <button wire:click="$set('modalSelecaoAvancadaAberto', false)" class="btn btn--secondary btn--medium">Cancelar</button>
-                    <button wire:click="executarSelecaoAvancada" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none">
+                    <button type="button" wire:click="$set('modalSelecaoAvancadaAberto', false)" class="btn btn--secondary btn--medium">Cancelar</button>
+                    <button type="button" wire:click="executarSelecaoAvancada" wire:loading.attr="disabled" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none disabled:opacity-60">
                         <i class="ph-bold ph-magic-wand"></i> Executar Filtro
                     </button>
                 </div>
@@ -896,8 +812,8 @@
 
     @if(count($this->fabActions) > 0)
         <x-fab :actions="$this->fabActions"
-        main-color="bg-purpura-600 hover:bg-purpura-700"
-        mainIcon="ph ph-plus" />
+               main-color="bg-purpura-600 hover:bg-purpura-700"
+               mainIcon="ph ph-plus" />
     @endif
 
     {{-- MODAL DE NOVA INSCRIÇÃO --}}
@@ -906,11 +822,11 @@
             <div class="card !w-full !max-w-md !p-0 shadow-2xl overflow-hidden">
                 <div class="flex items-center justify-between p-5 border-b border-gray-200 dark:border-gray-800 w-full bg-gray-50/50 dark:bg-gray-800/50">
                     <h3 class="text-lg font-semibold text-gray-900 dark:text-white tracking-tight">Cadastrar Nova Inscrição</h3>
-                    <button wire:click="fecharModal" class="text-gray-400 hover:text-gray-900 dark:hover:text-white transition"><i class="text-xl ph ph-x"></i></button>
+                    <button type="button" wire:click="fecharModal" class="text-gray-400 hover:text-gray-900 dark:hover:text-white transition"><i class="text-xl ph ph-x"></i></button>
                 </div>
 
                 <form wire:submit.prevent="salvarNovaInscricao" class="p-6 space-y-4">
-                    
+
                     <div class="bg-blue-50 border border-blue-100 dark:bg-blue-900/20 dark:border-blue-800 p-4 rounded-lg text-sm text-blue-800 dark:text-blue-300 font-medium mb-4 flex items-start gap-3">
                         <i class="ph-fill ph-info text-xl text-blue-500 mt-0.5"></i>
                         <p class="leading-snug">O candidato receberá o link seguro de retoma no e-mail para concluir as demais etapas académicas após a efetivação deste registo.</p>
@@ -921,7 +837,7 @@
                         <input type="text" wire:model="nome" class="w-full" required>
                         @error('nome') <span class="text-red-500 text-[11px] font-medium mt-1 block">{{ $message }}</span> @enderror
                     </div>
-                    
+
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 block">CPF <span class="text-red-500">*</span></label>
@@ -940,7 +856,7 @@
                         <input type="email" wire:model="email" class="w-full" required>
                         @error('email') <span class="text-red-500 text-[11px] font-medium mt-1 block">{{ $message }}</span> @enderror
                     </div>
-                    
+
                     <div>
                         <label class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 block">Ciclo de Ingresso <span class="text-red-500">*</span></label>
                         <select wire:model="ciclo_id" class="w-full" required>
@@ -951,12 +867,12 @@
                         </select>
                         @error('ciclo_id') <span class="text-red-500 text-[11px] font-medium mt-1 block">{{ $message }}</span> @enderror
                     </div>
-                    
+
                     <div class="flex justify-end gap-3 pt-5 mt-2 border-t border-gray-200 dark:border-gray-800">
                         <button type="button" wire:click="fecharModal" class="btn btn--secondary btn--medium">Cancelar</button>
-                        <button type="submit" wire:loading.attr="disabled" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none">
-                            <span wire:loading.remove>Salvar e Processar</span>
-                            <span wire:loading>Aguarde...</span>
+                        <button type="submit" wire:loading.attr="disabled" wire:target="salvarNovaInscricao" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none disabled:opacity-60">
+                            <span wire:loading.remove wire:target="salvarNovaInscricao">Salvar e Processar</span>
+                            <span wire:loading wire:target="salvarNovaInscricao">Aguarde...</span>
                         </button>
                     </div>
                 </form>
@@ -972,9 +888,9 @@
                     <h3 class="text-lg font-semibold text-red-700 dark:text-red-400 flex items-center gap-2">
                         <i class="ph-fill ph-warning-circle text-2xl"></i> Alerta Anti-Spam (E-mail / WhatsApp Suri)
                     </h3>
-                    <button wire:click="cancelarAntiSpam" class="text-gray-400 hover:text-red-600 transition"><i class="ph-bold ph-x text-xl"></i></button>
+                    <button type="button" wire:click="cancelarAntiSpam" class="text-gray-400 hover:text-red-600 transition"><i class="ph-bold ph-x text-xl"></i></button>
                 </div>
-                
+
                 <div class="p-6 overflow-y-auto custom-scrollbar w-full max-h-[55vh]">
                     <p class="text-sm text-gray-700 dark:text-gray-300 mb-4 font-medium leading-relaxed">
                         O sistema detectou que <strong>{{ count($conflitosAntiSpam) }}</strong> {{ count($conflitosAntiSpam) == 1 ? 'candidato já recebeu' : 'candidatos já receberam' }} a comunicação automática (E-mail e/ou WhatsApp) configurada para a etapa <strong>{{ $acaoPendenteNomeStatus ?? 'selecionada' }}</strong>.
@@ -1016,7 +932,7 @@
                                                 @endif
                                             </td>
                                             <td class="px-4 py-3 text-right">
-                                                <button wire:click="removerConflitoAntiSpam({{ $conflito['id'] }})" class="btn btn--secondary btn--small !text-red-600 !border-red-200 hover:!bg-red-50">
+                                                <button type="button" wire:click="removerConflitoAntiSpam({{ $conflito['id'] }})" class="btn btn--secondary btn--small !text-red-600 !border-red-200 hover:!bg-red-50">
                                                     Remover da Fila
                                                 </button>
                                             </td>
@@ -1029,10 +945,10 @@
                 </div>
 
                 <div class="p-5 border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50 flex flex-col sm:flex-row justify-end items-center gap-3 w-full">
-                    <button wire:click="cancelarAntiSpam" class="btn btn--secondary btn--medium w-full sm:w-auto">
+                    <button type="button" wire:click="cancelarAntiSpam" class="btn btn--secondary btn--medium w-full sm:w-auto">
                         Cancelar
                     </button>
-                    <button wire:click="prosseguirComReenvioAntiSpam" class="btn btn--primary btn--medium !bg-red-600 hover:!bg-red-700 focus:!ring-red-500 w-full sm:w-auto border-none">
+                    <button type="button" wire:click="prosseguirComReenvioAntiSpam" wire:loading.attr="disabled" class="btn btn--primary btn--medium !bg-red-600 hover:!bg-red-700 focus:!ring-red-500 w-full sm:w-auto border-none disabled:opacity-60">
                         <i class="ph-bold ph-paper-plane-tilt"></i> Prosseguir e Reenviar (E-mail / WhatsApp)
                     </button>
                 </div>
@@ -1048,14 +964,12 @@
                  class="fixed inset-0 z-[999] overflow-hidden font-sans"
                  aria-modal="true"
                  role="dialog">
-                
-                {{-- Backdrop --}}
+
                 <div wire:click="fecharDrawerComunicacoes" class="fixed inset-0 bg-gray-900/60 backdrop-blur-xs transition-opacity"></div>
 
                 <div class="fixed inset-y-0 right-0 flex max-w-full pl-10 pointer-events-none">
                     <div class="w-screen max-w-xl bg-white dark:bg-gray-900 shadow-2xl flex flex-col h-full border-l border-gray-200 dark:border-gray-800 pointer-events-auto">
-                        
-                        {{-- Header Sóbrio --}}
+
                         <div class="px-6 py-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-start justify-between gap-4 shrink-0">
                             <div class="min-w-0">
                                 <h3 class="text-sm font-bold text-gray-900 dark:text-white">
@@ -1078,7 +992,6 @@
                             </div>
                         </div>
 
-                        {{-- Barra de Filtro por Abas (Todas | WhatsApp | E-mail) --}}
                         <div class="px-6 py-3 bg-gray-50 dark:bg-gray-950 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 shrink-0">
                             <div class="inline-flex items-center bg-gray-200/70 dark:bg-gray-800 p-0.5 rounded-lg border border-gray-200 dark:border-gray-700">
                                 <button type="button"
@@ -1116,13 +1029,12 @@
                             @endif
                         </div>
 
-                        {{-- Lista Unificada de Comunicações --}}
                         <div class="flex-1 overflow-y-auto divide-y divide-gray-200 dark:divide-gray-800 custom-scrollbar bg-white dark:bg-gray-900">
                             @forelse($comunicacoesListaTodas as $item)
-                                <div x-show="abaCom === 'todas' || abaCom === '{{ $item['canal'] }}'"
+                                <div wire:key="com-log-{{ $item['id'] }}"
+                                     x-show="abaCom === 'todas' || abaCom === '{{ $item['canal'] }}'"
                                      class="p-5 hover:bg-gray-50/60 dark:hover:bg-gray-800/40 transition space-y-2.5">
-                                    
-                                    {{-- Linha 1: Canal + Template + Gatilho + Data e Badges de Status/Leitura --}}
+
                                     <div class="flex items-center justify-between gap-2 flex-wrap">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span class="px-2 py-0.5 text-[10px] font-semibold uppercase rounded border {{ $item['canal'] === 'whatsapp' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800' : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800' }}">
@@ -1174,7 +1086,6 @@
                                         </div>
                                     </div>
 
-                                    {{-- Linha 2: Título / Template, Destinatário e Resumo com opção de expandir --}}
                                     <div>
                                         <div class="flex items-center justify-between gap-2">
                                             <p class="text-xs font-semibold text-gray-900 dark:text-white truncate" title="{{ $item['assunto'] }}">
@@ -1209,7 +1120,6 @@
                                         @endif
                                     </div>
 
-                                    {{-- Linha 3: BLOCO DE DIAGNÓSTICO DE ERRO (APARECE QUANDO STATUS === 'erro') --}}
                                     @if($item['status'] === 'erro')
                                         <div class="mt-2 p-3 rounded-lg bg-red-50/70 dark:bg-red-950/30 border border-red-200 dark:border-red-800/80 space-y-2">
                                             <div class="flex items-start justify-between gap-2">
@@ -1250,7 +1160,6 @@
                             @endforelse
                         </div>
 
-                        {{-- Footer --}}
                         <div class="px-6 py-3.5 bg-gray-50 dark:bg-gray-950 border-t border-gray-200 dark:border-gray-800 flex items-center justify-between shrink-0">
                             <a href="{{ route('suri.dashboard') }}" target="_blank" class="text-xs font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white underline">
                                 Abrir Laboratório de Logs Suri ↗
@@ -1274,14 +1183,14 @@
                     <h3 class="text-lg font-semibold text-gray-900 dark:text-white tracking-tight flex items-center gap-2">
                         <i class="ph-fill ph-calendar-forward text-purpura-600"></i> Transferir de Ciclo
                     </h3>
-                    <button wire:click="$set('modalMoverCicloAberto', false)" class="text-gray-400 hover:text-gray-900 dark:hover:text-white transition"><i class="text-xl ph ph-x"></i></button>
+                    <button type="button" wire:click="$set('modalMoverCicloAberto', false)" class="text-gray-400 hover:text-gray-900 dark:hover:text-white transition"><i class="text-xl ph ph-x"></i></button>
                 </div>
 
                 <div class="p-6 space-y-4">
                     <p class="text-sm text-gray-600 dark:text-gray-300">
                         Está prestes a mover <strong>{{ count($selecionadas) }}</strong> inscrições selecionadas para um novo Ciclo Operacional.
                     </p>
-                    
+
                     <div>
                         <label class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 block">Ciclo de Destino <span class="text-red-500">*</span></label>
                         <select wire:model="cicloDestinoId" class="w-full text-sm rounded-lg border-gray-300 focus:ring-purpura-500 dark:bg-gray-800 dark:border-gray-700 dark:text-white">
@@ -1296,7 +1205,7 @@
 
                 <div class="flex justify-end gap-3 p-5 border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50">
                     <button type="button" wire:click="$set('modalMoverCicloAberto', false)" class="btn btn--secondary btn--medium">Cancelar</button>
-                    <button type="button" wire:click="moverCicloLote" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none">
+                    <button type="button" wire:click="moverCicloLote" wire:loading.attr="disabled" class="btn btn--primary btn--medium bg-blue-600 hover:bg-blue-700 border-none disabled:opacity-60">
                         Confirmar Transferência
                     </button>
                 </div>
@@ -1306,9 +1215,15 @@
 
     {{-- MODAL SOLICITAR ALTERAÇÃO (CICLO BLOQUEADO) --}}
     @if($modalSolicitarAlteracaoAberto)
+        @php
+            $inscricoesModal = \App\Models\Inscricao::select(['id', 'nome', 'cpf', 'curso_id', 'unidade_id'])
+                ->with(['curso:id,nome', 'unidade:id,nome'])
+                ->whereIn('id', $inscricoesParaSolicitar)
+                ->get();
+        @endphp
         <div class="fixed inset-0 z-[120] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-4">
             <div class="card !w-full !max-w-2xl !p-0 shadow-2xl overflow-hidden bg-white dark:bg-gray-800 flex flex-col max-h-[90vh]">
-                
+
                 <div class="p-5 border-b border-gray-200 dark:border-gray-800 flex justify-between items-center bg-amber-50 dark:bg-amber-950/30 w-full shrink-0">
                     <div class="flex items-center gap-3">
                         <span class="p-2 bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-400 rounded-lg text-xl shrink-0">
@@ -1323,7 +1238,7 @@
                             </p>
                         </div>
                     </div>
-                    <button wire:click="$set('modalSolicitarAlteracaoAberto', false)" class="text-gray-400 hover:text-gray-700 dark:hover:text-white transition p-1">
+                    <button type="button" wire:click="$set('modalSolicitarAlteracaoAberto', false)" class="text-gray-400 hover:text-gray-700 dark:hover:text-white transition p-1">
                         <i class="ph-bold ph-x text-lg"></i>
                     </button>
                 </div>
@@ -1357,7 +1272,7 @@
                             </label>
                             <span class="text-[11px] text-gray-400">Pode remover itens individuais abaixo se necessário</span>
                         </div>
-                        
+
                         <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden max-h-48 overflow-y-auto custom-scrollbar w-full">
                             <table class="w-full text-left text-xs whitespace-nowrap">
                                 <thead class="bg-gray-50 dark:bg-gray-900/50 text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700">
@@ -1368,9 +1283,6 @@
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
-                                    @php
-                                        $inscricoesModal = \App\Models\Inscricao::with(['curso', 'unidade'])->whereIn('id', $inscricoesParaSolicitar)->get();
-                                    @endphp
                                     @foreach($inscricoesModal as $item)
                                         <tr class="hover:bg-gray-50 dark:hover:bg-gray-800/40" wire:key="solicitar-item-{{ $item->id }}">
                                             <td class="p-2.5">
@@ -1398,7 +1310,7 @@
                     <button type="button" wire:click="$set('modalSolicitarAlteracaoAberto', false)" class="btn btn--secondary btn--medium">
                         Cancelar
                     </button>
-                    <button type="button" wire:click="enviarSolicitacaoAlteracao" class="btn btn--primary btn--medium !bg-amber-600 hover:!bg-amber-700 border-none shadow-sm flex items-center gap-1.5">
+                    <button type="button" wire:click="enviarSolicitacaoAlteracao" wire:loading.attr="disabled" class="btn btn--primary btn--medium !bg-amber-600 hover:!bg-amber-700 border-none shadow-sm flex items-center gap-1.5 disabled:opacity-60">
                         <i class="ph-bold ph-paper-plane-tilt"></i> Submeter Solicitação
                     </button>
                 </div>
@@ -1408,16 +1320,15 @@
 
     {{-- MODAL DE REGISTRO E EDIÇÃO DE CONTATO (E-MAIL, WHATSAPP, TELEFONE) --}}
     @if($modalContatoAberto)
+        @php
+            $metaCanal = match($contatoCanal) {
+                'email'    => ['titulo' => 'Contato por E-mail', 'icone' => 'ph-envelope-simple', 'cor' => 'text-blue-600 bg-blue-50 border-blue-200'],
+                'whatsapp' => ['titulo' => 'Contato por WhatsApp', 'icone' => 'ph-whatsapp-logo', 'cor' => 'text-emerald-600 bg-emerald-50 border-emerald-200'],
+                default    => ['titulo' => 'Contato por Telefone', 'icone' => 'ph-phone-call', 'cor' => 'text-amber-600 bg-amber-50 border-amber-200'],
+            };
+        @endphp
         <div class="fixed inset-0 z-[140] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-4">
             <div class="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-lg border border-gray-200 dark:border-gray-700 overflow-hidden flex flex-col max-h-[90vh]">
-                @php
-                    $metaCanal = match($contatoCanal) {
-                        'email'    => ['titulo' => 'Contato por E-mail', 'icone' => 'ph-envelope-simple', 'cor' => 'text-blue-600 bg-blue-50 border-blue-200'],
-                        'whatsapp' => ['titulo' => 'Contato por WhatsApp', 'icone' => 'ph-whatsapp-logo', 'cor' => 'text-emerald-600 bg-emerald-50 border-emerald-200'],
-                        default    => ['titulo' => 'Contato por Telefone', 'icone' => 'ph-phone-call', 'cor' => 'text-amber-600 bg-amber-50 border-amber-200'],
-                    };
-                @endphp
-
                 <div class="p-5 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between bg-gray-50 dark:bg-gray-900/50">
                     <div class="flex items-center gap-3">
                         <span class="w-10 h-10 rounded-lg border flex items-center justify-center text-xl {{ $metaCanal['cor'] }}">
@@ -1434,7 +1345,6 @@
                 </div>
 
                 <div class="p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1">
-                    {{-- Seletor rápido de canal dentro do modal --}}
                     <div class="grid grid-cols-3 gap-2">
                         <button type="button" wire:click="abrirModalContato({{ $contatoInscricaoId }}, 'email')" class="py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition {{ $contatoCanal === 'email' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50' }}">
                             <i class="ph-fill ph-envelope-simple"></i> E-mail
@@ -1477,7 +1387,7 @@
                             <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 block mb-2">Registros Salvos neste Canal ({{ count($historicoContatosCanal) }})</span>
                             <div class="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-1">
                                 @foreach($historicoContatosCanal as $hist)
-                                    <div class="p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 {{ $contatoRegistroId == $hist['id'] ? 'border-purpura-400 bg-purpura-50/40 dark:bg-purpura-900/20' : 'border-gray-200 bg-white dark:bg-gray-800' }}">
+                                    <div wire:key="hist-contato-{{ $hist['id'] }}" class="p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 {{ $contatoRegistroId == $hist['id'] ? 'border-purpura-400 bg-purpura-50/40 dark:bg-purpura-900/20' : 'border-gray-200 bg-white dark:bg-gray-800' }}">
                                         <div class="min-w-0 flex-1 cursor-pointer" wire:click="editarRegistroContato({{ $hist['id'] }})">
                                             <div class="flex items-center gap-2">
                                                 <span class="font-bold text-gray-800 dark:text-gray-200">
@@ -1504,7 +1414,7 @@
 
                 <div class="p-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 flex justify-end gap-2">
                     <button type="button" wire:click="$set('modalContatoAberto', false)" class="btn btn--secondary btn--medium">Cancelar</button>
-                    <button type="button" wire:click="salvarContato" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
+                    <button type="button" wire:click="salvarContato" wire:loading.attr="disabled" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none disabled:opacity-60">
                         <i class="ph-bold ph-floppy-disk"></i> {{ $contatoRegistroId ? 'Atualizar Contato' : 'Registrar Contato' }}
                     </button>
                 </div>
@@ -1560,7 +1470,6 @@
                         @error('primeiroContatoTemplateId') <span class="text-xs text-red-500 font-bold block mt-1">{{ $message }}</span> @enderror
                     </div>
 
-                    {{-- PRÉ-VISUALIZAÇÃO DO TEMPLATE SELECIONADO --}}
                     @if($this->templatePrimeiroContatoSelecionado)
                         @php $tplPv = $this->templatePrimeiroContatoSelecionado; @endphp
                         <div class="p-4 rounded-xl bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-2">
@@ -1579,8 +1488,10 @@
 
                 <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 flex justify-end gap-2">
                     <button type="button" wire:click="$set('modalPrimeiroContatoAberto', false)" class="btn btn--secondary btn--medium">Cancelar</button>
-                    <button type="button" wire:click="dispararPrimeiroContato" class="btn btn--primary btn--medium bg-emerald-600 hover:bg-emerald-700 border-none flex items-center gap-1.5">
-                        <i class="ph-bold ph-paper-plane-tilt"></i> Confirmar e Disparar
+                    <button type="button" wire:click="dispararPrimeiroContato" wire:loading.attr="disabled" wire:target="dispararPrimeiroContato" class="btn btn--primary btn--medium bg-emerald-600 hover:bg-emerald-700 border-none flex items-center gap-1.5 disabled:opacity-60">
+                        <i class="ph-bold ph-paper-plane-tilt"></i>
+                        <span wire:loading.remove wire:target="dispararPrimeiroContato">Confirmar e Disparar</span>
+                        <span wire:loading wire:target="dispararPrimeiroContato">Disparando...</span>
                     </button>
                 </div>
             </div>
@@ -1590,13 +1501,13 @@
     {{-- MODAL DE UPLOAD DE DOCUMENTAÇÃO EXIGIDA DIRETO NA LISTAGEM --}}
     @if($modalDocumentacaoAberto)
         <template x-teleport="body">
-            <div class="fixed inset-0 z-[160] flex items-center justify-center bg-black/50 p-4 font-sans"
+            <div x-data="{ validarIa: $wire.entangle('docModalValidarComIa') }"
+                 class="fixed inset-0 z-[160] flex items-center justify-center bg-black/50 p-4 font-sans"
                  @keydown.escape.window="$wire.fecharModalDocumentacao()"
                  role="dialog"
                  aria-modal="true">
                 <div class="bg-white dark:bg-gray-900 rounded-lg w-full max-w-2xl border border-gray-200 dark:border-gray-700 overflow-hidden flex flex-col max-h-[90vh]">
-                    
-                    {{-- Cabeçalho limpo --}}
+
                     <div class="px-5 py-4 border-b border-gray-200 dark:border-gray-800 flex items-start justify-between gap-4 shrink-0">
                         <div class="min-w-0">
                             <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
@@ -1611,27 +1522,25 @@
                         </button>
                     </div>
 
-                    {{-- Barra de controle de validação por IA --}}
                     <div class="px-5 py-3 bg-gray-50 dark:bg-gray-800/60 border-b border-gray-200 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
                         <span class="text-xs text-gray-500 dark:text-gray-400">
                             Envie ou valide os documentos exigidos para este candidato.
                         </span>
 
                         <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer select-none shrink-0">
-                            <input type="checkbox" wire:model.live="docModalValidarComIa" class="w-4 h-4 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
-                            <span class="font-medium">{{ $docModalValidarComIa ? 'Validar com IA' : 'Aprovação direta (sem IA)' }}</span>
+                            <input type="checkbox" x-model="validarIa" class="w-4 h-4 rounded border-gray-300 text-purpura-600 focus:ring-purpura-500">
+                            <span class="font-medium" x-text="validarIa ? 'Validar com IA' : 'Aprovação direta (sem IA)'"></span>
                         </label>
                     </div>
 
-                    {{-- Lista vertical de documentos (sem buracos em tela quando há 1 item) --}}
                     <div class="overflow-y-auto custom-scrollbar flex-1 divide-y divide-gray-100 dark:divide-gray-800">
                         @forelse($docModalExigidos as $docItem)
                             @php
-                                $infoDocM = $docModalArquivosEnviados[$docItem['id']] ?? ['status' => 'pendente'];
-                                $stDocM   = $infoDocM['status'] ?? 'pendente';
+                                $infoDocM    = $docModalArquivosEnviados[$docItem['id']] ?? ['status' => 'pendente'];
+                                $stDocM      = $infoDocM['status'] ?? 'pendente';
                                 $aprovadoDoc = in_array($stDocM, ['valido_ia', 'aprovado_manual'], true);
                             @endphp
-                            <div class="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition">
+                            <div wire:key="doc-exigido-{{ $docItem['id'] }}" class="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition">
                                 <div class="min-w-0 flex-1 space-y-1">
                                     <div class="flex items-center gap-2 flex-wrap">
                                         <span class="text-xs font-semibold text-gray-900 dark:text-white">
@@ -1658,13 +1567,13 @@
                                         </a>
                                     @endif
 
-                                    @if(!empty($infoDocM['id']) && !$aprovadoDoc && $pode('inscricao.inscritos.validar_docs'))
+                                    @if(!empty($infoDocM['id']) && !$aprovadoDoc && $perms['validar_docs'])
                                         <button type="button" wire:click="aprovarDocumentoModalManualmente({{ $docItem['id'] }})" class="px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition">
                                             Aprovar
                                         </button>
                                     @endif
 
-                                    @if($pode('inscricao.inscritos.enviar_docs'))
+                                    @if($perms['enviar_docs'])
                                         <label class="px-3 py-1.5 bg-purpura-600 hover:bg-purpura-700 text-white text-xs font-semibold rounded-md cursor-pointer transition inline-flex items-center gap-1.5">
                                             <i class="ph ph-upload-simple text-sm"></i>
                                             <span wire:loading.remove wire:target="uploadsDocModal.{{ $docItem['id'] }}">
@@ -1683,7 +1592,6 @@
                         @endforelse
                     </div>
 
-                    {{-- Rodapé --}}
                     <div class="px-5 py-3.5 bg-gray-50 dark:bg-gray-800/60 border-t border-gray-200 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
                         <a href="{{ route('inscricoes.show', $docModalInscricaoId) }}" class="text-xs font-medium text-purpura-600 dark:text-purpura-400 hover:underline">
                             Abrir ficha completa do candidato ↗

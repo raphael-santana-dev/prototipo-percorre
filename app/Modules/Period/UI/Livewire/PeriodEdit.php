@@ -539,6 +539,7 @@ class PeriodEdit extends Component
         Cache::forget('filtros_registration_arr');
         Cache::forget('kanban_ciclos_lista');
         Cache::forget("filtros_ciclo_meta_{$cicloId}");
+        Cache::forget('home_inscricoes_abertas_v1');
     }
 
     public function salvar()

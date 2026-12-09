@@ -8,9 +8,9 @@ use Livewire\Attributes\Reactive;
 class ChartWidget extends Component
 {
     public string $chartId;
-    
-    #[Reactive] 
-    public array $config; 
+
+    #[Reactive]
+    public array $config = [];
 
     public function render()
     {

@@ -6,15 +6,25 @@ use Livewire\Component;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Renderless;
 use Livewire\WithFileUploads;
 use Livewire\WithPagination;
 use Illuminate\Pagination\LengthAwarePaginator;
 use App\Models\Inscricao;
+use App\Models\InscricaoContato;
+use App\Models\OfertaVaga;
+use App\Models\Solicitacao;
 use App\Models\StatusInscricao;
+use App\Models\SuriMensagem;
 use App\Models\Curso;
 use App\Models\Formulario;
 use App\Models\CampoFormulario;
 use App\Models\AuditoriaLog;
+use App\Modules\Comunicacao\Domain\Models\Automacao;
+use App\Modules\Comunicacao\Domain\Models\Comunicado;
+use App\Modules\Comunicacao\Domain\Models\ComunicacaoLog;
+use App\Modules\Comunicacao\Services\AutomacaoService;
+use App\Modules\Student\Domain\Models\Student;
 use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\Turno\Domain\Models\Turno;
 use App\Modules\Matricula\Domain\Models\DocumentoExigido;
@@ -23,7 +33,9 @@ use App\Modules\Matricula\Services\AiValidationService;
 use App\Traits\ComPadraoListagem;
 use App\Traits\WithEditingLock;
 use App\Traits\ValidaAcesso;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Crypt;
@@ -55,7 +67,7 @@ class RegistrationDetails extends Component
     public $status_selecionado;
     public bool $modalAntiSpamAberto = false;
 
-    public string $abaAtiva = 'geral'; 
+    public string $abaAtiva = 'geral';
     public bool $modalEmailAberto = false;
     public $emailVisualizacao = null;
 
@@ -77,7 +89,7 @@ class RegistrationDetails extends Component
     // PREENCHIMENTO DE FORMULÁRIOS VIA EMBED (NOVA TABELA)
     // =========================================================================
     public string $searchFormulario = '';
-    public string $tipoFormularioEmbed = ''; 
+    public string $tipoFormularioEmbed = '';
     public $formularioEmbedId = '';
     public ?string $urlEmbedAtiva = null;
     public string $tituloEmbedAtivo = '';
@@ -95,34 +107,84 @@ class RegistrationDetails extends Component
     public bool $trocaIgnorarOfertasCiclo = false;
     public string $trocaMotivo = '';
 
+    private ?array $dadosDinamicosMemo = null;
+
+    private function obterDadosDinamicosArray(): array
+    {
+        if ($this->dadosDinamicosMemo !== null) {
+            return $this->dadosDinamicosMemo;
+        }
+
+        $raw = $this->inscricao->dados_dinamicos;
+        $arr = is_string($raw) ? json_decode($raw, true) : $raw;
+
+        return $this->dadosDinamicosMemo = is_array($arr) ? $arr : [];
+    }
+
+    private function obterMapaNomesStatus(): array
+    {
+        return Cache::remember('status_inscricao_nomes_by_id_v1', 600, fn() =>
+            StatusInscricao::pluck('nome', 'id')->all()
+        );
+    }
+
+    private function recarregarInscricao(): void
+    {
+        $this->inscricao->refresh();
+        $this->inscricao->loadMissing([
+            'unidade:id,nome,estado',
+            'curso:id,nome',
+            'turno:id,nome',
+            'statusInscricao:id,nome,cor',
+            'ciclo:id,nome,tipo_ciclo,slug_projeto,status_documentacao_id,regras_pontuacao',
+        ]);
+        $this->dadosDinamicosMemo = null;
+    }
+
     public function mount($id)
     {
         $this->autorizarTela('inscricao.inscritos.detalhar', 'detalhes da inscrição');
 
-        $this->inscricao = Inscricao::with(['unidade', 'curso', 'turno', 'ciclo'])->findOrFail($id);
+        $this->inscricao = Inscricao::with([
+            'unidade:id,nome,estado',
+            'curso:id,nome',
+            'turno:id,nome',
+            'statusInscricao:id,nome,cor',
+            'ciclo:id,nome,tipo_ciclo,slug_projeto,status_documentacao_id,regras_pontuacao',
+        ])->findOrFail($id);
+
         $this->status_selecionado = $this->inscricao->status_inscricao_id;
-        
+
         $this->carregarDadosEdicao();
         $this->carregarStatusArquivos();
-        $this->verificarLockInscricao();
+        $this->verificarLockInscricao(false);
 
-        // Inicialização das variáveis herdadas da trait ComPadraoListagem para a Tabela de Formulários
-        $this->ordenacaoCampo = 'total_preenchimentos';
+        $this->ordenacaoCampo   = 'total_preenchimentos';
         $this->ordenacaoDirecao = 'desc';
-        $this->porPagina = 10;
-        $this->permiteGrid = false;
-        $this->modoExibicao = 'lista';
+        $this->porPagina        = 10;
+        $this->permiteGrid      = false;
+        $this->modoExibicao     = 'lista';
     }
 
     /**
-     * Verifica em tempo real (wire:poll.5s) se outro usuário está atualizando esta inscrição.
-     * Só renova/adquire o lock se o usuário atual estiver efetivamente editando.
+     * Verifica em tempo real se outro usuário está atualizando esta inscrição.
+     * Pula o re-render completo quando o estado de bloqueio não mudou.
      */
-    public function verificarLockInscricao(): void
+    public function verificarLockInscricao(bool $pularRenderSeInalterado = true): void
     {
-        $lockKey = $this->getLockKey('inscricao', (int) $this->inscricao->id);
+        $estadoAnterior = [
+            $this->isLockedByOther,
+            $this->lockOwnerName,
+            $this->lockOwnerId,
+            $this->modoEdicaoAssistida,
+            $this->modalTrocaVinculoAberto,
+            $this->hasTransferRequest ?? false,
+            $this->transferRejected ?? false,
+        ];
+
+        $lockKey     = $this->getLockKey('inscricao', (int) $this->inscricao->id);
         $currentLock = Cache::get($lockKey);
-        $meuId = (int) auth()->id();
+        $meuId       = (int) auth()->id();
 
         $estouEditandoAgora = $this->modoEdicaoAssistida || !empty($this->urlEmbedAtiva) || $this->modalTrocaVinculoAberto;
 
@@ -137,24 +199,39 @@ class RegistrationDetails extends Component
             if ($this->modalTrocaVinculoAberto) {
                 $this->modalTrocaVinculoAberto = false;
             }
-            return;
+        } else {
+            $this->isLockedByOther = false;
+            $this->lockOwnerName   = '';
+            $this->lockOwnerId     = null;
+
+            if ($estouEditandoAgora) {
+                $this->iniciarLockEdicao('inscricao', (int) $this->inscricao->id, 'Dados da Inscrição', 'inscricoes.index');
+            } elseif ($currentLock && (int) ($currentLock['user_id'] ?? 0) === $meuId) {
+                Cache::forget($lockKey);
+                Cache::forget($this->getTransferKey('inscricao', (int) $this->inscricao->id));
+            }
         }
 
-        $this->isLockedByOther = false;
-        $this->lockOwnerName   = '';
-        $this->lockOwnerId     = null;
+        if ($pularRenderSeInalterado) {
+            $estadoAtual = [
+                $this->isLockedByOther,
+                $this->lockOwnerName,
+                $this->lockOwnerId,
+                $this->modoEdicaoAssistida,
+                $this->modalTrocaVinculoAberto,
+                $this->hasTransferRequest ?? false,
+                $this->transferRejected ?? false,
+            ];
 
-        if ($estouEditandoAgora) {
-            $this->iniciarLockEdicao('inscricao', (int) $this->inscricao->id, 'Dados da Inscrição', 'inscricoes.index');
-        } elseif ($currentLock && (int) ($currentLock['user_id'] ?? 0) === $meuId) {
-            Cache::forget($lockKey);
-            Cache::forget($this->getTransferKey('inscricao', (int) $this->inscricao->id));
+            if ($estadoAtual === $estadoAnterior) {
+                $this->skipRender();
+            }
         }
     }
 
     protected function bloquearSeEmEdicaoPorOutro(): bool
     {
-        $this->verificarLockInscricao();
+        $this->verificarLockInscricao(false);
 
         if ($this->isLockedByOther) {
             $this->dispatch('erro', msg: "Esta inscrição está em edição por {$this->lockOwnerName}. Apenas visualização está permitida no momento.");
@@ -204,7 +281,7 @@ class RegistrationDetails extends Component
         }
 
         $temOfertasCiclo = $this->inscricao->ciclo_id
-            && \App\Models\OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)->exists();
+            && OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)->exists();
 
         $this->trocaIgnorarOfertasCiclo = !$temOfertasCiclo;
         $this->trocaUnidadeId           = $this->inscricao->unidade_id ? (string) $this->inscricao->unidade_id : '';
@@ -245,57 +322,69 @@ class RegistrationDetails extends Component
     #[Computed]
     public function unidadesDisponiveisTrocaDireta()
     {
-        if (!$this->trocaIgnorarOfertasCiclo && $this->inscricao->ciclo_id) {
-            $ids = \App\Models\OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)
-                ->pluck('unidade_id')
-                ->unique()
-                ->toArray();
-
-            return Unidade::whereIn('id', $ids)->orderBy('nome')->get();
+        if (!$this->modalTrocaVinculoAberto) {
+            return collect();
         }
 
-        return Unidade::whereIn('status', ['Ativa', 'ativa', '1', true])->orderBy('nome')->get();
+        if (!$this->trocaIgnorarOfertasCiclo && $this->inscricao->ciclo_id) {
+            $ids = OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)
+                ->distinct()
+                ->pluck('unidade_id')
+                ->all();
+
+            return empty($ids)
+                ? collect()
+                : Unidade::whereIn('id', $ids)->orderBy('nome')->get(['id', 'nome', 'estado']);
+        }
+
+        return Cache::remember('reg_details_unidades_ativas_v1', 300, fn() =>
+            Unidade::whereIn('status', ['Ativa', 'ativa', '1', true])->orderBy('nome')->get(['id', 'nome', 'estado'])
+        );
     }
 
     #[Computed]
     public function cursosDisponiveisTrocaDireta()
     {
-        if (empty($this->trocaUnidadeId)) {
+        if (!$this->modalTrocaVinculoAberto || empty($this->trocaUnidadeId)) {
             return collect();
         }
 
         if (!$this->trocaIgnorarOfertasCiclo && $this->inscricao->ciclo_id) {
-            $ids = \App\Models\OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)
+            $ids = OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)
                 ->where('unidade_id', (int) $this->trocaUnidadeId)
+                ->distinct()
                 ->pluck('curso_id')
-                ->unique()
-                ->toArray();
+                ->all();
 
-            return Curso::whereIn('id', $ids)->orderBy('nome')->get();
+            return empty($ids)
+                ? collect()
+                : Curso::whereIn('id', $ids)->orderBy('nome')->get(['id', 'nome']);
         }
 
         return Curso::whereIn('status', ['Ativo', 'ativo', '1', true])
             ->whereHas('unidades', fn($q) => $q->where('unidades.id', (int) $this->trocaUnidadeId))
             ->orderBy('nome')
-            ->get();
+            ->get(['id', 'nome']);
     }
 
     #[Computed]
     public function turnosDisponiveisTrocaDireta()
     {
-        if (empty($this->trocaUnidadeId) || empty($this->trocaCursoId)) {
+        if (!$this->modalTrocaVinculoAberto || empty($this->trocaUnidadeId) || empty($this->trocaCursoId)) {
             return collect();
         }
 
         if (!$this->trocaIgnorarOfertasCiclo && $this->inscricao->ciclo_id) {
-            $ids = \App\Models\OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)
+            $ids = OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)
                 ->where('unidade_id', (int) $this->trocaUnidadeId)
                 ->where('curso_id', (int) $this->trocaCursoId)
+                ->distinct()
                 ->pluck('turno_id')
-                ->unique()
-                ->toArray();
+                ->all();
 
-            return Turno::whereIn('id', $ids)->orderBy('nome')->get();
+            return empty($ids)
+                ? collect()
+                : Turno::whereIn('id', $ids)->orderBy('nome')->get(['id', 'nome']);
         }
 
         $curso = Curso::find((int) $this->trocaCursoId);
@@ -303,7 +392,7 @@ class RegistrationDetails extends Component
             return $curso->turnosNaUnidade((int) $this->trocaUnidadeId);
         }
 
-        return Turno::orderBy('nome')->get();
+        return Cache::remember('reg_details_turnos_v1', 300, fn() => Turno::orderBy('nome')->get(['id', 'nome']));
     }
 
     #[Computed]
@@ -317,8 +406,14 @@ class RegistrationDetails extends Component
             'sem_vagas'    => false,
         ];
 
+        if (!$this->modalTrocaVinculoAberto) {
+            return $info;
+        }
+
         if (!empty($this->trocaUnidadeId)) {
-            $uni = Unidade::find((int) $this->trocaUnidadeId);
+            $uni = $this->unidadesDisponiveisTrocaDireta->firstWhere('id', (int) $this->trocaUnidadeId)
+                ?? Unidade::select(['id', 'nome', 'estado'])->find((int) $this->trocaUnidadeId);
+
             if ($uni) {
                 $ufUni = strtoupper(trim((string) ($uni->estado ?: explode('-', $uni->nome)[0])));
                 $info['uf_unidade'] = $ufUni;
@@ -329,28 +424,40 @@ class RegistrationDetails extends Component
         }
 
         if ($this->inscricao->ciclo_id && !empty($this->trocaUnidadeId) && !empty($this->trocaCursoId) && !empty($this->trocaTurnoId)) {
-            $oferta = \App\Models\OfertaVaga::where('ciclo_id', $this->inscricao->ciclo_id)
+            $oferta = OfertaVaga::select(['id', 'vagas'])
+                ->where('ciclo_id', $this->inscricao->ciclo_id)
                 ->where('unidade_id', (int) $this->trocaUnidadeId)
                 ->where('curso_id', (int) $this->trocaCursoId)
                 ->where('turno_id', (int) $this->trocaTurnoId)
                 ->first();
 
             if ($oferta) {
-                $ocupadas = Inscricao::where('ciclo_id', $this->inscricao->ciclo_id)
-                    ->where('unidade_id', (int) $this->trocaUnidadeId)
-                    ->where('curso_id', (int) $this->trocaCursoId)
-                    ->where('turno_id', (int) $this->trocaTurnoId)
-                    ->where('id', '!=', $this->inscricao->id)
-                    ->whereHas('statusInscricao', fn($q) => $q->whereIn('nome', ['Aprovado', 'aprovado', 'Selecionado', 'selecionado', 'Matriculado']))
-                    ->count();
+                $idsOcupacao = Cache::remember('status_ids_ocupacao_vagas_v1', 600, function () {
+                    return StatusInscricao::all(['id', 'nome'])
+                        ->filter(fn($s) => in_array(mb_strtolower(trim((string) $s->nome), 'UTF-8'), ['aprovado', 'selecionado', 'matriculado'], true))
+                        ->pluck('id')
+                        ->map(fn($id) => (int) $id)
+                        ->values()
+                        ->all();
+                });
 
-                $restantes = $oferta->vagas - $ocupadas;
-                $info['sem_vagas'] = $restantes <= 0;
+                $ocupadas = !empty($idsOcupacao)
+                    ? Inscricao::where('ciclo_id', $this->inscricao->ciclo_id)
+                        ->where('unidade_id', (int) $this->trocaUnidadeId)
+                        ->where('curso_id', (int) $this->trocaCursoId)
+                        ->where('turno_id', (int) $this->trocaTurnoId)
+                        ->where('id', '!=', $this->inscricao->id)
+                        ->whereIn('status_inscricao_id', $idsOcupacao)
+                        ->count()
+                    : 0;
+
+                $restantes           = $oferta->vagas - $ocupadas;
+                $info['sem_vagas']   = $restantes <= 0;
                 $info['vagas_texto'] = $restantes <= 0
                     ? "Sem vagas livres nesta oferta (0 de {$oferta->vagas})."
                     : "{$restantes} vaga(s) livre(s) de {$oferta->vagas}.";
             } else {
-                $info['sem_vagas'] = true;
+                $info['sem_vagas']   = true;
                 $info['vagas_texto'] = 'Combinação sem oferta cadastrada neste ciclo.';
             }
         }
@@ -394,6 +501,8 @@ class RegistrationDetails extends Component
             return;
         }
 
+        $this->inscricao->loadMissing(['unidade:id,nome', 'curso:id,nome', 'turno:id,nome']);
+
         $operador = auth()->user();
         $agoraStr = now()->format('d/m/Y H:i');
 
@@ -406,26 +515,23 @@ class RegistrationDetails extends Component
             'turno_nome'   => $this->inscricao->turno->nome ?? 'Não informado',
         ];
 
-        $novaUnidade = Unidade::find($novaUnidadeId);
-        $novoCurso   = Curso::find($novoCursoId);
-        $novoTurno   = Turno::find($novoTurnoId);
+        $novaUnidadeNome = Unidade::where('id', $novaUnidadeId)->value('nome') ?? '-';
+        $novoCursoNome   = Curso::where('id', $novoCursoId)->value('nome') ?? '-';
+        $novoTurnoNome   = Turno::where('id', $novoTurnoId)->value('nome') ?? '-';
 
         $novo = [
             'unidade_id'   => $novaUnidadeId,
-            'unidade_nome' => $novaUnidade?->nome ?? '-',
+            'unidade_nome' => $novaUnidadeNome,
             'curso_id'     => $novoCursoId,
-            'curso_nome'   => $novoCurso?->nome ?? '-',
+            'curso_nome'   => $novoCursoNome,
             'turno_id'     => $novoTurnoId,
-            'turno_nome'   => $novoTurno?->nome ?? '-',
+            'turno_nome'   => $novoTurnoNome,
             'motivo'       => trim($this->trocaMotivo),
         ];
 
-        $dinamicos = is_string($this->inscricao->dados_dinamicos)
-            ? json_decode($this->inscricao->dados_dinamicos, true)
-            : ($this->inscricao->dados_dinamicos ?? []);
-        if (!is_array($dinamicos)) $dinamicos = [];
+        $dinamicos = $this->obterDadosDinamicosArray();
+        $mapa      = $dinamicos['_preenchido_por_participante'] ?? [];
 
-        $mapa = $dinamicos['_preenchido_por_participante'] ?? [];
         foreach (['fixo_unidade_id', 'fixo_curso_id', 'fixo_turno_id'] as $kPart) {
             $mapa[$kPart] = [
                 'user_id'   => $operador->id,
@@ -441,61 +547,64 @@ class RegistrationDetails extends Component
         ];
         $dinamicos['_preenchido_por_participante'] = $mapa;
 
-        $this->inscricao->update([
-            'unidade_id'      => $novaUnidadeId,
-            'curso_id'        => $novoCursoId,
-            'turno_id'        => $novoTurnoId,
-            'deseja_informar' => false,
-            'dados_dinamicos' => $dinamicos,
-        ]);
+        DB::transaction(function () use ($novaUnidadeId, $novoCursoId, $novoTurnoId, $dinamicos, $anterior, $novo, $operador) {
+            $this->inscricao->update([
+                'unidade_id'      => $novaUnidadeId,
+                'curso_id'        => $novoCursoId,
+                'turno_id'        => $novoTurnoId,
+                'deseja_informar' => false,
+                'dados_dinamicos' => $dinamicos,
+            ]);
 
-        if ($this->inscricao->student_id) {
-            \App\Modules\Student\Domain\Models\Student::where('id', $this->inscricao->student_id)
-                ->update(['unidade_id' => $novaUnidadeId]);
+            if ($this->inscricao->student_id) {
+                Student::where('id', $this->inscricao->student_id)
+                    ->update(['unidade_id' => $novaUnidadeId]);
 
-            try {
-                \App\Models\Solicitacao::create([
-                    'tema'             => 'alteracao_academica',
-                    'solicitante_type' => \App\Modules\Student\Domain\Models\Student::class,
-                    'solicitante_id'   => $this->inscricao->student_id,
-                    'justificativa'    => 'Alteração direta pela equipe: ' . trim($this->trocaMotivo),
-                    'status'           => 'auto_aprovada',
-                    'resposta_admin'   => "Vínculo alterado diretamente por {$operador->name}.",
-                    'responsavel_id'   => $operador->id,
-                    'payload'          => [
-                        'inscricao_id'          => $this->inscricao->id,
-                        'unidade_anterior_id'   => $anterior['unidade_id'],
-                        'unidade_anterior_nome' => $anterior['unidade_nome'],
-                        'curso_anterior_id'     => $anterior['curso_id'],
-                        'curso_anterior_nome'   => $anterior['curso_nome'],
-                        'turno_anterior_id'     => $anterior['turno_id'],
-                        'turno_anterior_nome'   => $anterior['turno_nome'],
-                        'nova_unidade_id'       => $novaUnidadeId,
-                        'nova_unidade_nome'     => $novo['unidade_nome'],
-                        'novo_curso_id'         => $novoCursoId,
-                        'novo_curso_nome'       => $novo['curso_nome'],
-                        'novo_turno_id'         => $novoTurnoId,
-                        'novo_turno_nome'       => $novo['turno_nome'],
-                    ],
-                ]);
-            } catch (\Throwable $e) {}
-        }
+                try {
+                    Solicitacao::create([
+                        'tema'             => 'alteracao_academica',
+                        'solicitante_type' => Student::class,
+                        'solicitante_id'   => $this->inscricao->student_id,
+                        'justificativa'    => 'Alteração direta pela equipe: ' . trim($this->trocaMotivo),
+                        'status'           => 'auto_aprovada',
+                        'resposta_admin'   => "Vínculo alterado diretamente por {$operador->name}.",
+                        'responsavel_id'   => $operador->id,
+                        'payload'          => [
+                            'inscricao_id'          => $this->inscricao->id,
+                            'unidade_anterior_id'   => $anterior['unidade_id'],
+                            'unidade_anterior_nome' => $anterior['unidade_nome'],
+                            'curso_anterior_id'     => $anterior['curso_id'],
+                            'curso_anterior_nome'   => $anterior['curso_nome'],
+                            'turno_anterior_id'     => $anterior['turno_id'],
+                            'turno_anterior_nome'   => $anterior['turno_nome'],
+                            'nova_unidade_id'       => $novaUnidadeId,
+                            'nova_unidade_nome'     => $novo['unidade_nome'],
+                            'novo_curso_id'         => $novoCursoId,
+                            'novo_curso_nome'       => $novo['curso_nome'],
+                            'novo_turno_id'         => $novoTurnoId,
+                            'novo_turno_nome'       => $novo['turno_nome'],
+                        ],
+                    ]);
+                } catch (\Throwable $e) {
+                }
+            }
 
-        AuditoriaLog::create([
-            'tabela_alterada'     => 'inscricoes',
-            'registro_id'         => $this->inscricao->id,
-            'acao'                => 'alteracao_vinculo_academico_direta',
-            'informacao_anterior' => $anterior,
-            'nova_informacao'     => $novo,
-            'usuario_id'          => $operador->id,
-            'usuario_nome'        => $operador->name,
-            'usuario_role'        => method_exists($operador, 'getRoleNames') ? $operador->getRoleNames()->first() : 'admin',
-            'usuario_login'       => $operador->email,
-            'ip'                  => request()->ip(),
-            'navegador'           => request()->userAgent(),
-        ]);
+            AuditoriaLog::create([
+                'tabela_alterada'     => 'inscricoes',
+                'registro_id'         => $this->inscricao->id,
+                'acao'                => 'alteracao_vinculo_academico_direta',
+                'informacao_anterior' => $anterior,
+                'nova_informacao'     => $novo,
+                'usuario_id'          => $operador->id,
+                'usuario_nome'        => $operador->name,
+                'usuario_role'        => method_exists($operador, 'getRoleNames') ? $operador->getRoleNames()->first() : 'admin',
+                'usuario_login'       => $operador->email,
+                'ip'                  => request()->ip(),
+                'navegador'           => request()->userAgent(),
+            ]);
+        });
 
-        $this->inscricao->refresh();
+        $this->recarregarInscricao();
         $this->carregarDadosEdicao();
         $this->modalTrocaVinculoAberto = false;
         $this->liberarLockEdicao();
@@ -511,33 +620,29 @@ class RegistrationDetails extends Component
     public function carregarDadosEdicao(): void
     {
         $this->formFixo = [
-            'nome'                  => $this->inscricao->nome,
-            'possui_nome_social'    => $this->inscricao->possui_nome_social ?? 'nao',
-            'nome_social'           => $this->inscricao->nome_social,
-            'cpf'                   => $this->inscricao->cpf,
-            'data_nascimento'       => $this->inscricao->data_nascimento ? \Carbon\Carbon::parse($this->inscricao->data_nascimento)->format('Y-m-d') : '',
-            'celular'               => $this->inscricao->celular,
-            'email'                 => $this->inscricao->email,
-            'possui_deficiencia'    => $this->inscricao->possui_deficiencia ?? 'nao',
-            'natureza_deficiencia'  => $this->inscricao->natureza_deficiencia,
-            'cep'                   => $this->inscricao->cep,
-            'logradouro'            => $this->inscricao->logradouro,
-            'numero'                => $this->inscricao->numero,
-            'complemento'           => $this->inscricao->complemento,
-            'bairro'                => $this->inscricao->bairro,
-            'cidade'                => $this->inscricao->cidade,
-            'estado'                => $this->inscricao->estado,
-            'regiao'                => $this->inscricao->regiao,
-            'unidade_id'            => $this->inscricao->unidade_id,
-            'curso_id'              => $this->inscricao->curso_id,
-            'turno_id'              => $this->inscricao->turno_id,
+            'nome'                 => $this->inscricao->nome,
+            'possui_nome_social'   => $this->inscricao->possui_nome_social ?? 'nao',
+            'nome_social'          => $this->inscricao->nome_social,
+            'cpf'                  => $this->inscricao->cpf,
+            'data_nascimento'      => $this->inscricao->data_nascimento ? Carbon::parse($this->inscricao->data_nascimento)->format('Y-m-d') : '',
+            'celular'              => $this->inscricao->celular,
+            'email'                => $this->inscricao->email,
+            'possui_deficiencia'   => $this->inscricao->possui_deficiencia ?? 'nao',
+            'natureza_deficiencia' => $this->inscricao->natureza_deficiencia,
+            'cep'                  => $this->inscricao->cep,
+            'logradouro'           => $this->inscricao->logradouro,
+            'numero'               => $this->inscricao->numero,
+            'complemento'          => $this->inscricao->complemento,
+            'bairro'               => $this->inscricao->bairro,
+            'cidade'               => $this->inscricao->cidade,
+            'estado'               => $this->inscricao->estado,
+            'regiao'               => $this->inscricao->regiao,
+            'unidade_id'           => $this->inscricao->unidade_id,
+            'curso_id'             => $this->inscricao->curso_id,
+            'turno_id'             => $this->inscricao->turno_id,
         ];
 
-        $dinamicos = is_string($this->inscricao->dados_dinamicos)
-            ? json_decode($this->inscricao->dados_dinamicos, true)
-            : ($this->inscricao->dados_dinamicos ?? []);
-
-        $this->formDinamico = is_array($dinamicos) ? $dinamicos : [];
+        $this->formDinamico = $this->obterDadosDinamicosArray();
     }
 
     public function iniciarEdicaoAssistida(): void
@@ -565,13 +670,17 @@ class RegistrationDetails extends Component
     #[Computed]
     public function camposDinamicosCiclo()
     {
-        if (!$this->inscricao->ciclo_id) return collect();
+        if (!$this->inscricao->ciclo_id) {
+            return collect();
+        }
 
-        return CampoFormulario::where('ciclo_id', $this->inscricao->ciclo_id)
-            ->whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link'])
-            ->orderBy('etapa')
-            ->orderBy('ordem')
-            ->get();
+        return Cache::remember("reg_details_campos_ciclo_{$this->inscricao->ciclo_id}", 300, function () {
+            return CampoFormulario::where('ciclo_id', $this->inscricao->ciclo_id)
+                ->whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link'])
+                ->orderBy('etapa')
+                ->orderBy('ordem')
+                ->get();
+        });
     }
 
     public function salvarEdicaoAssistida(): void
@@ -599,23 +708,19 @@ class RegistrationDetails extends Component
                 'laudoPcdAssistidoUpload' => 'file|mimes:pdf,jpg,jpeg,png,webp|max:10240',
             ]);
             $this->formDinamico['laudo_pcd'] = $this->laudoPcdAssistidoUpload->store('inscricoes/laudos_pcd', 'public');
-            $this->laudoPcdAssistidoUpload = null;
+            $this->laudoPcdAssistidoUpload   = null;
         }
 
-        $participante = auth()->user();
-        $agoraStr = now()->format('d/m/Y H:i');
+        $participante     = auth()->user();
+        $agoraStr         = now()->format('d/m/Y H:i');
+        $dinamicosAntigos = $this->obterDadosDinamicosArray();
 
-        $dinamicosAntigos = is_string($this->inscricao->dados_dinamicos)
-            ? json_decode($this->inscricao->dados_dinamicos, true)
-            : ($this->inscricao->dados_dinamicos ?? []);
-        if (!is_array($dinamicosAntigos)) $dinamicosAntigos = [];
-
-        $mapaParticipante = $dinamicosAntigos['_preenchido_por_participante'] ?? [];
+        $mapaParticipante   = $dinamicosAntigos['_preenchido_por_participante'] ?? [];
         $camposAlteradosLog = [];
 
         foreach ($this->formFixo as $campoKey => $novoVal) {
             $valAntigo = $campoKey === 'data_nascimento'
-                ? ($this->inscricao->data_nascimento ? \Carbon\Carbon::parse($this->inscricao->data_nascimento)->format('Y-m-d') : '')
+                ? ($this->inscricao->data_nascimento ? Carbon::parse($this->inscricao->data_nascimento)->format('Y-m-d') : '')
                 : $this->inscricao->{$campoKey};
 
             if ((string) $novoVal !== (string) $valAntigo) {
@@ -629,7 +734,7 @@ class RegistrationDetails extends Component
         }
 
         foreach ($this->formDinamico as $chaveDin => $novoValorDin) {
-            if (str_starts_with($chaveDin, '_')) continue;
+            if (str_starts_with((string) $chaveDin, '_')) continue;
 
             $antigoValorDin = $dinamicosAntigos[$chaveDin] ?? null;
             if (json_encode($novoValorDin) !== json_encode($antigoValorDin)) {
@@ -651,55 +756,58 @@ class RegistrationDetails extends Component
             ];
         }
 
-        $novosDinamicos = $this->formDinamico;
+        $novosDinamicos                                = $this->formDinamico;
         $novosDinamicos['_preenchido_por_participante'] = $mapaParticipante;
+        $podeAlterarVinculo                            = $this->usuarioPodeAlterarVinculoAcademico();
 
-        $this->inscricao->update([
-            'nome'                 => $this->formFixo['nome'],
-            'possui_nome_social'   => $this->formFixo['possui_nome_social'] ?: 'nao',
-            'nome_social'          => $this->formFixo['nome_social'] ?: null,
-            'cpf'                  => $this->formFixo['cpf'],
-            'data_nascimento'      => !empty($this->formFixo['data_nascimento']) ? $this->formFixo['data_nascimento'] : null,
-            'celular'              => $this->formFixo['celular'] ?: null,
-            'email'                => $this->formFixo['email'],
-            'possui_deficiencia'   => $this->formFixo['possui_deficiencia'] ?: 'nao',
-            'natureza_deficiencia' => $this->formFixo['natureza_deficiencia'] ?: null,
-            'cep'                  => $this->formFixo['cep'] ?: null,
-            'logradouro'           => $this->formFixo['logradouro'] ?: null,
-            'numero'               => $this->formFixo['numero'] ?: null,
-            'complemento'          => $this->formFixo['complemento'] ?: null,
-            'bairro'               => $this->formFixo['bairro'] ?: null,
-            'cidade'               => $this->formFixo['cidade'] ?: null,
-            'estado'               => $this->formFixo['estado'] ?: null,
-            'regiao'               => $this->formFixo['regiao'] ?: null,
-            'unidade_id'           => $this->usuarioPodeAlterarVinculoAcademico() ? (!empty($this->formFixo['unidade_id']) ? (int) $this->formFixo['unidade_id'] : null) : $this->inscricao->unidade_id,
-            'curso_id'             => $this->usuarioPodeAlterarVinculoAcademico() ? (!empty($this->formFixo['curso_id']) ? (int) $this->formFixo['curso_id'] : null) : $this->inscricao->curso_id,
-            'turno_id'             => $this->usuarioPodeAlterarVinculoAcademico() ? (!empty($this->formFixo['turno_id']) ? (int) $this->formFixo['turno_id'] : null) : $this->inscricao->turno_id,
-            'dados_dinamicos'      => $novosDinamicos,
-        ]);
-
-        if (!empty($camposAlteradosLog)) {
-            AuditoriaLog::create([
-                'tabela_alterada'     => 'inscricoes',
-                'registro_id'         => $this->inscricao->id,
-                'acao'                => 'edicao_assistida_participante',
-                'informacao_anterior' => ['campos_alterados' => $camposAlteradosLog],
-                'nova_informacao'     => [
-                    'preenchido_por_participante' => true,
-                    'participante_id'             => $participante->id,
-                    'participante_nome'           => $participante->name,
-                    'campos'                      => $camposAlteradosLog,
-                ],
-                'usuario_id'          => $participante->id,
-                'usuario_nome'        => $participante->name,
-                'usuario_role'        => method_exists($participante, 'getRoleNames') ? $participante->getRoleNames()->first() : 'participante',
-                'usuario_login'       => $participante->email,
-                'ip'                  => request()->ip(),
-                'navegador'           => request()->userAgent(),
+        DB::transaction(function () use ($novosDinamicos, $podeAlterarVinculo, $camposAlteradosLog, $participante) {
+            $this->inscricao->update([
+                'nome'                 => $this->formFixo['nome'],
+                'possui_nome_social'   => $this->formFixo['possui_nome_social'] ?: 'nao',
+                'nome_social'          => $this->formFixo['nome_social'] ?: null,
+                'cpf'                  => $this->formFixo['cpf'],
+                'data_nascimento'      => !empty($this->formFixo['data_nascimento']) ? $this->formFixo['data_nascimento'] : null,
+                'celular'              => $this->formFixo['celular'] ?: null,
+                'email'                => $this->formFixo['email'],
+                'possui_deficiencia'   => $this->formFixo['possui_deficiencia'] ?: 'nao',
+                'natureza_deficiencia' => $this->formFixo['natureza_deficiencia'] ?: null,
+                'cep'                  => $this->formFixo['cep'] ?: null,
+                'logradouro'           => $this->formFixo['logradouro'] ?: null,
+                'numero'               => $this->formFixo['numero'] ?: null,
+                'complemento'          => $this->formFixo['complemento'] ?: null,
+                'bairro'               => $this->formFixo['bairro'] ?: null,
+                'cidade'               => $this->formFixo['cidade'] ?: null,
+                'estado'               => $this->formFixo['estado'] ?: null,
+                'regiao'               => $this->formFixo['regiao'] ?: null,
+                'unidade_id'           => $podeAlterarVinculo ? (!empty($this->formFixo['unidade_id']) ? (int) $this->formFixo['unidade_id'] : null) : $this->inscricao->unidade_id,
+                'curso_id'             => $podeAlterarVinculo ? (!empty($this->formFixo['curso_id']) ? (int) $this->formFixo['curso_id'] : null) : $this->inscricao->curso_id,
+                'turno_id'             => $podeAlterarVinculo ? (!empty($this->formFixo['turno_id']) ? (int) $this->formFixo['turno_id'] : null) : $this->inscricao->turno_id,
+                'dados_dinamicos'      => $novosDinamicos,
             ]);
-        }
 
-        $this->inscricao->refresh();
+            if (!empty($camposAlteradosLog)) {
+                AuditoriaLog::create([
+                    'tabela_alterada'     => 'inscricoes',
+                    'registro_id'         => $this->inscricao->id,
+                    'acao'                => 'edicao_assistida_participante',
+                    'informacao_anterior' => ['campos_alterados' => $camposAlteradosLog],
+                    'nova_informacao'     => [
+                        'preenchido_por_participante' => true,
+                        'participante_id'             => $participante->id,
+                        'participante_nome'           => $participante->name,
+                        'campos'                      => $camposAlteradosLog,
+                    ],
+                    'usuario_id'          => $participante->id,
+                    'usuario_nome'        => $participante->name,
+                    'usuario_role'        => method_exists($participante, 'getRoleNames') ? $participante->getRoleNames()->first() : 'participante',
+                    'usuario_login'       => $participante->email,
+                    'ip'                  => request()->ip(),
+                    'navegador'           => request()->userAgent(),
+                ]);
+            }
+        });
+
+        $this->recarregarInscricao();
         $this->modoEdicaoAssistida = false;
         $this->liberarLockEdicao();
         unset($this->logsMovimentacao);
@@ -714,13 +822,19 @@ class RegistrationDetails extends Component
     #[Computed]
     public function documentosExigidos()
     {
-        if (!$this->inscricao->ciclo_id) return collect();
-        return DocumentoExigido::where('ciclo_id', $this->inscricao->ciclo_id)->get();
+        if (!$this->inscricao->ciclo_id) {
+            return collect();
+        }
+
+        return DocumentoExigido::where('ciclo_id', $this->inscricao->ciclo_id)
+            ->orderBy('id')
+            ->get(['id', 'ciclo_id', 'nome', 'descricao', 'is_obrigatorio']);
     }
 
     #[Computed]
     public function uploadDocumentacaoHabilitado(): bool
     {
+        $this->inscricao->loadMissing('ciclo:id,status_documentacao_id');
         $ciclo = $this->inscricao->ciclo;
         if (!$ciclo) {
             return false;
@@ -737,17 +851,19 @@ class RegistrationDetails extends Component
     #[Computed]
     public function nomeStatusDocumentacaoExigido(): ?string
     {
+        $this->inscricao->loadMissing('ciclo:id,status_documentacao_id');
         $statusExigidoId = $this->inscricao->ciclo?->status_documentacao_id;
         if (empty($statusExigidoId)) {
             return null;
         }
-        return StatusInscricao::find($statusExigidoId)?->nome;
+
+        return $this->obterMapaNomesStatus()[(int) $statusExigidoId] ?? null;
     }
 
     public function carregarStatusArquivos(): void
     {
         $documentosSalvos = DocumentoMatricula::where('inscricao_id', $this->inscricao->id)
-            ->get()
+            ->get(['id', 'documento_exigido_id', 'status_analise', 'arquivo_caminho', 'tentativas_ia', 'log_ia'])
             ->keyBy('documento_exigido_id');
 
         $this->arquivosEnviados = [];
@@ -812,9 +928,9 @@ class RegistrationDetails extends Component
             "uploads.{$documentoExigidoId}.max"   => 'O tamanho máximo do documento é de 10MB.',
         ]);
 
-        $file = $this->uploads[$documentoExigidoId];
+        $file           = $this->uploads[$documentoExigidoId];
         $documentoModel = DocumentoExigido::findOrFail($documentoExigidoId);
-        $participante = auth()->user();
+        $participante   = auth()->user();
 
         $docMatricula = DocumentoMatricula::firstOrNew([
             'inscricao_id'         => $this->inscricao->id,
@@ -828,9 +944,10 @@ class RegistrationDetails extends Component
         $caminho = $file->store("matriculas/{$this->inscricao->id}");
         try {
             Storage::disk('public')->put($caminho, file_get_contents($file->getRealPath()));
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+        }
 
-        $docMatricula->arquivo_caminho = $caminho;
+        $docMatricula->arquivo_caminho  = $caminho;
         $docMatricula->arquivo_extensao = $file->getClientOriginalExtension();
 
         $metaParticipante = [
@@ -849,40 +966,42 @@ class RegistrationDetails extends Component
 
             if ($resultadoIa['valido']) {
                 $docMatricula->status_analise = 'valido_ia';
-                $docMatricula->log_ia = array_merge($resultadoIa['raw'] ?? [], $metaParticipante);
+                $docMatricula->log_ia         = array_merge($resultadoIa['raw'] ?? [], $metaParticipante);
             } else {
                 $docMatricula->status_analise = 'analise_manual';
-                $docMatricula->log_ia = array_merge([
+                $docMatricula->log_ia         = array_merge([
                     'motivo_rejeicao' => $resultadoIa['motivo_rejeicao'] ?? 'Recusado pela IA e encaminhado para análise manual.',
                     'raw'             => $resultadoIa['raw'] ?? [],
                 ], $metaParticipante);
             }
         } else {
             $docMatricula->status_analise = 'aprovado_manual';
-            $docMatricula->log_ia = array_merge([
+            $docMatricula->log_ia         = array_merge([
                 'observacao' => 'Documento enviado por Participante com validação por IA desativada.',
             ], $metaParticipante);
         }
 
-        $docMatricula->save();
+        DB::transaction(function () use ($docMatricula, $documentoModel, $participante) {
+            $docMatricula->save();
 
-        AuditoriaLog::create([
-            'tabela_alterada' => 'inscricoes',
-            'registro_id'     => $this->inscricao->id,
-            'acao'            => 'documento_enviado_participante',
-            'nova_informacao' => [
-                'documento'          => $documentoModel->nome,
-                'status_analise'     => $docMatricula->status_analise,
-                'validacao_ia_ativa' => $this->validarComIa,
-                'participante_nome'  => $participante->name,
-            ],
-            'usuario_id'      => $participante->id,
-            'usuario_nome'    => $participante->name,
-            'usuario_role'    => method_exists($participante, 'getRoleNames') ? $participante->getRoleNames()->first() : 'participante',
-            'usuario_login'   => $participante->email,
-            'ip'              => request()->ip(),
-            'navegador'       => request()->userAgent(),
-        ]);
+            AuditoriaLog::create([
+                'tabela_alterada' => 'inscricoes',
+                'registro_id'     => $this->inscricao->id,
+                'acao'            => 'documento_enviado_participante',
+                'nova_informacao' => [
+                    'documento'          => $documentoModel->nome,
+                    'status_analise'     => $docMatricula->status_analise,
+                    'validacao_ia_ativa' => $this->validarComIa,
+                    'participante_nome'  => $participante->name,
+                ],
+                'usuario_id'      => $participante->id,
+                'usuario_nome'    => $participante->name,
+                'usuario_role'    => method_exists($participante, 'getRoleNames') ? $participante->getRoleNames()->first() : 'participante',
+                'usuario_login'   => $participante->email,
+                'ip'              => request()->ip(),
+                'navegador'       => request()->userAgent(),
+            ]);
+        });
 
         unset($this->uploads[$documentoExigidoId]);
         unset($this->logsMovimentacao);
@@ -907,9 +1026,9 @@ class RegistrationDetails extends Component
             ->where('documento_exigido_id', $documentoExigidoId)
             ->firstOrFail();
 
-        $logAtual = is_array($docMatricula->log_ia) ? $docMatricula->log_ia : [];
+        $logAtual                              = is_array($docMatricula->log_ia) ? $docMatricula->log_ia : [];
         $logAtual['aprovado_por_participante'] = auth()->user()->name;
-        $logAtual['data_aprovacao_manual'] = now()->format('d/m/Y H:i');
+        $logAtual['data_aprovacao_manual']     = now()->format('d/m/Y H:i');
 
         $docMatricula->update([
             'status_analise' => 'aprovado_manual',
@@ -924,7 +1043,8 @@ class RegistrationDetails extends Component
     // 3. PREENCHIMENTO DE FORMULÁRIOS VIA EMBED E LISTAGEM
     // =========================================================================
 
-    public function getHeadersProperty(): array
+    #[Computed]
+    public function headers(): array
     {
         return [
             ['key' => 'titulo', 'label' => 'Formulário / Nome', 'sortable' => true],
@@ -938,10 +1058,8 @@ class RegistrationDetails extends Component
     public function formulariosPaginados()
     {
         $formulariosDb = Formulario::where('status', true)
-            ->when($this->searchFormulario, function($q) {
-                $q->where('titulo', 'ilike', '%' . $this->searchFormulario . '%');
-            })
-            ->get();
+            ->when($this->searchFormulario, fn($q) => $q->where('titulo', 'ilike', '%' . $this->searchFormulario . '%'))
+            ->get(['id', 'titulo', 'tipo']);
 
         $itens = collect();
 
@@ -959,36 +1077,41 @@ class RegistrationDetails extends Component
                 'id'     => $f->id,
                 'ref'    => 'formulario_sistema',
                 'titulo' => $f->titulo,
-                'tipo'   => strtoupper($f->tipo),
+                'tipo'   => strtoupper((string) $f->tipo),
             ]);
         }
 
-        $dinamicos = is_string($this->inscricao->dados_dinamicos) ? json_decode($this->inscricao->dados_dinamicos, true) : ($this->inscricao->dados_dinamicos ?? []);
+        $dinamicos = $this->obterDadosDinamicosArray();
         $historico = $dinamicos['_formularios_assistidos'] ?? [];
 
-        $itens = $itens->map(function($item) use ($historico) {
-            $preenchimentos = collect($historico)->filter(function($h) use ($item) {
-                if ($item['ref'] === 'inscricao') return ($h['tipo'] ?? '') === 'inscricao';
-                return ($h['tipo'] ?? '') === 'formulario_sistema' && ($h['formulario_id'] ?? null) == $item['id'];
-            });
+        $historicoPorChave = [];
+        foreach ($historico as $h) {
+            $chave = (($h['tipo'] ?? '') === 'inscricao')
+                ? 'inscricao'
+                : 'form_' . (string) ($h['formulario_id'] ?? '');
+            $historicoPorChave[$chave][] = $h;
+        }
 
-            $item['total_preenchimentos'] = $preenchimentos->count();
-            $item['ultimo_preenchimento'] = $preenchimentos->last(); 
-            $item['historico'] = $preenchimentos->values()->toArray();
+        $itens = $itens->map(function ($item) use ($historicoPorChave) {
+            $chave          = $item['ref'] === 'inscricao' ? 'inscricao' : 'form_' . (string) $item['id'];
+            $preenchimentos = $historicoPorChave[$chave] ?? [];
+
+            $item['total_preenchimentos'] = count($preenchimentos);
+            $item['ultimo_preenchimento'] = !empty($preenchimentos) ? end($preenchimentos) : null;
+            $item['historico']            = $preenchimentos;
 
             return $item;
         });
 
-        // Ordenação Dinâmica via $this->ordenacaoCampo e $this->ordenacaoDirecao (Utilizando traits e x-table)
         $campoOrd = $this->ordenacaoCampo ?: 'total_preenchimentos';
-        $dirOrd = $this->ordenacaoDirecao ?: 'desc';
+        $dirOrd   = $this->ordenacaoDirecao ?: 'desc';
 
         if ($campoOrd === 'ultima_edicao') {
-            $itens = $itens->sortBy(function($item) {
+            $itens = $itens->sortBy(function ($item) {
                 if (empty($item['ultimo_preenchimento']['data'])) return 0;
                 try {
-                    return \Carbon\Carbon::createFromFormat('d/m/Y H:i', $item['ultimo_preenchimento']['data'])->timestamp;
-                } catch (\Exception $e) {
+                    return Carbon::createFromFormat('d/m/Y H:i', $item['ultimo_preenchimento']['data'])->timestamp;
+                } catch (\Throwable $e) {
                     return 0;
                 }
             }, SORT_REGULAR, $dirOrd === 'desc')->values();
@@ -996,9 +1119,9 @@ class RegistrationDetails extends Component
             $itens = $itens->sortBy($campoOrd, SORT_REGULAR, $dirOrd === 'desc')->values();
         }
 
-        $page = $this->getPage('formsPage');
+        $page    = $this->getPage('formsPage');
         $perPage = $this->porPagina ?? 10;
-        
+
         return new LengthAwarePaginator(
             $itens->forPage($page, $perPage),
             $itens->count(),
@@ -1011,30 +1134,29 @@ class RegistrationDetails extends Component
     public function abrirFormularioEmbedTable(string $ref, $id = null): void
     {
         $this->tipoFormularioEmbed = $ref;
-        $this->formularioEmbedId = $id;
+        $this->formularioEmbedId   = $id;
         $this->abrirFormularioEmbed();
     }
 
     public function verHistoricoFormulario(string $ref, $id = null): void
     {
         $this->historicoFormularioSelecionado = [];
-        $this->tituloHistoricoFormulario = '';
+        $this->tituloHistoricoFormulario      = '';
 
-        $dinamicos = is_string($this->inscricao->dados_dinamicos) ? json_decode($this->inscricao->dados_dinamicos, true) : ($this->inscricao->dados_dinamicos ?? []);
+        $dinamicos = $this->obterDadosDinamicosArray();
         $historico = $dinamicos['_formularios_assistidos'] ?? [];
 
-        $preenchimentos = collect($historico)->filter(function($h) use ($ref, $id) {
+        $preenchimentos = collect($historico)->filter(function ($h) use ($ref, $id) {
             if ($ref === 'inscricao') return ($h['tipo'] ?? '') === 'inscricao';
             return ($h['tipo'] ?? '') === 'formulario_sistema' && ($h['formulario_id'] ?? null) == $id;
         });
 
-        $this->historicoFormularioSelecionado = $preenchimentos->reverse()->values()->toArray();
-        
+        $this->historicoFormularioSelecionado = $preenchimentos->reverse()->values()->all();
+
         if ($ref === 'inscricao') {
             $this->tituloHistoricoFormulario = 'Formulário da Própria Inscrição';
         } else {
-            $form = Formulario::find($id);
-            $this->tituloHistoricoFormulario = $form ? $form->titulo : 'Formulário do Sistema';
+            $this->tituloHistoricoFormulario = Formulario::where('id', $id)->value('titulo') ?: 'Formulário do Sistema';
         }
 
         $this->modalHistoricoFormularioAberto = true;
@@ -1053,13 +1175,9 @@ class RegistrationDetails extends Component
         $participante = auth()->user();
 
         if ($this->tipoFormularioEmbed === 'inscricao') {
-            if ($this->inscricao->legado) {
-                $this->dispatch('erro', msg: 'Inscrições legadas são somente leitura e não podem ser alteradas.');
-                return;
-            }
-
-            $token = Crypt::encrypt($this->inscricao->id);
-            $ciclo = $this->inscricao->ciclo;
+            $this->inscricao->loadMissing('ciclo:id,nome,tipo_ciclo,slug_projeto');
+            $token    = Crypt::encrypt($this->inscricao->id);
+            $ciclo    = $this->inscricao->ciclo;
             $rotaBase = ($ciclo && ($ciclo->tipo_ciclo ?? 'regular') === 'customizado' && !empty($ciclo->slug_projeto))
                 ? url('/inscricao/' . $ciclo->slug_projeto)
                 : url('/inscricao');
@@ -1072,13 +1190,13 @@ class RegistrationDetails extends Component
                 'participante_id'   => $participante->id,
                 'participante_nome' => $participante->name,
             ]);
-            $this->tituloEmbedAtivo = 'Formulário de Inscrição do Candidato (' . ($this->inscricao->ciclo->nome ?? 'Ciclo Atual') . ')';
+            $this->tituloEmbedAtivo = 'Formulário de Inscrição do Candidato (' . ($ciclo->nome ?? 'Ciclo Atual') . ')';
         } else {
             if (empty($this->formularioEmbedId)) {
                 $this->dispatch('erro', msg: 'Selecione qual formulário deseja abrir para preenchimento.');
                 return;
             }
-            $form = Formulario::findOrFail($this->formularioEmbedId);
+            $form = Formulario::select(['id', 'titulo', 'tipo', 'slug'])->findOrFail($this->formularioEmbedId);
             $this->urlEmbedAtiva = url('/f/' . $form->slug) . '?' . http_build_query([
                 'embed'             => 'true',
                 'assistido'         => '1',
@@ -1086,73 +1204,74 @@ class RegistrationDetails extends Component
                 'participante_id'   => $participante->id,
                 'participante_nome' => $participante->name,
             ]);
-            $this->tituloEmbedAtivo = $form->titulo . ' (' . strtoupper($form->tipo) . ')';
+            $this->tituloEmbedAtivo = $form->titulo . ' (' . strtoupper((string) $form->tipo) . ')';
         }
 
-        $dinamicos = is_string($this->inscricao->dados_dinamicos)
-            ? json_decode($this->inscricao->dados_dinamicos, true)
-            : ($this->inscricao->dados_dinamicos ?? []);
-        if (!is_array($dinamicos)) $dinamicos = [];
-
+        $dinamicos             = $this->obterDadosDinamicosArray();
         $formulariosAssistidos = $dinamicos['_formularios_assistidos'] ?? [];
+        $agoraStr              = now()->format('d/m/Y H:i');
+
         $formulariosAssistidos[] = [
             'titulo'            => $this->tituloEmbedAtivo,
             'tipo'              => $this->tipoFormularioEmbed,
             'formulario_id'     => $this->tipoFormularioEmbed === 'formulario_sistema' ? (int) $this->formularioEmbedId : null,
             'participante_id'   => $participante->id,
             'participante_nome' => $participante->name,
-            'data'              => now()->format('d/m/Y H:i'),
+            'data'              => $agoraStr,
         ];
         $dinamicos['_formularios_assistidos'] = $formulariosAssistidos;
 
-        $mapaParticipante = $dinamicos['_preenchido_por_participante'] ?? [];
+        $mapaParticipante                        = $dinamicos['_preenchido_por_participante'] ?? [];
         $mapaParticipante['_ultimo_atendimento'] = [
             'user_id'   => $participante->id,
             'user_nome' => $participante->name,
-            'data'      => now()->format('d/m/Y H:i'),
+            'data'      => $agoraStr,
         ];
         $dinamicos['_preenchido_por_participante'] = $mapaParticipante;
 
-        $this->inscricao->update(['dados_dinamicos' => $dinamicos]);
+        DB::transaction(function () use ($dinamicos, $participante) {
+            $this->inscricao->update(['dados_dinamicos' => $dinamicos]);
 
-        AuditoriaLog::create([
-            'tabela_alterada' => 'inscricoes',
-            'registro_id'     => $this->inscricao->id,
-            'acao'            => 'formulario_assistido_participante',
-            'nova_informacao' => [
-                'formulario'        => $this->tituloEmbedAtivo,
-                'participante_id'   => $participante->id,
-                'participante_nome' => $participante->name,
-            ],
-            'usuario_id'      => $participante->id,
-            'usuario_nome'    => $participante->name,
-            'usuario_role'    => method_exists($participante, 'getRoleNames') ? $participante->getRoleNames()->first() : 'participante',
-            'usuario_login'   => $participante->email,
-            'ip'              => request()->ip(),
-            'navegador'       => request()->userAgent(),
-        ]);
+            AuditoriaLog::create([
+                'tabela_alterada' => 'inscricoes',
+                'registro_id'     => $this->inscricao->id,
+                'acao'            => 'formulario_assistido_participante',
+                'nova_informacao' => [
+                    'formulario'        => $this->tituloEmbedAtivo,
+                    'participante_id'   => $participante->id,
+                    'participante_nome' => $participante->name,
+                ],
+                'usuario_id'      => $participante->id,
+                'usuario_nome'    => $participante->name,
+                'usuario_role'    => method_exists($participante, 'getRoleNames') ? $participante->getRoleNames()->first() : 'participante',
+                'usuario_login'   => $participante->email,
+                'ip'              => request()->ip(),
+                'navegador'       => request()->userAgent(),
+            ]);
+        });
 
+        $this->dadosDinamicosMemo = $dinamicos;
         $this->iniciarLockEdicao('inscricao', (int) $this->inscricao->id, 'Formulário Assistido', 'inscricoes.index');
-        unset($this->logsMovimentacao);
+        unset($this->logsMovimentacao, $this->formulariosPaginados);
     }
 
     public function fecharFormularioEmbed(): void
     {
-        $this->urlEmbedAtiva = null;
+        $this->urlEmbedAtiva    = null;
         $this->tituloEmbedAtivo = '';
         $this->liberarLockEdicao();
-        $this->inscricao->refresh();
+        $this->recarregarInscricao();
         $this->carregarDadosEdicao();
     }
 
     // =========================================================================
-    // MÉTODOS ORIGINAIS DE CONTATOS, LOGS E STATUS
+    // CONTATOS, LOGS E STATUS
     // =========================================================================
 
     #[Computed]
     public function contatosRegistrados()
     {
-        return \App\Models\InscricaoContato::where('inscricao_id', $this->inscricao->id)
+        return InscricaoContato::where('inscricao_id', $this->inscricao->id)
             ->orderBy('data_contato', 'desc')
             ->orderBy('id', 'desc')
             ->get();
@@ -1164,13 +1283,13 @@ class RegistrationDetails extends Component
             return;
         }
 
-        $this->emailVisualizacao = \App\Modules\Comunicacao\Domain\Models\ComunicacaoLog::find($logId);
-        $this->modalEmailAberto = true;
+        $this->emailVisualizacao = ComunicacaoLog::find($logId);
+        $this->modalEmailAberto  = true;
     }
 
     public function fecharModalEmail()
     {
-        $this->modalEmailAberto = false;
+        $this->modalEmailAberto  = false;
         $this->emailVisualizacao = null;
     }
 
@@ -1180,13 +1299,14 @@ class RegistrationDetails extends Component
         $logsRaw = AuditoriaLog::where('tabela_alterada', 'inscricoes')
             ->where('registro_id', $this->inscricao->id)
             ->orderBy('created_at', 'desc')
-            ->get();
+            ->get(['id', 'acao', 'informacao_anterior', 'nova_informacao', 'usuario_id', 'usuario_nome', 'created_at']);
 
-        $movimentacoes = [];
+        $statusNomesMap = $this->obterMapaNomesStatus();
+        $movimentacoes  = [];
 
         foreach ($logsRaw as $log) {
             $antigo = is_string($log->informacao_anterior) ? json_decode($log->informacao_anterior, true) : $log->informacao_anterior;
-            $novo = is_string($log->nova_informacao) ? json_decode($log->nova_informacao, true) : $log->nova_informacao;
+            $novo   = is_string($log->nova_informacao) ? json_decode($log->nova_informacao, true) : $log->nova_informacao;
 
             if ($log->acao === 'criacao') {
                 $movimentacoes[] = [
@@ -1197,7 +1317,7 @@ class RegistrationDetails extends Component
                     'mensagem'        => 'Inscrição iniciada/registrada no sistema.',
                 ];
             } elseif ($log->acao === 'edicao_assistida_participante') {
-                $camposList = implode(', ', $novo['campos'] ?? []);
+                $camposList      = implode(', ', $novo['campos'] ?? []);
                 $movimentacoes[] = [
                     'tipo'            => 'participante',
                     'is_participante' => true,
@@ -1206,8 +1326,8 @@ class RegistrationDetails extends Component
                     'mensagem'        => "preencheu/atualizou dados em nome do candidato (Campos: <b>{$camposList}</b>).",
                 ];
             } elseif ($log->acao === 'documento_enviado_participante') {
-                $docNome = $novo['documento'] ?? 'Documento';
-                $modoIa = !empty($novo['validacao_ia_ativa']) ? 'Com Validação por IA' : 'Validação IA Desativada (Aprovação Direta)';
+                $docNome         = $novo['documento'] ?? 'Documento';
+                $modoIa          = !empty($novo['validacao_ia_ativa']) ? 'Com Validação por IA' : 'Validação IA Desativada (Aprovação Direta)';
                 $movimentacoes[] = [
                     'tipo'            => 'participante',
                     'is_participante' => true,
@@ -1216,9 +1336,9 @@ class RegistrationDetails extends Component
                     'mensagem'        => "enviou o documento <b>{$docNome}</b> em nome do candidato (<i>{$modoIa}</i>).",
                 ];
             } elseif ($log->acao === 'alteracao_vinculo_academico_direta') {
-                $deStr = ($antigo['unidade_nome'] ?? '-') . ' • ' . ($antigo['curso_nome'] ?? '-') . ' (' . ($antigo['turno_nome'] ?? '-') . ')';
-                $paraStr = ($novo['unidade_nome'] ?? '-') . ' • ' . ($novo['curso_nome'] ?? '-') . ' (' . ($novo['turno_nome'] ?? '-') . ')';
-                $motivoStr = !empty($novo['motivo']) ? '<br><span class="text-xs text-gray-500">Motivo: ' . e($novo['motivo']) . '</span>' : '';
+                $deStr           = ($antigo['unidade_nome'] ?? '-') . ' • ' . ($antigo['curso_nome'] ?? '-') . ' (' . ($antigo['turno_nome'] ?? '-') . ')';
+                $paraStr         = ($novo['unidade_nome'] ?? '-') . ' • ' . ($novo['curso_nome'] ?? '-') . ' (' . ($novo['turno_nome'] ?? '-') . ')';
+                $motivoStr       = !empty($novo['motivo']) ? '<br><span class="text-xs text-gray-500">Motivo: ' . e($novo['motivo']) . '</span>' : '';
                 $movimentacoes[] = [
                     'tipo'            => 'participante',
                     'is_participante' => true,
@@ -1227,7 +1347,7 @@ class RegistrationDetails extends Component
                     'mensagem'        => "alterou o vínculo acadêmico diretamente de <b>{$deStr}</b> para <b>{$paraStr}</b>.{$motivoStr}",
                 ];
             } elseif ($log->acao === 'formulario_assistido_participante') {
-                $formTitulo = $novo['formulario'] ?? 'Formulário';
+                $formTitulo      = $novo['formulario'] ?? 'Formulário';
                 $movimentacoes[] = [
                     'tipo'            => 'participante',
                     'is_participante' => true,
@@ -1237,11 +1357,10 @@ class RegistrationDetails extends Component
                 ];
             } elseif ($log->acao === 'atualizacao') {
                 if (isset($novo['status_inscricao_id'])) {
-                    $statusAntigoId = $antigo['status_inscricao_id'] ?? null;
-                    $statusNovoId = $novo['status_inscricao_id'];
-
-                    $statusAntigoNome = $statusAntigoId ? (StatusInscricao::find($statusAntigoId)?->nome ?? 'Pendente') : 'Pendente';
-                    $statusNovoNome = StatusInscricao::find($statusNovoId)?->nome ?? 'Desconhecido';
+                    $statusAntigoId   = $antigo['status_inscricao_id'] ?? null;
+                    $statusNovoId     = (int) $novo['status_inscricao_id'];
+                    $statusAntigoNome = $statusAntigoId ? ($statusNomesMap[(int) $statusAntigoId] ?? 'Pendente') : 'Pendente';
+                    $statusNovoNome   = $statusNomesMap[$statusNovoId] ?? 'Desconhecido';
 
                     $movimentacoes[] = [
                         'tipo'            => 'status',
@@ -1260,11 +1379,12 @@ class RegistrationDetails extends Component
     #[Computed]
     public function mensagensWhatsappSuri()
     {
-        if (!Schema::hasTable('suri_mensagens')) {
+        $temTabelaSuri = Cache::remember('schema_has_suri_mensagens', 3600, fn() => Schema::hasTable('suri_mensagens'));
+        if (!$temTabelaSuri) {
             return collect();
         }
 
-        return \App\Models\SuriMensagem::where('inscricao_id', $this->inscricao->id)
+        return SuriMensagem::where('inscricao_id', $this->inscricao->id)
             ->orderBy('created_at', 'desc')
             ->get();
     }
@@ -1272,10 +1392,14 @@ class RegistrationDetails extends Component
     #[Computed]
     public function logsComunicacao()
     {
-        $temColunaInscricao = Schema::hasColumn('comunicacao_logs', 'inscricao_id');
-        $emailCandidato = trim((string) $this->inscricao->email);
+        $temColunaInscricao = Cache::remember('schema_com_logs_has_inscricao_id', 3600, fn() => Schema::hasColumn('comunicacao_logs', 'inscricao_id'));
+        $emailCandidato     = trim((string) $this->inscricao->email);
 
-        return \App\Modules\Comunicacao\Domain\Models\ComunicacaoLog::query()
+        if (!$temColunaInscricao && $emailCandidato === '') {
+            return collect();
+        }
+
+        return ComunicacaoLog::query()
             ->where(function ($q) use ($temColunaInscricao, $emailCandidato) {
                 if ($temColunaInscricao) {
                     $q->where('inscricao_id', $this->inscricao->id);
@@ -1292,24 +1416,24 @@ class RegistrationDetails extends Component
 
     public function getDataInscricao()
     {
-        $dinamicos = is_string($this->inscricao->dados_dinamicos) ? json_decode($this->inscricao->dados_dinamicos, true) : ($this->inscricao->dados_dinamicos ?? []);
-        $dataRaw = $dinamicos['Submission started'] ?? $dinamicos['submission started'] ?? $dinamicos['Submission Started'] ?? $this->inscricao->data_inscricao ?? $this->inscricao->created_at;
+        $dinamicos = $this->obterDadosDinamicosArray();
+        $dataRaw   = $dinamicos['Submission started'] ?? $dinamicos['submission started'] ?? $dinamicos['Submission Started'] ?? $this->inscricao->data_inscricao ?? $this->inscricao->created_at;
 
         try {
-            return \Carbon\Carbon::parse($dataRaw);
-        } catch (\Exception $e) {
+            return Carbon::parse($dataRaw);
+        } catch (\Throwable $e) {
             return clone $this->inscricao->created_at;
         }
     }
 
     public function getDataAtualizacao()
     {
-        $dinamicos = is_string($this->inscricao->dados_dinamicos) ? json_decode($this->inscricao->dados_dinamicos, true) : ($this->inscricao->dados_dinamicos ?? []);
-        $dataRaw = $dinamicos['Last updated'] ?? $dinamicos['last updated'] ?? $dinamicos['Last Updated'] ?? $this->inscricao->updated_at;
+        $dinamicos = $this->obterDadosDinamicosArray();
+        $dataRaw   = $dinamicos['Last updated'] ?? $dinamicos['last updated'] ?? $dinamicos['Last Updated'] ?? $this->inscricao->updated_at;
 
         try {
-            return \Carbon\Carbon::parse($dataRaw);
-        } catch (\Exception $e) {
+            return Carbon::parse($dataRaw);
+        } catch (\Throwable $e) {
             return clone $this->inscricao->updated_at;
         }
     }
@@ -1326,7 +1450,7 @@ class RegistrationDetails extends Component
             return;
         }
 
-        if ($this->inscricao->status_inscricao_id == $this->status_selecionado) {
+        if ((int) $this->inscricao->status_inscricao_id === (int) $this->status_selecionado) {
             $this->dispatch('erro', msg: 'O candidato já se encontra neste status!');
             return;
         }
@@ -1336,20 +1460,31 @@ class RegistrationDetails extends Component
             return;
         }
 
-        $statusPermitidos = $this->inscricao->ciclo->statusPipeline->pluck('id')->toArray();
-        if (!empty($statusPermitidos) && !in_array($this->status_selecionado, $statusPermitidos)) {
+        $this->inscricao->loadMissing('ciclo.statusPipeline:id');
+        $statusPermitidos = $this->inscricao->ciclo
+            ? $this->inscricao->ciclo->statusPipeline->pluck('id')->map(fn($id) => (int) $id)->all()
+            : [];
+
+        if (!empty($statusPermitidos) && !in_array((int) $this->status_selecionado, $statusPermitidos, true)) {
             $this->dispatch('erro', msg: 'Este status não pertence ao funil deste ciclo!');
             return;
         }
 
-        $statusNovo = StatusInscricao::find($this->status_selecionado);
-        if (!$statusNovo) return;
+        $statusNovoNome = $this->obterMapaNomesStatus()[(int) $this->status_selecionado]
+            ?? StatusInscricao::where('id', $this->status_selecionado)->value('nome');
 
-        $eventoGatilho = 'inscricao.status.' . \Illuminate\Support\Str::slug($statusNovo->nome, '_');
-        $automacao = \App\Modules\Comunicacao\Domain\Models\Automacao::where('evento_gatilho', $eventoGatilho)->where('status', true)->first();
+        if (!$statusNovoNome) {
+            return;
+        }
+
+        $eventoGatilho = 'inscricao.status.' . Str::slug($statusNovoNome, '_');
+        $automacao     = Automacao::select(['id', 'template_id'])
+            ->where('evento_gatilho', $eventoGatilho)
+            ->where('status', true)
+            ->first();
 
         if ($automacao) {
-            $jaRecebeu = \App\Modules\Comunicacao\Domain\Models\Comunicado::where('template_id', $automacao->template_id)
+            $jaRecebeu = Comunicado::where('template_id', $automacao->template_id)
                 ->where('inscricao_id', $this->inscricao->id)
                 ->exists();
 
@@ -1365,47 +1500,53 @@ class RegistrationDetails extends Component
     public function cancelarAntiSpam()
     {
         $this->modalAntiSpamAberto = false;
-        $this->status_selecionado = $this->inscricao->status_inscricao_id;
+        $this->status_selecionado  = $this->inscricao->status_inscricao_id;
     }
 
     public function executarMudancaStatusFinal()
     {
         if (!$this->autorizarAcao('inscricao.inscritos.status', 'confirmar alteração de status da inscrição')) {
             $this->modalAntiSpamAberto = false;
-            $this->status_selecionado = $this->inscricao->status_inscricao_id;
+            $this->status_selecionado  = $this->inscricao->status_inscricao_id;
             return;
         }
 
         if ($this->bloquearSeEmEdicaoPorOutro()) {
             $this->modalAntiSpamAberto = false;
-            $this->status_selecionado = $this->inscricao->status_inscricao_id;
+            $this->status_selecionado  = $this->inscricao->status_inscricao_id;
             return;
         }
 
-        $statusNovo = StatusInscricao::find($this->status_selecionado);
+        $statusNovo = StatusInscricao::select(['id', 'nome'])->find($this->status_selecionado);
+        if (!$statusNovo) {
+            $this->modalAntiSpamAberto = false;
+            return;
+        }
 
         $this->inscricao->status_inscricao_id = $statusNovo->id;
         $this->inscricao->save();
 
-        $eventoGatilho = 'inscricao.status.' . \Illuminate\Support\Str::slug($statusNovo->nome, '_');
-        \App\Modules\Comunicacao\Services\AutomacaoService::disparar($eventoGatilho, $this->inscricao);
+        $eventoGatilho = 'inscricao.status.' . Str::slug($statusNovo->nome, '_');
+        AutomacaoService::disparar($eventoGatilho, $this->inscricao);
 
-        $this->inscricao->refresh();
-        unset($this->logsComunicacao);
-        unset($this->logsMovimentacao);
+        $this->recarregarInscricao();
+        unset($this->logsComunicacao, $this->logsMovimentacao, $this->uploadDocumentacaoHabilitado);
         $this->modalAntiSpamAberto = false;
         $this->dispatch('sucesso', msg: 'Status atualizado com sucesso!');
     }
 
+    #[Renderless]
     public function abrirRegras()
     {
         if (!$this->autorizarAcao('inscricao.inscritos.visualizar', 'visualizar mapa de regras da inscrição')) {
             return;
         }
 
-        $regrasRaw = is_string($this->inscricao->ciclo->regras_pontuacao)
+        $this->inscricao->loadMissing('ciclo:id,regras_pontuacao');
+
+        $regrasRaw = is_string($this->inscricao->ciclo?->regras_pontuacao)
             ? json_decode($this->inscricao->ciclo->regras_pontuacao, true)
-            : ($this->inscricao->ciclo->regras_pontuacao ?? []);
+            : ($this->inscricao->ciclo?->regras_pontuacao ?? []);
 
         $detalhes = is_string($this->inscricao->pontuacao_detalhes)
             ? json_decode($this->inscricao->pontuacao_detalhes, true)
@@ -1413,22 +1554,20 @@ class RegistrationDetails extends Component
 
         $auditoria = $detalhes['auditoria_detalhada'] ?? [];
 
-        $agrupadas = collect($regrasRaw)->groupBy(function ($r) {
-            return $r['campo'] ?? 'Regra Global';
-        });
+        $agrupadas = collect($regrasRaw)->groupBy(fn($r) => $r['campo'] ?? 'Regra Global');
 
         $html = '<div class="space-y-6">';
         foreach ($agrupadas as $campo => $regras) {
-            $nomeCampoFormatado = str_replace('_', ' ', strtoupper($campo));
+            $nomeCampoFormatado = e(str_replace('_', ' ', strtoupper((string) $campo)));
             $html .= "<div class='bg-gray-50 dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700 shadow-sm'>";
             $html .= "<h4 class='text-xs font-bold text-gray-500 mb-3 tracking-wider flex items-center gap-2'><i class='ph-fill ph-check-square-offset text-purpura-500'></i> {$nomeCampoFormatado}</h4>";
             $html .= "<div class='space-y-2'>";
 
             foreach ($regras as $regra) {
-                $tipo = $regra['tipo_regra'] ?? 'padrao';
-                $pontos = $regra['pontos'] ?? 0;
+                $tipo     = $regra['tipo_regra'] ?? 'padrao';
+                $pontos   = $regra['pontos'] ?? 0;
                 $operador = $regra['operador'] ?? '=';
-                $valor = $regra['valor'] ?? '';
+                $valor    = $regra['valor'] ?? '';
 
                 $valores = array_map('trim', explode(',', (string) $valor));
                 $condicaoStr = match ($operador) {
@@ -1438,8 +1577,8 @@ class RegistrationDetails extends Component
                     '<='      => "Menor ou igual a {$valor}",
                     '>'       => "Maior que {$valor}",
                     '<'       => "Menor que {$valor}",
-                    'between' => "Entre " . ($valores[0] ?? '') . " e " . ($valores[1] ?? ''),
-                    'in'      => "Dentre: " . implode(' ou ', $valores),
+                    'between' => 'Entre ' . ($valores[0] ?? '') . ' e ' . ($valores[1] ?? ''),
+                    'in'      => 'Dentre: ' . implode(' ou ', $valores),
                     default   => "{$operador} {$valor}",
                 };
 
@@ -1447,12 +1586,12 @@ class RegistrationDetails extends Component
 
                 $atendida = false;
                 foreach ($auditoria as $aud) {
-                    $campoAuditoria = strtolower(trim($aud['campo_avaliado'] ?? ''));
-                    $campoAtual = strtolower(trim($campo));
+                    $campoAuditoria = strtolower(trim((string) ($aud['campo_avaliado'] ?? '')));
+                    $campoAtual     = strtolower(trim((string) $campo));
 
                     if ($campoAuditoria === $campoAtual || str_contains($campoAuditoria, $campoAtual) || str_contains($campoAtual, $campoAuditoria)) {
-                        if ($aud['pontos_ganhos'] == $pontos) {
-                            $condAudLimpa = str_replace('Exigência: ', '', $aud['condicao'] ?? '');
+                        if (($aud['pontos_ganhos'] ?? null) == $pontos) {
+                            $condAudLimpa = str_replace('Exigência: ', '', (string) ($aud['condicao'] ?? ''));
                             if ($condAudLimpa === $condicaoStr || str_contains($condAudLimpa, $condicaoStr) || str_contains($condicaoStr, $condAudLimpa)) {
                                 $atendida = true;
                                 break;
@@ -1465,17 +1604,17 @@ class RegistrationDetails extends Component
                     }
                 }
 
-                $bgClass = $atendida ? 'bg-green-50 border-green-200 dark:bg-green-900/30 dark:border-green-800' : 'bg-white border-gray-100 dark:bg-gray-700 dark:border-gray-600';
-                $icon = $atendida ? '<i class="ph-fill ph-check-circle text-green-500 text-lg"></i>' : '<i class="ph ph-circle text-gray-300 text-lg"></i>';
+                $bgClass   = $atendida ? 'bg-green-50 border-green-200 dark:bg-green-900/30 dark:border-green-800' : 'bg-white border-gray-100 dark:bg-gray-700 dark:border-gray-600';
+                $icon      = $atendida ? '<i class="ph-fill ph-check-circle text-green-500 text-lg"></i>' : '<i class="ph ph-circle text-gray-300 text-lg"></i>';
                 $textColor = $atendida ? 'text-green-800 dark:text-green-400' : 'text-gray-700 dark:text-gray-300';
-                $ptsColor = $atendida ? 'text-green-700 bg-green-100 dark:bg-green-900/50 px-2 py-0.5 rounded' : 'text-gray-400';
+                $ptsColor  = $atendida ? 'text-green-700 bg-green-100 dark:bg-green-900/50 px-2 py-0.5 rounded' : 'text-gray-400';
 
                 $html .= "<div class='flex items-center justify-between p-3 rounded-lg border {$bgClass}'>";
-                $html .= "<div class='flex items-center gap-3'>{$icon}<span class='block text-sm font-bold {$textColor}'>{$condicaoStr}</span></div>";
-                $html .= "<span class='font-black text-[10px] {$ptsColor}'>{$pontosStr}</span>";
-                $html .= "</div>";
+                $html .= "<div class='flex items-center gap-3'>{$icon}<span class='block text-sm font-bold {$textColor}'>" . e($condicaoStr) . '</span></div>';
+                $html .= "<span class='font-black text-[10px] {$ptsColor}'>" . e($pontosStr) . '</span>';
+                $html .= '</div>';
             }
-            $html .= "</div></div>";
+            $html .= '</div></div>';
         }
         $html .= '</div>';
 
@@ -1493,16 +1632,39 @@ class RegistrationDetails extends Component
 
     public function render()
     {
-        $todosStatus = $this->inscricao->ciclo ? $this->inscricao->ciclo->statusPipeline : collect();
-        if ($todosStatus->isEmpty()) {
-            $todosStatus = StatusInscricao::orderBy('nome')->get();
-        }
+        $this->inscricao->loadMissing([
+            'unidade:id,nome,estado',
+            'curso:id,nome',
+            'turno:id,nome',
+            'statusInscricao:id,nome,cor',
+            'ciclo:id,nome,tipo_ciclo,slug_projeto,status_documentacao_id,regras_pontuacao',
+        ]);
+
+        $todosStatus = $this->inscricao->ciclo_id
+            ? Cache::remember("ciclo_status_pipeline_{$this->inscricao->ciclo_id}", 300, function () {
+                $pipeline = $this->inscricao->ciclo
+                    ? $this->inscricao->ciclo->statusPipeline()->get(['status_inscricoes.id', 'status_inscricoes.nome', 'status_inscricoes.cor'])
+                    : collect();
+
+                return $pipeline->isNotEmpty()
+                    ? $pipeline
+                    : StatusInscricao::orderBy('nome')->get(['id', 'nome', 'cor']);
+            })
+            : Cache::remember('period_status_disponiveis_cor', 300, fn() => StatusInscricao::orderBy('nome')->get(['id', 'nome', 'cor']));
+
+        $carregarCatalogosEdicao = $this->modoEdicaoAssistida;
 
         return view('livewire.registration.registration-details', [
             'todosStatus' => $todosStatus,
-            'unidadesDb'  => Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->get(),
-            'cursosDb'    => Curso::whereIn('status', ['Ativo', '1', true])->orderBy('nome')->get(),
-            'turnosDb'    => Turno::orderBy('nome')->get(),
+            'unidadesDb'  => $carregarCatalogosEdicao
+                ? Cache::remember('reg_details_unidades_ativas_v1', 300, fn() => Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->get(['id', 'nome', 'estado']))
+                : collect(),
+            'cursosDb'    => $carregarCatalogosEdicao
+                ? Cache::remember('reg_details_cursos_ativos_v1', 300, fn() => Curso::whereIn('status', ['Ativo', '1', true])->orderBy('nome')->get(['id', 'nome']))
+                : collect(),
+            'turnosDb'    => $carregarCatalogosEdicao
+                ? Cache::remember('reg_details_turnos_v1', 300, fn() => Turno::orderBy('nome')->get(['id', 'nome']))
+                : collect(),
         ]);
     }
 }

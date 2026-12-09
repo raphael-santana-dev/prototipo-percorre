@@ -20,6 +20,7 @@ use App\Modules\Comunicacao\UI\Livewire\Automacao\EsteiraManager;
 use App\Modules\Comunicacao\UI\Livewire\Automacao\EsteiraForm;
 use App\Modules\Comunicacao\UI\Livewire\Automacao\EsteiraDetails;
 use App\Modules\Comunicacao\UI\Livewire\Suri\SuriTestDashboard;
+use App\Modules\Period\UI\Livewire\PeriodCreate;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -59,8 +60,8 @@ Route::middleware(['web'])->group(function () {
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        $redirectUrl = ($isPortal && Route::has('portal.login'))
-            ? route('portal.login', ['expired' => 1])
+        $redirectUrl = ($isPortal && Route::has('login'))
+            ? route('login', ['expired' => 1])
             : (Route::has('login') ? route('login', ['expired' => 1]) : '/login?expired=1');
 
         return redirect()->to($redirectUrl);
@@ -181,6 +182,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/inscricoes/status', \App\Modules\Registration\UI\Livewire\StatusManager::class)->name('status-inscricoes.index'); 
     Route::get('/inscricoes/{id}/{slug?}', \App\Modules\Registration\UI\Livewire\RegistrationDetails::class)->name('inscricoes.show')->where('id', '[0-9]+');
     Route::get('/ciclos', PeriodManager::class)->name('ciclos.index');
+    Route::get('/ciclos/novo', PeriodCreate::class)->name('ciclos.create');
     Route::get('/ciclos/regras/{id}/{slug?}', \App\Modules\Period\UI\Livewire\RegrasManager::class)->name('ciclos.regras')->where('id', '[0-9]+');
     Route::get('/ciclos/{id}/editar', \App\Modules\Period\UI\Livewire\PeriodEdit::class)->name('ciclos.edit');
     Route::get('/ciclos/{id}/{slug?}', \App\Modules\Period\UI\Livewire\PeriodDetails::class)->name('ciclos.show')->where('id', '[0-9]+');

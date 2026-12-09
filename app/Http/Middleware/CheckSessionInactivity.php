@@ -114,8 +114,8 @@ class CheckSessionInactivity
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        $loginRoute = in_array($guard, ['student', 'company'], true) && \Illuminate\Support\Facades\Route::has('portal.login')
-            ? route('portal.login', ['expired' => 1])
+        $loginRoute = in_array($guard, ['student', 'company', 'web'], true) && \Illuminate\Support\Facades\Route::has('login')
+            ? route('login', ['expired' => 1])
             : (route('login', ['expired' => 1], false) ?: '/login?expired=1');
 
         if ($request->expectsJson() || $request->hasHeader('X-Livewire')) {

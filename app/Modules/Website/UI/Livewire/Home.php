@@ -5,24 +5,27 @@ namespace App\Modules\Website\UI\Livewire;
 use Livewire\Component;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
+use Livewire\Attributes\Locked;
+use Illuminate\Support\Facades\Cache;
 use App\Models\Ciclo;
 
 #[Layout('components.layouts.public')]
 #[Title('Bem-vindo - Instituto Percorre')]
 class Home extends Component
 {
-    public $inscricoesAbertas = false;
+    #[Locked]
+    public bool $inscricoesAbertas = false;
 
-    public function mount()
+    public function mount(): void
     {
-        $ciclo = Ciclo::with('campos')->where('status', true)
-            ->where('data_inicio', '<=', now())
-            ->where('data_fim', '>=', now())
-            ->first();
-        
-        if ($ciclo) {
-            $this->inscricoesAbertas = true;
-        }
+        $this->inscricoesAbertas = Cache::remember('home_inscricoes_abertas_v1', 120, function (): bool {
+            $agora = now();
+
+            return Ciclo::where('status', true)
+                ->where('data_inicio', '<=', $agora)
+                ->where('data_fim', '>=', $agora)
+                ->exists();
+        });
     }
 
     public function render()

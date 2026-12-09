@@ -1,16 +1,16 @@
 @props([
-    'headers' => [], 
-    'registros', 
-    'ordenacaoCampo' => null, 
+    'headers' => [],
+    'registros',
+    'ordenacaoCampo' => null,
     'ordenacaoDirecao' => 'asc',
     'permiteGrid' => false,
-    'modoExibicao' => 'lista'
+    'modoExibicao' => 'lista',
 ])
 
 <div class="w-full">
     {{-- LINHA 1: BUSCA DE TEXTO E CONTROLES DA TABELA --}}
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-3">
-        
+
         {{-- Slot da Busca (Esquerda) --}}
         <div class="w-full md:flex-1 max-w-md shrink-0">
             {{ $search ?? '' }}
@@ -28,17 +28,6 @@
                     <option value="100">100</option>
                 </select>
             </div>
-
-            @if($permiteGrid)
-                <div class="inline-flex items-center p-1 bg-gray-100 rounded-lg border border-gray-200 dark:bg-gray-800 dark:border-gray-700 h-9">
-                    <button wire:click="alternarModoExibicao('grid')" class="flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-md transition-all h-full {{ $modoExibicao === 'grid' ? 'bg-white text-gray-900 shadow-sm border border-gray-200 dark:bg-gray-700 dark:text-white dark:border-gray-600' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:text-gray-300 dark:hover:bg-gray-700' }}">
-                        <i class="text-base ph ph-squares-four"></i> <span class="hidden sm:inline">Grid</span>
-                    </button>
-                    <button wire:click="alternarModoExibicao('lista')" class="flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-md transition-all h-full {{ $modoExibicao === 'lista' ? 'bg-white text-gray-900 shadow-sm border border-gray-200 dark:bg-gray-700 dark:text-white dark:border-gray-600' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:text-gray-300 dark:hover:bg-gray-700' }}">
-                        <i class="text-base ph ph-list-dashes"></i> <span class="hidden sm:inline">Lista</span>
-                    </button>
-                </div>
-            @endif
         </div>
     </div>
 
@@ -50,50 +39,43 @@
     @endif
 
     {{-- CONTEÚDO DA TABELA --}}
-    @if($modoExibicao === 'lista')
-        <div class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden shadow-sm">
-            
-            <div class="overflow-x-auto custom-scrollbar">
-                <table class="min-w-full w-full text-sm text-left text-gray-700 dark:text-gray-300">
-                    <thead class="text-[11px] font-bold text-gray-400 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 uppercase tracking-wider">
-                        <tr>
-                            @foreach($headers as $header)
-                                @if($header['sortable'] ?? false)
-                                    <th wire:click="ordenarPor('{{ $header['key'] }}')" class="px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 group select-none transition whitespace-nowrap {{ $header['class'] ?? '' }}">
-                                        <div class="flex items-center gap-1.5">
-                                            <span>{{ $header['label'] }}</span>
-                                            @if($ordenacaoCampo === $header['key'])
-                                                <i class="ph-bold ph-caret-{{ $ordenacaoDirecao === 'desc' ? 'up' : 'down' }} text-purpura-500"></i>
-                                            @else
-                                                <i class="opacity-0 ph-bold ph-caret-down text-gray-300 transition group-hover:opacity-100 dark:text-gray-600"></i>
-                                            @endif
-                                        </div>
-                                    </th>
-                                @else
-                                    <th class="px-4 py-3 whitespace-nowrap {{ $header['class'] ?? '' }}">
-                                        {{ $header['label'] }}
-                                    </th>
-                                @endif
-                            @endforeach
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-50 dark:divide-gray-800/50">
-                        {{ $slot }}
-                    </tbody>
-                </table>
-            </div>
-            
+    <div class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden shadow-sm">
+        <div class="overflow-x-auto custom-scrollbar">
+            <table class="min-w-full w-full text-sm text-left text-gray-700 dark:text-gray-300">
+                <thead class="text-[11px] font-bold text-gray-400 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 uppercase tracking-wider">
+                    <tr>
+                        @foreach($headers as $header)
+                            @if($header['sortable'] ?? false)
+                                <th wire:click="ordenarPor('{{ $header['key'] }}')" class="px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 group select-none transition whitespace-nowrap {{ $header['class'] ?? '' }}">
+                                    <div class="flex items-center gap-1.5">
+                                        <span>{{ $header['label'] }}</span>
+                                        @if($ordenacaoCampo === $header['key'])
+                                            <i class="ph-bold ph-caret-{{ $ordenacaoDirecao === 'desc' ? 'up' : 'down' }} text-purpura-500"></i>
+                                        @else
+                                            <i class="opacity-0 ph-bold ph-caret-down text-gray-300 transition group-hover:opacity-100 dark:text-gray-600"></i>
+                                        @endif
+                                    </div>
+                                </th>
+                            @else
+                                <th class="px-4 py-3 whitespace-nowrap {{ $header['class'] ?? '' }}">
+                                    {{ $header['label'] }}
+                                </th>
+                            @endif
+                        @endforeach
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-50 dark:divide-gray-800/50 transition-opacity"
+                       wire:loading.class="opacity-50 pointer-events-none"
+                       wire:target="ordenarPor, porPagina, previousPage, nextPage, gotoPage">
+                    {{ $slot }}
+                </tbody>
+            </table>
+        </div>
+
+        @if(method_exists($registros, 'hasPages') && $registros->hasPages())
             <div class="flex justify-center p-3 bg-white dark:bg-gray-900 border-t border-gray-100 dark:border-gray-800">
                 {{ $registros->links('components.paginacao-customizada') }}
             </div>
-        </div>
-    @else
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {{ $gridSlot ?? '' }}
-        </div>
-        
-        <div class="flex justify-center p-4 mt-4 bg-transparent">
-            {{ $registros->links('components.paginacao-customizada') }}
-        </div>
-    @endif
+        @endif
+    </div>
 </div>

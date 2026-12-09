@@ -14,31 +14,31 @@
         @php
             $gruposPaleta = [
                 'Texto e Documentos' => [
-                    ['tipo' => 'text', 'sub' => 'text',  'icon' => 'ph-text-t',               'label' => 'Texto Curto', 'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'email', 'icon' => 'ph-envelope-simple',      'label' => 'E-mail',      'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'number','icon' => 'ph-hash',                 'label' => 'Número',      'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'money', 'icon' => 'ph-currency-circle-dollar','label' => 'Moeda (R$)',  'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'tel',   'icon' => 'ph-device-mobile',        'label' => 'Telefone',    'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'cpf',   'icon' => 'ph-identification-card',  'label' => 'CPF',         'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'cnpj',  'icon' => 'ph-buildings',            'label' => 'CNPJ',        'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'cep',   'icon' => 'ph-map-pin-line',         'label' => 'CEP (ViaCEP)','cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'text',   'icon' => 'ph-text-t',                'label' => 'Texto Curto', 'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'email',  'icon' => 'ph-envelope-simple',       'label' => 'E-mail',      'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'number', 'icon' => 'ph-hash',                  'label' => 'Número',      'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'money',  'icon' => 'ph-currency-circle-dollar','label' => 'Moeda (R$)',  'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'tel',    'icon' => 'ph-device-mobile',         'label' => 'Telefone',    'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'cpf',    'icon' => 'ph-identification-card',   'label' => 'CPF',         'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'cnpj',   'icon' => 'ph-buildings',             'label' => 'CNPJ',        'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'cep',    'icon' => 'ph-map-pin-line',          'label' => 'CEP (ViaCEP)','cols' => 1],
                 ],
                 'Datas e Horas' => [
-                    ['tipo' => 'text', 'sub' => 'date',           'icon' => 'ph-calendar-blank', 'label' => 'Data',                'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'time',           'icon' => 'ph-clock',          'label' => 'Hora',                'cols' => 1],
-                    ['tipo' => 'text', 'sub' => 'datetime-local', 'icon' => 'ph-calendar-check', 'label' => 'Data e Hora Completa','cols' => 2],
+                    ['tipo' => 'text', 'sub' => 'date',           'icon' => 'ph-calendar-blank', 'label' => 'Data',                 'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'time',           'icon' => 'ph-clock',          'label' => 'Hora',                 'cols' => 1],
+                    ['tipo' => 'text', 'sub' => 'datetime-local', 'icon' => 'ph-calendar-check', 'label' => 'Data e Hora Completa', 'cols' => 2],
                 ],
                 'Anexos e Assinatura' => [
                     ['tipo' => 'signature', 'sub' => 'usuario', 'icon' => 'ph-signature',     'label' => 'Assinatura à Mão', 'cols' => 2],
                     ['tipo' => 'file',      'sub' => 'file',    'icon' => 'ph-upload-simple', 'label' => 'Upload / Anexos',  'cols' => 2],
                 ],
                 'Seleção e Escolhas' => [
-                    ['tipo' => 'select', 'sub' => 'text', 'icon' => 'ph-caret-circle-down',   'label' => 'Dropdown',     'cols' => 1],
-                    ['tipo' => 'radio',  'sub' => 'text', 'icon' => 'ph-radio-button',        'label' => 'Múltipla Esc.','cols' => 1],
-                    ['tipo' => 'check',  'sub' => 'text', 'icon' => 'ph-check-square-offset', 'label' => 'Checkboxes',   'cols' => 1],
-                    ['tipo' => 'scale',  'sub' => 'text', 'icon' => 'ph-linear-scale',        'label' => 'Escala Num.',  'cols' => 1],
-                    ['tipo' => 'matriz', 'sub' => 'text', 'icon' => 'ph-table',               'label' => 'Matriz',       'cols' => 1],
-                    ['tipo' => 'rating', 'sub' => 'text', 'icon' => 'ph-star',                'label' => 'Estrelas',     'cols' => 1],
+                    ['tipo' => 'select', 'sub' => 'text', 'icon' => 'ph-caret-circle-down',   'label' => 'Dropdown',      'cols' => 1],
+                    ['tipo' => 'radio',  'sub' => 'text', 'icon' => 'ph-radio-button',        'label' => 'Múltipla Esc.', 'cols' => 1],
+                    ['tipo' => 'check',  'sub' => 'text', 'icon' => 'ph-check-square-offset', 'label' => 'Checkboxes',    'cols' => 1],
+                    ['tipo' => 'scale',  'sub' => 'text', 'icon' => 'ph-linear-scale',        'label' => 'Escala Num.',   'cols' => 1],
+                    ['tipo' => 'matriz', 'sub' => 'text', 'icon' => 'ph-table',               'label' => 'Matriz',        'cols' => 1],
+                    ['tipo' => 'rating', 'sub' => 'text', 'icon' => 'ph-star',                'label' => 'Estrelas',      'cols' => 1],
                 ],
                 'Links e Layout' => [
                     ['tipo' => 'link',    'sub' => 'link',   'icon' => 'ph-link-simple',                'label' => 'Link ou Documento (PDF/Office)', 'cols' => 2],
@@ -67,7 +67,9 @@
                         @endphp
                         <button type="button"
                                 wire:click="setTipo('{{ $item['tipo'] }}', '{{ $item['sub'] }}')"
-                                class="{{ $item['cols'] === 2 ? 'col-span-2' : 'col-span-1' }} flex items-center gap-2 p-2 border rounded-lg text-left transition {{ $ativo ? 'border-gray-900 bg-gray-100 text-gray-900 dark:border-white dark:bg-gray-800 dark:text-white font-semibold' : 'border-gray-200 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 text-gray-700 dark:text-gray-300 font-medium' }}">
+                                wire:loading.attr="disabled"
+                                wire:target="setTipo"
+                                class="{{ $item['cols'] === 2 ? 'col-span-2' : 'col-span-1' }} flex items-center gap-2 p-2 border rounded-lg text-left transition disabled:opacity-60 {{ $ativo ? 'border-gray-900 bg-gray-100 text-gray-900 dark:border-white dark:bg-gray-800 dark:text-white font-semibold' : 'border-gray-200 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 text-gray-700 dark:text-gray-300 font-medium' }}">
                             <i class="ph {{ $item['icon'] }} text-sm text-gray-500 shrink-0"></i>
                             <span class="text-xs truncate">{{ $item['label'] }}</span>
                         </button>

@@ -1,10 +1,15 @@
-{{-- 1. NAVIGATION DRAWER: APARÊNCIA E CONFIGURAÇÕES DO FORMULÁRIO --}}
+{{-- 1. NAVIGATION DRAWER: APARÊNCIA E CONFIGURAÇÕES DO FORMULÁRIO (PREVIEW 0ms EM ALPINE) --}}
 <template x-teleport="body">
-    <div class="relative z-[999] font-sans" role="dialog" aria-modal="true" x-show="$wire.drawerFormSettingsAberto" x-cloak>
-        <div x-show="$wire.drawerFormSettingsAberto" x-transition.opacity @click="$wire.set('drawerFormSettingsAberto', false)" class="fixed inset-0 bg-gray-900/60 backdrop-blur-xs transition-opacity"></div>
+    <div class="relative z-[999] font-sans"
+         role="dialog"
+         aria-modal="true"
+         @keydown.escape.window="drawerFormSettingsAberto = false"
+         x-show="drawerFormSettingsAberto"
+         x-cloak>
+        <div x-show="drawerFormSettingsAberto" x-transition.opacity @click="drawerFormSettingsAberto = false" class="fixed inset-0 bg-gray-900/60 backdrop-blur-xs transition-opacity"></div>
 
         <div class="fixed inset-y-0 right-0 flex max-w-full pl-10 pointer-events-none">
-            <div x-show="$wire.drawerFormSettingsAberto"
+            <div x-show="drawerFormSettingsAberto"
                  x-transition:enter="transform transition ease-out duration-250"
                  x-transition:enter-start="translate-x-full"
                  x-transition:enter-end="translate-x-0"
@@ -12,13 +17,13 @@
                  x-transition:leave-start="translate-x-0"
                  x-transition:leave-end="translate-x-full"
                  class="pointer-events-auto w-screen max-w-md h-[100dvh] flex flex-col">
-                 
+
                 <form wire:submit.prevent="salvarFormSettings" class="flex flex-col h-full bg-white dark:bg-gray-800 shadow-2xl border-l border-gray-200 dark:border-gray-700 overflow-hidden">
                     <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-between bg-white dark:bg-gray-900">
                         <h2 class="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
                             <i class="ph ph-sliders-horizontal text-base text-purpura-600"></i> Configurações e Aparência do Formulário
                         </h2>
-                        <button type="button" @click="$wire.set('drawerFormSettingsAberto', false)" class="rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white p-1.5 transition">
+                        <button type="button" @click="drawerFormSettingsAberto = false" class="rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white p-1.5 transition">
                             <i class="ph ph-x text-lg"></i>
                         </button>
                     </div>
@@ -45,12 +50,13 @@
                                 </div>
                                 <input type="file" wire:model="bg_image_upload" class="hidden" accept="image/*">
                             </label>
+                            <div wire:loading wire:target="bg_image_upload" class="text-[11px] text-purpura-600 font-semibold">Carregando imagem...</div>
 
                             @if($bg_image_upload || !empty($formSettings['bg_image']))
                                 <div class="grid grid-cols-2 gap-3 pt-3 border-t border-gray-200 dark:border-gray-700">
                                     <div class="col-span-2">
                                         <label class="block text-[11px] font-medium text-gray-500 mb-1">Ajuste da Imagem</label>
-                                        <select wire:model.live="formSettings.bg_size" class="w-full text-xs">
+                                        <select x-model="formSettings.bg_size" class="w-full text-xs">
                                             <option value="cover">Preencher ecrã (Cover)</option>
                                             <option value="contain">Encaixar (Contain)</option>
                                             <option value="auto">Original</option>
@@ -59,11 +65,11 @@
                                     </div>
                                     <div>
                                         <label class="block text-[11px] font-medium text-gray-500 mb-1">Cor Sobreposição</label>
-                                        <input type="color" wire:model.live="formSettings.bg_color" class="w-full h-8 p-0.5 bg-white rounded border border-gray-300 cursor-pointer">
+                                        <input type="color" x-model="formSettings.bg_color" class="w-full h-8 p-0.5 bg-white rounded border border-gray-300 cursor-pointer">
                                     </div>
                                     <div>
                                         <label class="block text-[11px] font-medium text-gray-500 mb-1">Opacidade (0 a 1)</label>
-                                        <input type="number" step="0.1" min="0" max="1" wire:model.live="formSettings.bg_opacity" class="w-full text-xs">
+                                        <input type="number" step="0.1" min="0" max="1" x-model="formSettings.bg_opacity" class="w-full text-xs">
                                     </div>
                                 </div>
                             @endif
@@ -75,11 +81,11 @@
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
                                     <label class="block text-[11px] font-medium text-gray-500 mb-1">Fundo do Cartão</label>
-                                    <input type="color" wire:model.live="formSettings.form_bg_color" class="w-full h-8 p-0.5 bg-white rounded border border-gray-300 cursor-pointer">
+                                    <input type="color" x-model="formSettings.form_bg_color" class="w-full h-8 p-0.5 bg-white rounded border border-gray-300 cursor-pointer">
                                 </div>
                                 <div>
                                     <label class="block text-[11px] font-medium text-gray-500 mb-1">Texto Principal</label>
-                                    <input type="color" wire:model.live="formSettings.form_text_color" class="w-full h-8 p-0.5 bg-white rounded border border-gray-300 cursor-pointer">
+                                    <input type="color" x-model="formSettings.form_text_color" class="w-full h-8 p-0.5 bg-white rounded border border-gray-300 cursor-pointer">
                                 </div>
                             </div>
                         </div>
@@ -89,14 +95,14 @@
                             <h4 class="text-xs font-semibold text-gray-800 dark:text-gray-200 border-b border-gray-200 dark:border-gray-700 pb-2">Layout do Cartão</h4>
                             <div>
                                 <label class="block text-[11px] font-medium text-gray-500 mb-1">Largura Central</label>
-                                <select wire:model.live="formSettings.form_width" class="w-full text-xs">
+                                <select x-model="formSettings.form_width" class="w-full text-xs">
                                     <option value="max-w-4xl">Largo (Padrão Grid)</option>
                                     <option value="max-w-2xl">Médio</option>
                                     <option value="max-w-lg">Estreito</option>
                                 </select>
                             </div>
                             <label class="flex items-start gap-2.5 cursor-pointer">
-                                <input type="checkbox" wire:model.live="formSettings.translucent_card" class="mt-0.5">
+                                <input type="checkbox" x-model="formSettings.translucent_card" class="mt-0.5">
                                 <div class="text-xs">
                                     <span class="font-semibold text-gray-900 dark:text-white block">Cartão Translúcido (Efeito Vidro)</span>
                                     <span class="text-[11px] text-gray-500">Fundo branco semi-transparente com blur.</span>
@@ -108,7 +114,7 @@
                         <div class="p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/40 space-y-3">
                             <h4 class="text-xs font-semibold text-gray-800 dark:text-gray-200 border-b border-gray-200 dark:border-gray-700 pb-2">Regras de Negócio</h4>
                             <label class="flex items-start gap-2.5 cursor-pointer">
-                                <input type="checkbox" wire:model.live="formSettings.use_vacancy_limit" class="mt-0.5">
+                                <input type="checkbox" x-model="formSettings.use_vacancy_limit" class="mt-0.5">
                                 <div class="text-xs">
                                     <span class="font-semibold text-gray-900 dark:text-white block">Ativar Trava de Vagas</span>
                                     <span class="text-[11px] text-gray-500">Oculta Unidades/Cursos/Turnos com vagas esgotadas.</span>
@@ -127,7 +133,7 @@
                                 </div>
 
                                 <label class="flex items-start gap-2.5 cursor-pointer">
-                                    <input type="checkbox" wire:model.live="formSettings.enable_fixed_personal" class="mt-0.5">
+                                    <input type="checkbox" x-model="formSettings.enable_fixed_personal" class="mt-0.5">
                                     <div class="text-xs">
                                         <span class="font-semibold text-gray-900 dark:text-white block">Exibir Dados Pessoais Fixos</span>
                                         <span class="text-[11px] text-gray-500">Nome, CPF, Nascimento, E-mail, Celular e PcD.</span>
@@ -135,7 +141,7 @@
                                 </label>
 
                                 <label class="flex items-start gap-2.5 cursor-pointer">
-                                    <input type="checkbox" wire:model.live="formSettings.enable_fixed_address" class="mt-0.5">
+                                    <input type="checkbox" x-model="formSettings.enable_fixed_address" class="mt-0.5">
                                     <div class="text-xs">
                                         <span class="font-semibold text-gray-900 dark:text-white block">Exibir Endereço Fixo (CEP)</span>
                                         <span class="text-[11px] text-gray-500">CEP, Logradouro, Número, Bairro, Cidade, UF e Região.</span>
@@ -143,7 +149,7 @@
                                 </label>
 
                                 <label class="flex items-start gap-2.5 cursor-pointer">
-                                    <input type="checkbox" wire:model.live="formSettings.enable_fixed_course" class="mt-0.5">
+                                    <input type="checkbox" x-model="formSettings.enable_fixed_course" class="mt-0.5">
                                     <div class="text-xs">
                                         <span class="font-semibold text-gray-900 dark:text-white block">Exibir Seleção de Curso (Unidade / Curso / Turno)</span>
                                         <span class="text-[11px] text-gray-500">Se desmarcado, oculta os selects nativos de Unidade, Curso e Turno.</span>
@@ -154,9 +160,10 @@
                     </div>
 
                     <div class="p-4 bg-gray-50 dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 shrink-0 flex justify-end gap-2">
-                        <button type="button" @click="$wire.set('drawerFormSettingsAberto', false)" class="btn btn--secondary btn--small">Cancelar</button>
-                        <button type="submit" class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none">
-                            Guardar Aparência do Formulário
+                        <button type="button" @click="drawerFormSettingsAberto = false" class="btn btn--secondary btn--small">Cancelar</button>
+                        <button type="submit" wire:loading.attr="disabled" wire:target="salvarFormSettings" class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none disabled:opacity-60">
+                            <span wire:loading.remove wire:target="salvarFormSettings">Guardar Aparência do Formulário</span>
+                            <span wire:loading wire:target="salvarFormSettings">Salvando...</span>
                         </button>
                     </div>
                 </form>
@@ -167,6 +174,11 @@
 
 {{-- 2. MODAL DE GESTÃO DE FASES TEMPORAIS --}}
 @if($modalFasesAberto)
+    @php
+        $colunasBancoFasesLista = $this->colunasBancoFases;
+        $prefixoGatilhoFase     = $contextoTipo === 'ciclo' ? 'inscricao.fase.' : 'formulario.fase.';
+        $gatilhoGeralFase       = $contextoTipo === 'ciclo' ? 'inscricao.fase_liberada' : 'formulario.fase_liberada';
+    @endphp
     <x-modal
         title="Gerenciador de Fases e Liberação"
         subtitle="Agrupe páginas do formulário em fases, defina datas de liberação automática e configure disparos via E-mail e/ou WhatsApp (Suri)."
@@ -182,27 +194,42 @@
 
             <div class="space-y-3.5 max-h-[62vh] overflow-y-auto custom-scrollbar pr-1">
                 @forelse($fasesConfig as $index => $fase)
-                    <div wire:key="fase-item-{{ $index }}" class="p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/40 dark:bg-gray-900/40">
+                    @php
+                        $canalFaseAtual           = $fasesConfig[$index]['canal_disparo'] ?? 'email';
+                        $templatesCompativeisFase = $this->obterTemplatesCompativeisFase($canalFaseAtual);
+                        $mapaVarsFase             = $fasesConfig[$index]['variaveis_map'] ?? [];
+                    @endphp
+                    <div wire:key="fase-item-{{ $fase['id'] ?? 'new-'.$index }}"
+                         x-data="{
+                             nomeFase: $wire.entangle('fasesConfig.{{ $index }}.nome'),
+                             pagsFase: $wire.entangle('fasesConfig.{{ $index }}.paginas'),
+                             get gatilhoPreview() {
+                                 const s = (this.nomeFase || 'nova_fase')
+                                     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                                     .toLowerCase()
+                                     .replace(/[^a-z0-9]+/g, '_')
+                                     .replace(/^_+|_+$/g, '');
+                                 return '{{ $prefixoGatilhoFase }}' + (s || 'nome_da_fase');
+                             }
+                         }"
+                         class="p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/40 dark:bg-gray-900/40">
                         <div class="flex flex-col xl:flex-row gap-5">
-                            
+
                             {{-- Nome e Páginas --}}
                             <div class="flex-1 space-y-3.5 border-b xl:border-b-0 xl:border-r border-gray-200 dark:border-gray-700 pb-4 xl:pb-0 xl:pr-5">
                                 <div>
                                     <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Nome da Fase <span class="text-red-500">*</span></label>
-                                    <input type="text" wire:model.live.debounce.300ms="fasesConfig.{{ $index }}.nome" placeholder="Ex: Fase 2 - Envio de Documentos" class="w-full text-xs">
+                                    <input type="text" x-model="nomeFase" placeholder="Ex: Fase 2 - Envio de Documentos" class="w-full text-xs">
                                     @error('fasesConfig.'.$index.'.nome') <span class="text-xs text-red-600 block mt-1">{{ $message }}</span> @enderror
                                 </div>
-                                
+
                                 <div>
                                     <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">Quais páginas compõem esta fase? <span class="text-red-500">*</span></label>
                                     <div class="flex flex-wrap gap-2">
                                         @foreach($paginasDisponiveis as $pag)
-                                            @php
-                                                $paginasSelecionadas = array_map('strval', $fasesConfig[$index]['paginas'] ?? []);
-                                                $estaMarcada = in_array((string) $pag, $paginasSelecionadas, true);
-                                            @endphp
-                                            <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border cursor-pointer text-xs font-medium transition-colors {{ $estaMarcada ? 'bg-gray-900 border-gray-900 text-white dark:bg-white dark:text-gray-900' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50' }}">
-                                                <input type="checkbox" wire:model.live="fasesConfig.{{ $index }}.paginas" value="{{ (string) $pag }}" class="sr-only">
+                                            <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border cursor-pointer text-xs font-medium transition-colors"
+                                                   :class="(pagsFase || []).map(String).includes('{{ (string) $pag }}') ? 'bg-gray-900 border-gray-900 text-white dark:bg-white dark:text-gray-900' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50'">
+                                                <input type="checkbox" x-model="pagsFase" value="{{ (string) $pag }}" class="sr-only">
                                                 <span>Página {{ $pag }}</span>
                                             </label>
                                         @endforeach
@@ -225,19 +252,13 @@
                                     </div>
                                 </div>
 
-                                @php
-                                    $canalFaseAtual = $fasesConfig[$index]['canal_disparo'] ?? 'email';
-                                    $templatesCompativeisFase = $this->obterTemplatesCompativeisFase($canalFaseAtual);
-                                    $mapaVarsFase = $fasesConfig[$index]['variaveis_map'] ?? [];
-                                @endphp
-
                                 <div class="p-3.5 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 space-y-3">
                                     <div>
                                         <label class="block text-xs font-semibold text-gray-800 dark:text-gray-200 mb-1.5">
                                             Comunicação Automática de Aviso de Liberação (Opcional)
                                         </label>
 
-                                        {{-- SELETOR DE CANAL (MOLDE AUTOMACAO-FORM) --}}
+                                        {{-- SELETOR DE CANAL --}}
                                         <div class="grid grid-cols-3 gap-1.5">
                                             <button type="button"
                                                     wire:click="setCanalFase({{ $index }}, 'email')"
@@ -297,7 +318,7 @@
                                         @error('fasesConfig.'.$index.'.email_template_id') <span class="text-xs text-red-600 block mt-1">{{ $message }}</span> @enderror
                                     </div>
 
-                                    {{-- MAPEAMENTO DE VARIÁVEIS DO TEMPLATE (QUANDO HOUVER) --}}
+                                    {{-- MAPEAMENTO DE VARIÁVEIS DO TEMPLATE --}}
                                     @if(count($mapaVarsFase) > 0)
                                         <div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-2">
                                             <div class="text-[11px] font-semibold text-gray-800 dark:text-gray-200">
@@ -305,7 +326,7 @@
                                             </div>
                                             <div class="space-y-1.5">
                                                 @foreach($mapaVarsFase as $varNome => $colSelecionada)
-                                                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
+                                                    <div wire:key="fase-{{ $index }}-var-{{ $varNome }}" class="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
                                                         <div class="sm:col-span-5">
                                                             <span class="font-mono text-[11px] text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 px-2 py-0.5 rounded border border-gray-200 dark:border-gray-700 inline-block truncate max-w-full">
                                                                 #{{ $loop->iteration }} &#123;&#123;{{ $varNome }}&#125;&#125;
@@ -313,7 +334,7 @@
                                                         </div>
                                                         <div class="sm:col-span-7">
                                                             <select wire:model="fasesConfig.{{ $index }}.variaveis_map.{{ $varNome }}" class="w-full text-[11px] rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white py-1 px-2">
-                                                                @foreach($this->colunasBancoFases as $grupoCol => $listaCols)
+                                                                @foreach($colunasBancoFasesLista as $grupoCol => $listaCols)
                                                                     <optgroup label="{{ $grupoCol }}">
                                                                         @foreach($listaCols as $colKey => $colLabel)
                                                                             <option value="{{ $colKey }}">{{ $colLabel }}</option>
@@ -332,21 +353,15 @@
                                         Se selecionado, o sistema disparará este template automaticamente pelo canal escolhido na data de liberação para todos que iniciaram o preenchimento.
                                     </p>
 
-                                    @php
-                                        $slugFasePreview = \Illuminate\Support\Str::slug($fasesConfig[$index]['nome'] ?? 'nova_fase', '_');
-                                        $prefixoGatilho = $contextoTipo === 'ciclo' ? 'inscricao.fase.' : 'formulario.fase.';
-                                        $gatilhoEspecifico = $prefixoGatilho . ($slugFasePreview ?: 'nome_da_fase');
-                                        $gatilhoGeral = $contextoTipo === 'ciclo' ? 'inscricao.fase_liberada' : 'formulario.fase_liberada';
-                                    @endphp
                                     <div class="pt-2 border-t border-gray-100 dark:border-gray-700 flex flex-wrap items-center gap-1.5 text-[11px]">
                                         <span class="font-medium text-gray-600 dark:text-gray-400">Gatilhos de Automação:</span>
-                                        <code class="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded text-gray-800 dark:text-gray-200 font-mono text-[10px]">{{ $gatilhoEspecifico }}</code>
+                                        <code class="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded text-gray-800 dark:text-gray-200 font-mono text-[10px]" x-text="gatilhoPreview"></code>
                                         <span class="text-gray-400">ou</span>
-                                        <code class="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded text-gray-600 dark:text-gray-300 font-mono text-[10px]">{{ $gatilhoGeral }}</code>
+                                        <code class="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded text-gray-600 dark:text-gray-300 font-mono text-[10px]">{{ $gatilhoGeralFase }}</code>
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <div class="flex items-center justify-end xl:pl-2 border-t xl:border-t-0 xl:border-l border-gray-200 dark:border-gray-700 pt-3 xl:pt-0">
                                 <button type="button" wire:click="removerFase({{ $index }})" class="p-2 text-gray-400 hover:text-red-600 rounded-lg transition" title="Excluir Fase">
                                     <i class="ph ph-trash text-lg"></i>
@@ -364,86 +379,165 @@
 
             <div class="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
                 <button type="button" wire:click="$set('modalFasesAberto', false)" class="btn btn--secondary btn--small">Cancelar</button>
-                <button type="button" wire:click="salvarFases" class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none">
-                    Salvar Fases
+                <button type="button" wire:click="salvarFases" wire:loading.attr="disabled" wire:target="salvarFases" class="btn btn--primary btn--small bg-purpura-600 hover:bg-purpura-700 border-none disabled:opacity-60">
+                    <span wire:loading.remove wire:target="salvarFases">Salvar Fases</span>
+                    <span wire:loading wire:target="salvarFases">Salvando...</span>
                 </button>
             </div>
         </div>
     </x-modal>
 @endif
 
-{{-- 3. MODAL DE CONFIGURAÇÃO DE UNIDADES / CURSOS / TURNOS --}}
+{{-- 3. MODAL DE CONFIGURAÇÃO DE UNIDADES / CURSOS / TURNOS (100% ALPINE 0ms SEM N+1) --}}
 @if($modalConfigComboAberto)
+    @php
+        $comboJson = [
+            'unidades'         => $comboCatalogos['unidades'] ?? [],
+            'cursosPorUnidade' => $comboCatalogos['cursosPorUnidade'] ?? [],
+            'turnosPorUC'      => $comboCatalogos['turnosPorUC'] ?? [],
+        ];
+    @endphp
     <x-modal
         title="Configurar Opções: Unidades, Cursos e Turnos"
         subtitle="Selecione as Unidades, Cursos e Turnos que estarão disponíveis neste conjunto de campos."
         max-width="4xl"
         close-method="$set('modalConfigComboAberto', false)">
 
-        <div class="space-y-4">
+        <div x-data="{
+                cat: @js($comboJson),
+                uniSel: $wire.entangle('comboUnidadesSelecionadas'),
+                curSel: $wire.entangle('comboCursosSelecionados'),
+                turSel: $wire.entangle('comboTurnosSelecionados'),
+                activeUni: @js($comboActiveUnidadeId ? (string) $comboActiveUnidadeId : null),
+                activeCur: @js($comboActiveCursoId ? (string) $comboActiveCursoId : null),
+                init() {
+                    this.uniSel = (this.uniSel || []).map(String);
+                    this.curSel = (this.curSel || []).map(String);
+                    this.turSel = (this.turSel || []).map(String);
+                    if (!this.activeUni && this.uniSel.length > 0) {
+                        this.activeUni = this.uniSel[0];
+                    }
+                },
+                get cursosAtivos() {
+                    return this.activeUni ? (this.cat.cursosPorUnidade[this.activeUni] || []) : [];
+                },
+                get turnosAtivos() {
+                    return (this.activeUni && this.activeCur) ? (this.cat.turnosPorUC[this.activeUni + '-' + this.activeCur] || []) : [];
+                },
+                toggleUni(uId) {
+                    uId = String(uId);
+                    if (this.uniSel.includes(uId)) {
+                        this.uniSel = this.uniSel.filter(v => v !== uId);
+                        this.curSel = this.curSel.filter(v => !v.startsWith(uId + '-'));
+                        this.turSel = this.turSel.filter(v => !v.startsWith(uId + '-'));
+                    } else {
+                        this.uniSel = [...this.uniSel, uId];
+                    }
+                    this.activeUni = uId;
+                    this.activeCur = null;
+                },
+                toggleCur(cId) {
+                    const uId = String(this.activeUni);
+                    const cKey = uId + '-' + String(cId);
+                    if (this.curSel.includes(cKey)) {
+                        this.curSel = this.curSel.filter(v => v !== cKey);
+                        this.turSel = this.turSel.filter(v => !v.startsWith(cKey + '-'));
+                    } else {
+                        this.curSel = [...this.curSel, cKey];
+                        if (!this.uniSel.includes(uId)) this.uniSel = [...this.uniSel, uId];
+                    }
+                    this.activeCur = String(cId);
+                },
+                toggleTur(tId) {
+                    const uId = String(this.activeUni);
+                    const cKey = uId + '-' + String(this.activeCur);
+                    const tKey = cKey + '-' + String(tId);
+                    if (this.turSel.includes(tKey)) {
+                        this.turSel = this.turSel.filter(v => v !== tKey);
+                    } else {
+                        this.turSel = [...this.turSel, tKey];
+                        if (!this.uniSel.includes(uId)) this.uniSel = [...this.uniSel, uId];
+                        if (!this.curSel.includes(cKey)) this.curSel = [...this.curSel, cKey];
+                    }
+                }
+             }"
+             class="space-y-4">
             <div class="flex flex-col md:flex-row h-[380px] border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden divide-y md:divide-y-0 md:divide-x divide-gray-200 dark:divide-gray-700">
+                {{-- COLUNA 1: UNIDADES --}}
                 <div class="flex-1 flex flex-col overflow-hidden">
                     <div class="p-2.5 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 flex justify-between text-[11px] font-medium text-gray-500 uppercase">
                         <span>1. Unidades Ofertadas</span>
-                        <span>{{ count($comboUnidadesSelecionadas) }} sel.</span>
+                        <span><span x-text="uniSel.length"></span> sel.</span>
                     </div>
                     <div class="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-                        @foreach($unidadesDb as $u)
-                            <div wire:key="combo-uni-{{ $u->id }}" wire:click="setComboActiveUnidade({{ $u->id }})" class="flex items-center justify-between p-2 rounded cursor-pointer {{ $comboActiveUnidadeId == $u->id ? 'bg-gray-100 dark:bg-gray-700 font-semibold' : 'hover:bg-gray-50' }}">
-                                <label class="flex items-center gap-2 cursor-pointer flex-1" wire:click.stop>
-                                    <input type="checkbox" wire:model.live="comboUnidadesSelecionadas" value="{{ $u->id }}">
-                                    <span class="text-xs text-gray-800 dark:text-gray-200">{{ $u->nome }}</span>
+                        <template x-for="u in cat.unidades" :key="u.id">
+                            <div @click="activeUni = u.id; activeCur = null"
+                                 :class="activeUni === u.id ? 'bg-gray-100 dark:bg-gray-700 font-semibold' : 'hover:bg-gray-50 dark:hover:bg-gray-800'"
+                                 class="flex items-center justify-between p-2 rounded cursor-pointer">
+                                <label class="flex items-center gap-2 cursor-pointer flex-1 min-w-0" @click.stop>
+                                    <input type="checkbox" :checked="uniSel.includes(u.id)" @change="toggleUni(u.id)">
+                                    <span class="text-xs text-gray-800 dark:text-gray-200 truncate" x-text="u.nome"></span>
                                 </label>
-                                <i class="ph ph-caret-right text-xs text-gray-400"></i>
+                                <i class="ph ph-caret-right text-xs text-gray-400 shrink-0"></i>
                             </div>
-                        @endforeach
+                        </template>
                     </div>
                 </div>
 
+                {{-- COLUNA 2: CURSOS --}}
                 <div class="flex-1 flex flex-col overflow-hidden">
                     <div class="p-2.5 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 flex justify-between text-[11px] font-medium text-gray-500 uppercase">
                         <span>2. Cursos da Unidade</span>
-                        <span>{{ count($comboCursosSelecionados) }} sel.</span>
+                        <span><span x-text="curSel.length"></span> sel.</span>
                     </div>
                     <div class="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-                        @if($comboActiveUnidadeId)
-                            @foreach($cursosDb->filter(fn($c) => $c->unidades->contains('id', $comboActiveUnidadeId)) as $c)
-                                @php $chaveCursoUnidade = $comboActiveUnidadeId . '-' . $c->id; @endphp
-                                <div wire:key="combo-cur-{{ $chaveCursoUnidade }}" wire:click="setComboActiveCurso({{ $c->id }})" class="flex items-center justify-between p-2 rounded cursor-pointer {{ $comboActiveCursoId == $c->id ? 'bg-gray-100 dark:bg-gray-700 font-semibold' : 'hover:bg-gray-50' }}">
-                                    <label class="flex items-center gap-2 cursor-pointer flex-1" wire:click.stop>
-                                        <input type="checkbox" wire:model.live="comboCursosSelecionados" value="{{ $chaveCursoUnidade }}">
-                                        <span class="text-xs text-gray-800 dark:text-gray-200">{{ $c->nome }}</span>
-                                    </label>
-                                    <i class="ph ph-caret-right text-xs text-gray-400"></i>
+                        <template x-if="activeUni">
+                            <div class="space-y-1">
+                                <template x-for="c in cursosAtivos" :key="activeUni + '-' + c.id">
+                                    <div @click="activeCur = c.id"
+                                         :class="activeCur === c.id ? 'bg-gray-100 dark:bg-gray-700 font-semibold' : 'hover:bg-gray-50 dark:hover:bg-gray-800'"
+                                         class="flex items-center justify-between p-2 rounded cursor-pointer">
+                                        <label class="flex items-center gap-2 cursor-pointer flex-1 min-w-0" @click.stop>
+                                            <input type="checkbox" :checked="curSel.includes(activeUni + '-' + c.id)" @change="toggleCur(c.id)">
+                                            <span class="text-xs text-gray-800 dark:text-gray-200 truncate" x-text="c.nome"></span>
+                                        </label>
+                                        <i class="ph ph-caret-right text-xs text-gray-400 shrink-0"></i>
+                                    </div>
+                                </template>
+                                <div x-show="cursosAtivos.length === 0" class="py-12 text-center text-gray-400 text-xs">
+                                    Nenhum curso vinculado a esta unidade.
                                 </div>
-                            @endforeach
-                        @else
-                            <div class="h-full flex items-center justify-center text-gray-400 text-xs">Selecione uma Unidade à esquerda</div>
-                        @endif
+                            </div>
+                        </template>
+                        <div x-show="!activeUni" class="h-full flex items-center justify-center text-gray-400 text-xs">
+                            Selecione uma Unidade à esquerda
+                        </div>
                     </div>
                 </div>
 
+                {{-- COLUNA 3: TURNOS --}}
                 <div class="flex-1 flex flex-col overflow-hidden">
                     <div class="p-2.5 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 flex justify-between text-[11px] font-medium text-gray-500 uppercase">
                         <span>3. Turnos Vinculados</span>
-                        <span>{{ count($comboTurnosSelecionados) }} sel.</span>
+                        <span><span x-text="turSel.length"></span> sel.</span>
                     </div>
                     <div class="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-                        @if($comboActiveUnidadeId && $comboActiveCursoId)
-                            @php
-                                $cursoComboObj = $cursosDb->firstWhere('id', $comboActiveCursoId);
-                                $turnosCombo = $cursoComboObj ? (method_exists($cursoComboObj, 'turnosNaUnidade') ? $cursoComboObj->turnosNaUnidade((int) $comboActiveUnidadeId) : $cursoComboObj->turnosVinculados) : collect();
-                            @endphp
-                            @foreach($turnosCombo as $t)
-                                @php $chaveTurnoCompleta = $comboActiveUnidadeId . '-' . $comboActiveCursoId . '-' . $t->id; @endphp
-                                <label wire:key="combo-tur-{{ $chaveTurnoCompleta }}" class="flex items-center gap-2 p-2 rounded hover:bg-gray-50 cursor-pointer">
-                                    <input type="checkbox" wire:model.live="comboTurnosSelecionados" value="{{ $chaveTurnoCompleta }}">
-                                    <span class="text-xs text-gray-800 dark:text-gray-200">{{ $t->nome }}</span>
-                                </label>
-                            @endforeach
-                        @else
-                            <div class="h-full flex items-center justify-center text-gray-400 text-xs">Selecione um Curso ao centro</div>
-                        @endif
+                        <template x-if="activeUni && activeCur">
+                            <div class="space-y-1">
+                                <template x-for="t in turnosAtivos" :key="activeUni + '-' + activeCur + '-' + t.id">
+                                    <label class="flex items-center gap-2 p-2 rounded hover:bg-gray-50 dark:hover:bg-gray-800 cursor-pointer">
+                                        <input type="checkbox" :checked="turSel.includes(activeUni + '-' + activeCur + '-' + t.id)" @change="toggleTur(t.id)">
+                                        <span class="text-xs text-gray-800 dark:text-gray-200" x-text="t.nome"></span>
+                                    </label>
+                                </template>
+                                <div x-show="turnosAtivos.length === 0" class="py-12 text-center text-gray-400 text-xs">
+                                    Nenhum turno habilitado para este curso.
+                                </div>
+                            </div>
+                        </template>
+                        <div x-show="!activeUni || !activeCur" class="h-full flex items-center justify-center text-gray-400 text-xs">
+                            Selecione um Curso ao centro
+                        </div>
                     </div>
                 </div>
             </div>

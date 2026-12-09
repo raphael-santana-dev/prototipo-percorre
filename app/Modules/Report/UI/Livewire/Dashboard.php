@@ -6,6 +6,7 @@ use Livewire\Component;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Computed;
 use App\Models\Ciclo;
 use App\Models\Curso;
 use App\Models\Etapa;
@@ -29,80 +30,110 @@ class Dashboard extends Component
     use ComFiltroAvancado;
 
     public $filtroCiclo = '';
-    public $ciclosDb = [];
     public bool $carregando = true;
     public string $filtrosHash = '';
     public int $versaoGraficos = 1;
 
-    public array $resumoKpis = [
-        'total_inscricoes' => 0,
-        'total_finalizados' => 0,
-        'total_vagas' => 0,
-        'candidatos_por_vaga' => 0,
-    ];
-    public array $metricasPorIntervalo = [];
-
-    public array $graficoInscricoesDia = [];
-    public array $graficoVagas = [];
-    public array $graficoInscricoes = [];
-    public array $graficoCursos = [];
-    public array $graficoUnidades = [];
-    public array $graficoIdades = [];
-    public array $graficoPCD = [];
-
-    public array $graficosDinamicos = [];
     public array $graficoDetalhado = [];
     public string $tituloDetalhado = '';
 
-    public function mount()
+    private ?Ciclo $cicloSelecionadoMemo = null;
+    private $cicloSelecionadoMemoId = null;
+
+    public function mount(): void
     {
-        $this->ciclosDb = Ciclo::orderBy('id', 'desc')->get();
-        if ($this->ciclosDb->count() > 0) {
+        $ciclos = $this->ciclosDb;
+
+        if ($ciclos->isNotEmpty()) {
             $agora = now();
-            $cicloVigente = $this->ciclosDb->first(function ($c) use ($agora) {
-                return (bool) $c->status && $c->data_inicio <= $agora && $c->data_fim >= $agora;
-            });
-            $this->filtroCiclo = ($cicloVigente ?? $this->ciclosDb->first())->id;
+            $cicloVigente = $ciclos->first(fn($c) => (bool) $c->status && $c->data_inicio <= $agora && $c->data_fim >= $agora);
+            $this->filtroCiclo = ($cicloVigente ?? $ciclos->first())->id;
         }
-        $this->inicializarEstruturaGraficos();
     }
 
-    private function inicializarEstruturaGraficos(): void
+    #[Computed]
+    public function ciclosDb()
     {
-        $vazio = ['title' => 'Carregando...', 'type' => 'bar', 'height' => 350, 'series' => [], 'labels' => []];
-        $this->graficoInscricoesDia = $this->graficoVagas = $this->graficoInscricoes = $this->graficoCursos = $this->graficoUnidades = $vazio;
-        $this->graficoIdades = $this->graficoPCD = $vazio;
-        $this->graficosDinamicos = [];
-        $this->metricasPorIntervalo = [];
+        return Cache::remember('report_dashboard_ciclos_lista_v1', 300, fn() =>
+            Ciclo::select(['id', 'nome', 'status', 'data_inicio', 'data_fim'])
+                ->orderBy('id', 'desc')
+                ->get()
+        );
     }
 
-    public function getEsquemaFiltrosProperty(): array
+    private function obterCicloSelecionado(): ?Ciclo
     {
+        if (empty($this->filtroCiclo)) {
+            return null;
+        }
+
+        if ($this->cicloSelecionadoMemo && (string) $this->cicloSelecionadoMemoId === (string) $this->filtroCiclo) {
+            return $this->cicloSelecionadoMemo;
+        }
+
+        $this->cicloSelecionadoMemoId = $this->filtroCiclo;
+
+        return $this->cicloSelecionadoMemo = Cache::remember(
+            "report_dashboard_ciclo_meta_{$this->filtroCiclo}",
+            300,
+            fn() => Ciclo::select(['id', 'nome', 'status', 'data_inicio', 'data_fim', 'datas_metricas'])
+                ->find($this->filtroCiclo)
+        );
+    }
+
+    private function obterDatasMetricasCiclo(): array
+    {
+        $ciclo = $this->obterCicloSelecionado();
+        if (!$ciclo) {
+            return [];
+        }
+
+        $raw = is_string($ciclo->datas_metricas)
+            ? (json_decode($ciclo->datas_metricas, true) ?: [])
+            : (is_array($ciclo->datas_metricas) ? $ciclo->datas_metricas : []);
+
+        return is_array($raw) ? $raw : [];
+    }
+
+    private function obterCatalogosGlobais(): array
+    {
+        return Cache::remember('report_dashboard_catalogos_v1', 300, fn() => [
+            'unidades_ativas' => Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->pluck('nome', 'id')->all(),
+            'cursos_ativos'   => Curso::whereIn('status', ['Ativo', '1', true])->orderBy('nome')->pluck('nome', 'id')->all(),
+            'turnos'          => Turno::orderBy('nome')->pluck('nome', 'id')->all(),
+            'status'          => StatusInscricao::orderBy('nome')->pluck('nome', 'id')->all(),
+            'unidades_todas'  => Unidade::pluck('nome', 'id')->all(),
+            'cursos_todos'    => Curso::pluck('nome', 'id')->all(),
+        ]);
+    }
+
+    #[Computed]
+    public function esquemaFiltros(): array
+    {
+        $catalogos      = $this->obterCatalogosGlobais();
+        $unidadesOpcoes = $catalogos['unidades_ativas'];
+
         $user = auth()->user();
-        $unidadesQuery = Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome');
-        if ($user && !$user->hasRole('dev') && method_exists($user, 'unidades') && $user->unidades()->count() > 0) {
-            $unidadesQuery->whereIn('id', $user->unidades->pluck('id'));
+        if ($user && !$user->hasRole('dev') && method_exists($user, 'unidades')) {
+            $idsPermitidos = $user->unidades->pluck('id')->all();
+            if (!empty($idsPermitidos)) {
+                $unidadesOpcoes = array_intersect_key($unidadesOpcoes, array_flip($idsPermitidos));
+            }
         }
-
-        $unidadesOpcoes = $unidadesQuery->pluck('nome', 'id')->toArray();
-        $cursosOpcoes   = Curso::whereIn('status', ['Ativo', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray();
-        $turnosOpcoes   = Turno::orderBy('nome')->pluck('nome', 'id')->toArray();
-        $statusOpcoes   = StatusInscricao::orderBy('nome')->pluck('nome', 'id')->toArray();
 
         $etapasOpcoes     = [];
         $intervalosOpcoes = [];
 
         if (!empty($this->filtroCiclo)) {
-            foreach (Etapa::where('ciclo_id', $this->filtroCiclo)->orderBy('numero')->get() as $et) {
+            $etapas = Cache::remember("report_dashboard_etapas_{$this->filtroCiclo}", 300, fn() =>
+                Etapa::where('ciclo_id', $this->filtroCiclo)->orderBy('numero')->get(['numero', 'nome'])
+            );
+
+            foreach ($etapas as $et) {
                 $etapasOpcoes[(string) $et->numero] = "Passo {$et->numero} - {$et->nome}";
             }
 
-            $cicloRef = Ciclo::find($this->filtroCiclo);
-            $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
-                ? (json_decode($cicloRef->datas_metricas, true) ?: [])
-                : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
-
-            foreach ($datasMetricasRaw as $idx => $dm) {
+            foreach ($this->obterDatasMetricasCiclo() as $idx => $dm) {
                 if (empty($dm['data_inicio'])) {
                     continue;
                 }
@@ -138,7 +169,7 @@ class Dashboard extends Component
                 'label'        => 'Status da Inscrição',
                 'icon'         => 'ph-tag',
                 'type'         => 'multiselect',
-                'options'      => $statusOpcoes,
+                'options'      => $catalogos['status'],
                 'default_open' => true,
                 'section'      => 'Filtros do Relatório',
             ],
@@ -158,7 +189,7 @@ class Dashboard extends Component
                 'label'        => 'Cursos',
                 'icon'         => 'ph-graduation-cap',
                 'type'         => 'multiselect',
-                'options'      => $cursosOpcoes,
+                'options'      => $catalogos['cursos_ativos'],
                 'default_open' => true,
                 'section'      => 'Filtros do Relatório',
             ],
@@ -168,7 +199,7 @@ class Dashboard extends Component
                 'label'   => 'Turnos',
                 'icon'    => 'ph-clock',
                 'type'    => 'multiselect',
-                'options' => $turnosOpcoes,
+                'options' => $catalogos['turnos'],
                 'section' => 'Filtros do Relatório',
             ],
             [
@@ -249,10 +280,12 @@ class Dashboard extends Component
 
         $dinamicos = [];
         if (!empty($this->filtroCiclo)) {
-            $camposCiclo = CampoFormulario::where('ciclo_id', $this->filtroCiclo)
-                ->orderBy('etapa')
-                ->orderBy('ordem')
-                ->get();
+            $camposCiclo = Cache::remember("report_dashboard_campos_ciclo_{$this->filtroCiclo}", 300, fn() =>
+                CampoFormulario::where('ciclo_id', $this->filtroCiclo)
+                    ->orderBy('etapa')
+                    ->orderBy('ordem')
+                    ->get()
+            );
             $dinamicos = $this->mapearCamposDinamicosParaFiltro($camposCiclo);
         }
 
@@ -268,14 +301,21 @@ class Dashboard extends Component
             }
         }
 
-        $this->carregando = true;
-        $this->graficoDetalhado = [];
+        $this->cicloSelecionadoMemo   = null;
+        $this->cicloSelecionadoMemoId = null;
+        $this->graficoDetalhado       = [];
+        $this->tituloDetalhado        = '';
+        unset($this->esquemaFiltros, $this->dadosRelatorio);
+
         $this->carregarDados();
     }
 
     public function updatedFiltrosAvancados(): void
     {
         $this->graficoDetalhado = [];
+        $this->tituloDetalhado  = '';
+        unset($this->dadosRelatorio);
+
         $this->carregarDados();
     }
 
@@ -289,6 +329,9 @@ class Dashboard extends Component
         }
 
         $this->graficoDetalhado = [];
+        $this->tituloDetalhado  = '';
+        unset($this->dadosRelatorio);
+
         $this->carregarDados();
     }
 
@@ -296,16 +339,38 @@ class Dashboard extends Component
     {
         $this->filtrosAvancados = [];
         $this->graficoDetalhado = [];
+        $this->tituloDetalhado  = '';
+        unset($this->dadosRelatorio);
+
         $this->carregarDados();
     }
 
     public function atualizarManualmente(): void
     {
-        $this->carregando = true;
         $this->graficoDetalhado = [];
+        $this->tituloDetalhado  = '';
+
         Cache::forget($this->obterChaveCache());
+        Cache::forget('report_dashboard_catalogos_v1');
+        Cache::forget('report_dashboard_ciclos_lista_v1');
+        if (!empty($this->filtroCiclo)) {
+            Cache::forget("report_dashboard_ciclo_meta_{$this->filtroCiclo}");
+            Cache::forget("report_dashboard_campos_ciclo_{$this->filtroCiclo}");
+            Cache::forget("report_dashboard_etapas_{$this->filtroCiclo}");
+        }
+
+        $this->cicloSelecionadoMemo   = null;
+        $this->cicloSelecionadoMemoId = null;
         $this->versaoGraficos++;
+        unset($this->ciclosDb, $this->esquemaFiltros, $this->dadosRelatorio);
+
         $this->carregarDados();
+    }
+
+    public function fecharDrilldown(): void
+    {
+        $this->graficoDetalhado = [];
+        $this->tituloDetalhado  = '';
     }
 
     private function calcularHashFiltros(): string
@@ -326,7 +391,7 @@ class Dashboard extends Component
             ? 'u_' . $user->id
             : 'global';
 
-        return 'dashboard_gerencial_ciclo_' . $this->filtroCiclo . '_' . $escopoUser . '_' . $this->calcularHashFiltros();
+        return 'dashboard_gerencial_v2_' . $this->filtroCiclo . '_' . $escopoUser . '_' . $this->calcularHashFiltros();
     }
 
     protected function montarQueryInscricoesFiltradas(bool $ignorarIntervaloMetrica = false)
@@ -339,12 +404,7 @@ class Dashboard extends Component
 
         $intervaloId = $this->filtrosAvancados['intervalo_metrica'] ?? null;
         if (!$ignorarIntervaloMetrica && !empty($intervaloId) && !empty($this->filtroCiclo)) {
-            $cicloRef = Ciclo::find($this->filtroCiclo);
-            $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
-                ? (json_decode($cicloRef->datas_metricas, true) ?: [])
-                : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
-
-            foreach ($datasMetricasRaw as $idx => $dm) {
+            foreach ($this->obterDatasMetricasCiclo() as $idx => $dm) {
                 $chaveDm = (string) ($dm['id'] ?? $idx);
                 if ($chaveDm === (string) $intervaloId && !empty($dm['data_inicio'])) {
                     $inicioDt = Carbon::parse($dm['data_inicio'])->format('Y-m-d H:i:s');
@@ -384,135 +444,172 @@ class Dashboard extends Component
         return $query;
     }
 
-    public function carregarDados(): void
+    #[Computed]
+    public function dadosRelatorio(): array
     {
-        if (!$this->filtroCiclo) {
-            $this->carregando = false;
-            return;
+        if (empty($this->filtroCiclo)) {
+            return $this->estruturaRelatorioVazia();
         }
 
-        $hashAtual = $this->calcularHashFiltros();
-        $cacheKey  = $this->obterChaveCache();
-
-        $dadosProcessados = Cache::remember($cacheKey, 600, function () {
+        return Cache::remember($this->obterChaveCache(), 600, function () {
+            $catalogos = $this->obterCatalogosGlobais();
             $queryBase = $this->montarQueryInscricoesFiltradas();
 
-            $totalInscricoes  = (clone $queryBase)->count();
-            $totalFinalizados = (clone $queryBase)->where('inscricoes.etapa_atual', 99)->count();
+            // 1. KPIs + PcD + Faixas Etárias em 1 única query agregada no PostgreSQL
+            $resumoRow = (clone $queryBase)->selectRaw("
+                COUNT(*) AS total_inscricoes,
+                SUM(CASE WHEN inscricoes.etapa_atual = 99 THEN 1 ELSE 0 END) AS total_finalizados,
+                SUM(CASE WHEN LOWER(TRIM(COALESCE(inscricoes.possui_deficiencia::text, ''))) IN ('sim', 's', '1', 'true') THEN 1 ELSE 0 END) AS total_pcd_sim,
+                SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) < 18 THEN 1 ELSE 0 END) AS idade_menor_18,
+                SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) BETWEEN 18 AND 24 THEN 1 ELSE 0 END) AS idade_18_24,
+                SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) BETWEEN 25 AND 34 THEN 1 ELSE 0 END) AS idade_25_34,
+                SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) BETWEEN 35 AND 45 THEN 1 ELSE 0 END) AS idade_35_45,
+                SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) > 45 THEN 1 ELSE 0 END) AS idade_acima_45
+            ")->first();
 
-            $statusContagem = (clone $queryBase)
-                ->join('status_inscricoes', 'inscricoes.status_inscricao_id', '=', 'status_inscricoes.id')
-                ->groupBy('status_inscricoes.nome')
-                ->pluck(DB::raw('count(inscricoes.id) as total'), 'status_inscricoes.nome')
-                ->toArray();
+            $totalInscricoes  = (int) ($resumoRow->total_inscricoes ?? 0);
+            $totalFinalizados = (int) ($resumoRow->total_finalizados ?? 0);
+            $totalPcdSim      = (int) ($resumoRow->total_pcd_sim ?? 0);
 
-            $cursoContagem = (clone $queryBase)
-                ->whereNotNull('inscricoes.curso_id')
-                ->join('cursos', 'inscricoes.curso_id', '=', 'cursos.id')
-                ->groupBy('cursos.nome')
-                ->pluck(DB::raw('count(inscricoes.id) as total'), 'cursos.nome')
-                ->toArray();
+            $pcdContagem = [
+                'Sim' => $totalPcdSim,
+                'Não' => max(0, $totalInscricoes - $totalPcdSim),
+            ];
 
-            $unidadeContagem = (clone $queryBase)
-                ->whereNotNull('inscricoes.unidade_id')
-                ->join('unidades', 'inscricoes.unidade_id', '=', 'unidades.id')
-                ->groupBy('unidades.nome')
-                ->pluck(DB::raw('count(inscricoes.id) as total'), 'unidades.nome')
-                ->toArray();
+            $idadesContagem = [
+                'Menor de 18' => (int) ($resumoRow->idade_menor_18 ?? 0),
+                '18 a 24'     => (int) ($resumoRow->idade_18_24 ?? 0),
+                '25 a 34'     => (int) ($resumoRow->idade_25_34 ?? 0),
+                '35 a 45'     => (int) ($resumoRow->idade_35_45 ?? 0),
+                'Acima de 45' => (int) ($resumoRow->idade_acima_45 ?? 0),
+            ];
 
-            $pcdContagemDb = (clone $queryBase)
-                ->groupBy('inscricoes.possui_deficiencia')
-                ->pluck(DB::raw('count(inscricoes.id) as total'), 'inscricoes.possui_deficiencia')
-                ->toArray();
-
-            $inscricoesDinamicas = (clone $queryBase)
-                ->select('inscricoes.dados_dinamicos', 'inscricoes.metadados', 'inscricoes.data_nascimento', 'inscricoes.created_at', 'inscricoes.data_inscricao')
+            // 2. Evolução diária direto no banco (1 query)
+            $diasRows = (clone $queryBase)
+                ->selectRaw("DATE(COALESCE(inscricoes.data_inscricao, inscricoes.created_at)) AS dia, COUNT(*) AS total")
+                ->groupBy('dia')
+                ->orderBy('dia', 'asc')
                 ->get();
-
-            $idadesContagem   = ['Menor de 18' => 0, '18 a 24' => 0, '25 a 34' => 0, '35 a 45' => 0, 'Acima de 45' => 0];
-            $pcdContagem      = ['Sim' => 0, 'Não' => 0];
-            $inscricoesPorDia = [];
-            $vagasPreenchidas = 0;
-
-            foreach (['Aprovado', 'Selecionado'] as $s) {
-                if (isset($statusContagem[$s])) {
-                    $vagasPreenchidas += $statusContagem[$s];
-                }
-            }
-
-            foreach ($pcdContagemDb as $k => $v) {
-                $isPcd = in_array(strtolower(trim((string) $k)), ['sim', 's', '1', 'true'], true) ? 'Sim' : 'Não';
-                $pcdContagem[$isPcd] += $v;
-            }
-
-            $camposFormulario = CampoFormulario::where('ciclo_id', $this->filtroCiclo)
-                ->whereIn('tipo', ['select', 'radio'])
-                ->get();
-
-            $contadoresDinamicos = [];
-            foreach ($camposFormulario as $campo) {
-                $contadoresDinamicos[$campo->name] = ['label' => strip_tags((string) $campo->label), 'opcoes' => []];
-            }
-
-            foreach ($inscricoesDinamicas as $insc) {
-                if ($insc->data_nascimento) {
-                    $idade = Carbon::parse($insc->data_nascimento)->age;
-                    if ($idade < 18) $idadesContagem['Menor de 18']++;
-                    elseif ($idade <= 24) $idadesContagem['18 a 24']++;
-                    elseif ($idade <= 34) $idadesContagem['25 a 34']++;
-                    elseif ($idade <= 45) $idadesContagem['35 a 45']++;
-                    else $idadesContagem['Acima de 45']++;
-                }
-
-                $dataCriacao = $insc->data_inscricao
-                    ? Carbon::parse($insc->data_inscricao)->format('Y-m-d')
-                    : $insc->created_at->format('Y-m-d');
-
-                $inscricoesPorDia[$dataCriacao] = ($inscricoesPorDia[$dataCriacao] ?? 0) + 1;
-
-                $dinamicos = is_string($insc->dados_dinamicos)
-                    ? (json_decode($insc->dados_dinamicos, true) ?: [])
-                    : ($insc->dados_dinamicos ?? []);
-
-                foreach ($camposFormulario as $campo) {
-                    $rawResp = $dinamicos[$campo->name] ?? '';
-                    $valorResposta = is_array($rawResp)
-                        ? trim(implode(', ', array_filter($rawResp, 'is_scalar')))
-                        : trim((string) $rawResp);
-                    $valorResposta = $valorResposta === '' ? 'Não Informado' : $valorResposta;
-                    $contadoresDinamicos[$campo->name]['opcoes'][$valorResposta] = ($contadoresDinamicos[$campo->name]['opcoes'][$valorResposta] ?? 0) + 1;
-                }
-            }
-
-            arsort($cursoContagem);
-            ksort($inscricoesPorDia);
 
             $labelsDias = [];
             $dadosDias  = [];
-            foreach ($inscricoesPorDia as $data => $qtd) {
-                $labelsDias[] = Carbon::parse($data)->format('d/m/Y');
-                $dadosDias[]  = $qtd;
+            foreach ($diasRows as $dRow) {
+                if (!empty($dRow->dia)) {
+                    $labelsDias[] = Carbon::parse($dRow->dia)->format('d/m/Y');
+                    $dadosDias[]  = (int) $dRow->total;
+                }
             }
+
+            // 3. Status, Cursos e Unidades por ID (sem JOIN, mapeados via cache)
+            $statusIdsContagem = (clone $queryBase)
+                ->whereNotNull('inscricoes.status_inscricao_id')
+                ->selectRaw('inscricoes.status_inscricao_id, COUNT(*) AS total')
+                ->groupBy('inscricoes.status_inscricao_id')
+                ->pluck('total', 'status_inscricao_id');
+
+            $statusContagem   = [];
+            $vagasPreenchidas = 0;
+            foreach ($statusIdsContagem as $stId => $qtd) {
+                $nomeSt = $catalogos['status'][$stId] ?? null;
+                if (!$nomeSt) {
+                    continue;
+                }
+                $statusContagem[$nomeSt] = (int) $qtd;
+                if (in_array(mb_strtolower(trim($nomeSt), 'UTF-8'), ['aprovado', 'selecionado'], true)) {
+                    $vagasPreenchidas += (int) $qtd;
+                }
+            }
+            arsort($statusContagem);
+
+            $cursoIdsContagem = (clone $queryBase)
+                ->whereNotNull('inscricoes.curso_id')
+                ->selectRaw('inscricoes.curso_id, COUNT(*) AS total')
+                ->groupBy('inscricoes.curso_id')
+                ->pluck('total', 'curso_id');
+
+            $cursoContagem = [];
+            foreach ($cursoIdsContagem as $cId => $qtd) {
+                $nomeCurso = $catalogos['cursos_todos'][$cId] ?? null;
+                if ($nomeCurso) {
+                    $cursoContagem[$nomeCurso] = (int) $qtd;
+                }
+            }
+            arsort($cursoContagem);
+
+            $unidadeIdsContagem = (clone $queryBase)
+                ->whereNotNull('inscricoes.unidade_id')
+                ->selectRaw('inscricoes.unidade_id, COUNT(*) AS total')
+                ->groupBy('inscricoes.unidade_id')
+                ->pluck('total', 'unidade_id');
+
+            $unidadeContagem = [];
+            foreach ($unidadeIdsContagem as $uId => $qtd) {
+                $nomeUni = $catalogos['unidades_todas'][$uId] ?? null;
+                if ($nomeUni) {
+                    $unidadeContagem[$nomeUni] = (int) $qtd;
+                }
+            }
+            arsort($unidadeContagem);
+
+            // 4. Campos dinâmicos (select/radio) via streaming leve sem hidratar models nem ler metadados
+            $camposFormulario = Cache::remember("report_dashboard_campos_graficos_{$this->filtroCiclo}", 300, fn() =>
+                CampoFormulario::where('ciclo_id', $this->filtroCiclo)
+                    ->whereIn('tipo', ['select', 'radio'])
+                    ->orderBy('etapa')
+                    ->orderBy('ordem')
+                    ->get(['name', 'label'])
+            );
 
             $graficosDinamicos = [];
-            foreach ($contadoresDinamicos as $name => $dados) {
-                arsort($dados['opcoes']);
-                $tipoGrafico = count($dados['opcoes']) > 5 ? 'bar' : 'donut';
-                $graficosDinamicos[] = [
-                    'id'     => 'grafico-dinamico-' . $name,
-                    'config' => [
-                        'title'  => Str::limit($dados['label'], 45),
-                        'type'   => $tipoGrafico,
-                        'height' => 350,
-                        'labels' => array_keys($dados['opcoes']),
-                        'series' => $tipoGrafico === 'bar'
-                            ? [['name' => 'Qtd', 'data' => array_values($dados['opcoes'])]]
-                            : array_values($dados['opcoes']),
-                    ],
-                ];
+            if ($camposFormulario->isNotEmpty() && $totalInscricoes > 0) {
+                $contadoresDinamicos = [];
+                foreach ($camposFormulario as $campo) {
+                    $contadoresDinamicos[$campo->name] = [
+                        'label'  => strip_tags((string) $campo->label),
+                        'opcoes' => [],
+                    ];
+                }
+
+                $nomesCampos = array_keys($contadoresDinamicos);
+
+                foreach ((clone $queryBase)->toBase()->select(['inscricoes.dados_dinamicos'])->cursor() as $row) {
+                    $dinamicos = is_string($row->dados_dinamicos)
+                        ? (json_decode($row->dados_dinamicos, true) ?: [])
+                        : (is_array($row->dados_dinamicos) ? $row->dados_dinamicos : []);
+
+                    foreach ($nomesCampos as $cName) {
+                        $rawResp = $dinamicos[$cName] ?? '';
+                        $valorResposta = is_array($rawResp)
+                            ? trim(implode(', ', array_filter($rawResp, 'is_scalar')))
+                            : trim((string) $rawResp);
+                        $valorResposta = $valorResposta === '' ? 'Não Informado' : $valorResposta;
+                        $contadoresDinamicos[$cName]['opcoes'][$valorResposta] = ($contadoresDinamicos[$cName]['opcoes'][$valorResposta] ?? 0) + 1;
+                    }
+                }
+
+                foreach ($contadoresDinamicos as $name => $dados) {
+                    arsort($dados['opcoes']);
+                    $qtdOpcoes   = count($dados['opcoes']);
+                    $tipoGrafico = $qtdOpcoes > 5 ? 'bar' : 'donut';
+                    $altura      = $tipoGrafico === 'bar' ? max(300, min(520, $qtdOpcoes * 36 + 70)) : 310;
+
+                    $graficosDinamicos[] = [
+                        'id'     => 'grafico-dinamico-' . $name,
+                        'config' => [
+                            'title'      => Str::limit($dados['label'], 55),
+                            'type'       => $tipoGrafico,
+                            'horizontal' => $tipoGrafico === 'bar',
+                            'height'     => $altura,
+                            'labels'     => array_keys($dados['opcoes']),
+                            'series'     => $tipoGrafico === 'bar'
+                                ? [['name' => 'Respostas', 'data' => array_values($dados['opcoes'])]]
+                                : array_values($dados['opcoes']),
+                        ],
+                    ];
+                }
             }
 
-            // Vagas ofertadas respeitando filtros de unidade, curso e turno quando aplicados
+            // 5. Vagas ofertadas respeitando filtros de unidade, curso e turno
             $vagasQuery = OfertaVaga::where('ciclo_id', $this->filtroCiclo);
             if (!empty($this->filtrosAvancados['unidade_id'])) {
                 $vagasQuery->whereIn('unidade_id', (array) $this->filtrosAvancados['unidade_id']);
@@ -525,41 +622,54 @@ class Dashboard extends Component
             }
             $totalVagas = (int) ($vagasQuery->sum('vagas') ?? 0);
 
-            // Métricas por Intervalos de Datas do Ciclo (datas_metricas)
+            // 6. Todos os intervalos de datas_metricas em 1 única query SQL
             $metricasPorIntervalo = [];
-            $cicloAtual = Ciclo::find($this->filtroCiclo);
-            if ($cicloAtual) {
-                $datasMetricasRaw = is_string($cicloAtual->datas_metricas)
-                    ? (json_decode($cicloAtual->datas_metricas, true) ?: [])
-                    : (is_array($cicloAtual->datas_metricas) ? $cicloAtual->datas_metricas : []);
+            $datasMetricasRaw     = $this->obterDatasMetricasCiclo();
 
-                if (!empty($datasMetricasRaw)) {
-                    $querySemIntervalo = $this->montarQueryInscricoesFiltradas(ignorarIntervaloMetrica: true);
-                    $baseComparacao    = max(1, (clone $querySemIntervalo)->count());
+            if (!empty($datasMetricasRaw)) {
+                $intervalosMeta = [];
+                $selectsCase    = ['COUNT(*) AS base_total'];
+                $bindings       = [];
 
-                    foreach ($datasMetricasRaw as $idx => $dm) {
-                        if (empty($dm['data_inicio'])) {
-                            continue;
-                        }
+                foreach (array_values($datasMetricasRaw) as $idx => $dm) {
+                    if (empty($dm['data_inicio'])) {
+                        continue;
+                    }
 
-                        $iniDt = Carbon::parse($dm['data_inicio']);
-                        $fimDt = !empty($dm['data_fim']) ? Carbon::parse($dm['data_fim']) : null;
+                    $iniDt = Carbon::parse($dm['data_inicio']);
+                    $fimDt = !empty($dm['data_fim']) ? Carbon::parse($dm['data_fim']) : null;
+                    $alias = "int_{$idx}";
 
-                        $qInt = (clone $querySemIntervalo)
-                            ->whereRaw('COALESCE(inscricoes.data_inscricao, inscricoes.created_at) >= ?', [$iniDt->format('Y-m-d H:i:s')]);
+                    $intervalosMeta[$alias] = [
+                        'id'          => (string) ($dm['id'] ?? $idx),
+                        'nome'        => $dm['nome'] ?? 'Intervalo ' . ($idx + 1),
+                        'data_inicio' => $iniDt->format('d/m/Y H:i'),
+                        'data_fim'    => $fimDt ? $fimDt->format('d/m/Y H:i') : 'Em aberto',
+                    ];
 
-                        if ($fimDt) {
-                            $qInt->whereRaw('COALESCE(inscricoes.data_inscricao, inscricoes.created_at) <= ?', [$fimDt->format('Y-m-d H:i:s')]);
-                        }
+                    if ($fimDt) {
+                        $selectsCase[] = "SUM(CASE WHEN COALESCE(inscricoes.data_inscricao, inscricoes.created_at) >= ? AND COALESCE(inscricoes.data_inscricao, inscricoes.created_at) <= ? THEN 1 ELSE 0 END) AS {$alias}";
+                        $bindings[]    = $iniDt->format('Y-m-d H:i:s');
+                        $bindings[]    = $fimDt->format('Y-m-d H:i:s');
+                    } else {
+                        $selectsCase[] = "SUM(CASE WHEN COALESCE(inscricoes.data_inscricao, inscricoes.created_at) >= ? THEN 1 ELSE 0 END) AS {$alias}";
+                        $bindings[]    = $iniDt->format('Y-m-d H:i:s');
+                    }
+                }
 
-                        $qtd     = $qInt->count();
-                        $chaveDm = (string) ($dm['id'] ?? $idx);
+                if (!empty($intervalosMeta)) {
+                    $rowIntervalos  = $this->montarQueryInscricoesFiltradas(ignorarIntervaloMetrica: true)
+                        ->selectRaw(implode(', ', $selectsCase), $bindings)
+                        ->first();
+                    $baseComparacao = max(1, (int) ($rowIntervalos->base_total ?? 0));
 
+                    foreach ($intervalosMeta as $alias => $meta) {
+                        $qtd = (int) ($rowIntervalos->{$alias} ?? 0);
                         $metricasPorIntervalo[] = [
-                            'id'          => $chaveDm,
-                            'nome'        => $dm['nome'] ?? 'Intervalo ' . ($idx + 1),
-                            'data_inicio' => $iniDt->format('d/m/Y H:i'),
-                            'data_fim'    => $fimDt ? $fimDt->format('d/m/Y H:i') : 'Em aberto',
+                            'id'          => $meta['id'],
+                            'nome'        => $meta['nome'],
+                            'data_inicio' => $meta['data_inicio'],
+                            'data_fim'    => $meta['data_fim'],
                             'total'       => $qtd,
                             'percentual'  => round(($qtd / $baseComparacao) * 100, 1),
                         ];
@@ -567,73 +677,181 @@ class Dashboard extends Component
                 }
             }
 
+            $taxaConclusao = $totalInscricoes > 0 ? round(($totalFinalizados / $totalInscricoes) * 100, 1) : 0;
+            $taxaOcupacao  = $totalVagas > 0 ? round(($vagasPreenchidas / $totalVagas) * 100, 1) : 0;
+            $alturaCursos  = max(320, min(520, count($cursoContagem) * 34 + 70));
+
+            $graficos = [
+                'grafico-inscricoes-dia' => [
+                    'title'    => 'Inscrições diárias',
+                    'subtitle' => 'Volume de novas inscrições ao longo do período',
+                    'type'     => 'area',
+                    'height'   => 300,
+                    'labels'   => $labelsDias,
+                    'series'   => [['name' => 'Novas Inscrições', 'data' => $dadosDias]],
+                ],
+                'grafico-status' => [
+                    'title'     => 'Distribuição por Status',
+                    'subtitle'  => 'Clique em uma barra para detalhar por curso',
+                    'type'      => 'bar',
+                    'clickable' => true,
+                    'height'    => 320,
+                    'labels'    => array_keys($statusContagem),
+                    'series'    => [['name' => 'Inscritos', 'data' => array_values($statusContagem)]],
+                ],
+                'grafico-vagas' => [
+                    'title'    => 'Ocupação de Vagas',
+                    'subtitle' => "{$vagasPreenchidas} de {$totalVagas} vagas preenchidas ({$taxaOcupacao}%)",
+                    'type'     => 'donut',
+                    'height'   => 320,
+                    'labels'   => ['Vagas Preenchidas', 'Vagas Abertas'],
+                    'series'   => [$vagasPreenchidas, max(0, $totalVagas - $vagasPreenchidas)],
+                ],
+                'grafico-cursos' => [
+                    'title'      => 'Inscrições por Curso',
+                    'subtitle'   => 'Ordenado por volume de inscritos',
+                    'type'       => 'bar',
+                    'horizontal' => true,
+                    'height'     => $alturaCursos,
+                    'labels'     => array_keys($cursoContagem),
+                    'series'     => [['name' => 'Inscritos', 'data' => array_values($cursoContagem)]],
+                ],
+                'grafico-unidades' => [
+                    'title'    => 'Distribuição por Unidade',
+                    'subtitle' => 'Participação de cada unidade no total filtrado',
+                    'type'     => 'donut',
+                    'height'   => $alturaCursos,
+                    'labels'   => array_keys($unidadeContagem),
+                    'series'   => array_values($unidadeContagem),
+                ],
+                'grafico-idades' => [
+                    'title'    => 'Faixa Etária',
+                    'subtitle' => 'Distribuição etária dos candidatos',
+                    'type'     => 'bar',
+                    'height'   => 300,
+                    'labels'   => array_keys($idadesContagem),
+                    'series'   => [['name' => 'Candidatos', 'data' => array_values($idadesContagem)]],
+                ],
+                'grafico-pcd' => [
+                    'title'    => 'Pessoas com Deficiência (PcD)',
+                    'subtitle' => 'Candidatos com declaração PcD',
+                    'type'     => 'donut',
+                    'height'   => 300,
+                    'labels'   => array_keys($pcdContagem),
+                    'series'   => array_values($pcdContagem),
+                ],
+            ];
+
             return [
-                'totalInscricoes'      => $totalInscricoes,
-                'totalFinalizados'     => $totalFinalizados,
-                'totalVagas'           => $totalVagas,
-                'vagasPreenchidas'     => $vagasPreenchidas,
-                'labelsDias'           => $labelsDias,
-                'dadosDias'            => $dadosDias,
-                'statusContagem'       => $statusContagem,
-                'cursoContagem'        => $cursoContagem,
-                'unidadeContagem'      => $unidadeContagem,
-                'idadesContagem'       => $idadesContagem,
-                'pcdContagem'          => $pcdContagem,
-                'graficosDinamicos'    => $graficosDinamicos,
+                'kpis' => [
+                    'total_inscricoes'    => $totalInscricoes,
+                    'total_finalizados'   => $totalFinalizados,
+                    'total_pendentes'     => max(0, $totalInscricoes - $totalFinalizados),
+                    'taxa_conclusao'      => $taxaConclusao,
+                    'total_vagas'         => $totalVagas,
+                    'vagas_preenchidas'   => $vagasPreenchidas,
+                    'taxa_ocupacao'       => $taxaOcupacao,
+                    'candidatos_por_vaga' => $totalVagas > 0 ? round($totalInscricoes / $totalVagas, 1) : 0,
+                ],
                 'metricasPorIntervalo' => $metricasPorIntervalo,
+                'graficos'             => $graficos,
+                'graficosDinamicos'    => $graficosDinamicos,
             ];
         });
+    }
 
-        $totalVagas = (int) $dadosProcessados['totalVagas'];
-        $totalInsc  = (int) $dadosProcessados['totalInscricoes'];
-
-        $this->resumoKpis = [
-            'total_inscricoes'    => $totalInsc,
-            'total_finalizados'   => (int) $dadosProcessados['totalFinalizados'],
-            'total_vagas'         => $totalVagas,
-            'candidatos_por_vaga' => $totalVagas > 0 ? round($totalInsc / $totalVagas, 1) : 0,
+    private function estruturaRelatorioVazia(): array
+    {
+        return [
+            'kpis' => [
+                'total_inscricoes'    => 0,
+                'total_finalizados'   => 0,
+                'total_pendentes'     => 0,
+                'taxa_conclusao'      => 0,
+                'total_vagas'         => 0,
+                'vagas_preenchidas'   => 0,
+                'taxa_ocupacao'       => 0,
+                'candidatos_por_vaga' => 0,
+            ],
+            'metricasPorIntervalo' => [],
+            'graficos'             => [],
+            'graficosDinamicos'    => [],
         ];
+    }
 
-        $this->metricasPorIntervalo = $dadosProcessados['metricasPorIntervalo'];
+    private function despacharAtualizacaoGraficos(array $dados): void
+    {
+        $mapaCharts = $dados['graficos'] ?? [];
 
-        $this->graficoInscricoesDia = ['title' => 'Inscrições diárias', 'type' => 'area', 'height' => 350, 'labels' => $dadosProcessados['labelsDias'], 'series' => [['name' => 'Novas Inscrições', 'data' => $dadosProcessados['dadosDias']]]];
-        $this->graficoVagas         = ['title' => 'Vagas disponíveis', 'type' => 'donut', 'height' => 350, 'labels' => ['Vagas Preenchidas', 'Vagas Abertas'], 'series' => [$dadosProcessados['vagasPreenchidas'], max(0, $totalVagas - $dadosProcessados['vagasPreenchidas'])]];
-        $this->graficoInscricoes    = ['title' => 'Status', 'type' => 'bar', 'height' => 350, 'labels' => array_keys($dadosProcessados['statusContagem']), 'series' => [['name' => 'Inscritos', 'data' => array_values($dadosProcessados['statusContagem'])]]];
-        $this->graficoCursos        = ['title' => 'Cursos', 'type' => 'area', 'height' => 350, 'labels' => array_keys($dadosProcessados['cursoContagem']), 'series' => [['name' => 'Inscritos', 'data' => array_values($dadosProcessados['cursoContagem'])]]];
-        $this->graficoUnidades      = ['title' => 'Unidades', 'type' => 'donut', 'height' => 350, 'labels' => array_keys($dadosProcessados['unidadeContagem']), 'series' => array_values($dadosProcessados['unidadeContagem'])];
-        $this->graficoIdades        = ['title' => 'Faixa Etária', 'type' => 'pie', 'height' => 350, 'labels' => array_keys($dadosProcessados['idadesContagem']), 'series' => array_values($dadosProcessados['idadesContagem'])];
-        $this->graficoPCD           = ['title' => 'Pessoas com Deficiência (PCD)', 'type' => 'donut', 'height' => 350, 'labels' => array_keys($dadosProcessados['pcdContagem']), 'series' => array_values($dadosProcessados['pcdContagem'])];
-        $this->graficosDinamicos    = $dadosProcessados['graficosDinamicos'];
+        foreach ($dados['graficosDinamicos'] ?? [] as $gDin) {
+            $mapaCharts[$gDin['id']] = $gDin['config'];
+        }
 
-        $this->filtrosHash = $hashAtual;
+        if (!empty($this->graficoDetalhado)) {
+            $mapaCharts['grafico-drilldown'] = $this->graficoDetalhado;
+        }
+
+        $this->dispatch('dashboard-charts-updated', charts: $mapaCharts);
+    }
+
+    public function carregarDados(): void
+    {
+        if (!$this->filtroCiclo) {
+            $this->carregando = false;
+            return;
+        }
+
+        $this->filtrosHash = $this->calcularHashFiltros();
         $this->carregando  = false;
+        unset($this->dadosRelatorio);
+
+        $this->despacharAtualizacaoGraficos($this->dadosRelatorio);
     }
 
     #[On('chart-click')]
     public function processarCliqueGrafico($chartId, $label): void
     {
-        if ($chartId === 'grafico-status') {
-            $this->tituloDetalhado = "Detalhamento: Inscrições '{$label}' por Curso";
-
-            $detalhes = $this->montarQueryInscricoesFiltradas()
-                ->select('inscricoes.curso_id', DB::raw('count(inscricoes.id) as total'))
-                ->with('curso:id,nome')
-                ->whereHas('statusInscricao', fn($q) => $q->where('nome', $label))
-                ->groupBy('inscricoes.curso_id')
-                ->orderByDesc('total')
-                ->get();
-
-            $labels  = $detalhes->pluck('curso.nome')->map(fn($v) => $v ?? 'Sem Curso')->toArray();
-            $valores = $detalhes->pluck('total')->toArray();
-
-            $this->graficoDetalhado = [
-                'title'  => "Status '{$label}'",
-                'type'   => 'bar',
-                'height' => 350,
-                'series' => [['name' => 'Quantidade', 'data' => $valores]],
-                'labels' => $labels,
-            ];
+        if ($chartId !== 'grafico-status' || empty($this->filtroCiclo)) {
+            return;
         }
+
+        $catalogos = $this->obterCatalogosGlobais();
+        $statusId  = array_search((string) $label, $catalogos['status'], true);
+
+        if ($statusId === false) {
+            return;
+        }
+
+        $this->tituloDetalhado = "Detalhamento: Inscrições '{$label}' por Curso";
+
+        $detalhes = $this->montarQueryInscricoesFiltradas()
+            ->where('inscricoes.status_inscricao_id', (int) $statusId)
+            ->selectRaw('inscricoes.curso_id, COUNT(*) AS total')
+            ->groupBy('inscricoes.curso_id')
+            ->orderByDesc('total')
+            ->get();
+
+        $labels  = [];
+        $valores = [];
+
+        foreach ($detalhes as $item) {
+            $labels[]  = $item->curso_id ? ($catalogos['cursos_todos'][$item->curso_id] ?? 'Sem Curso') : 'Sem Curso';
+            $valores[] = (int) $item->total;
+        }
+
+        $this->graficoDetalhado = [
+            'title'      => "Status '{$label}' por Curso",
+            'subtitle'   => 'Distribuição detalhada considerando os filtros ativos',
+            'type'       => 'bar',
+            'horizontal' => count($labels) > 4,
+            'height'     => max(280, min(460, count($labels) * 34 + 70)),
+            'series'     => [['name' => 'Quantidade', 'data' => $valores]],
+            'labels'     => $labels,
+        ];
+
+        $this->dispatch('dashboard-charts-updated', charts: [
+            'grafico-drilldown' => $this->graficoDetalhado,
+        ]);
     }
 
     private function extrairParesGrafico(array $config): array
@@ -657,11 +875,8 @@ class Dashboard extends Component
 
     private function montarPayloadExportacaoIndicadores(): array
     {
-        if ($this->carregando || $this->calcularHashFiltros() !== $this->filtrosHash) {
-            $this->carregarDados();
-        }
-
-        $cicloAtual = !empty($this->filtroCiclo) ? Ciclo::find($this->filtroCiclo) : null;
+        $dados      = $this->dadosRelatorio;
+        $cicloAtual = $this->obterCicloSelecionado();
 
         $filtrosAplicados = [];
         foreach ($this->obterChipsAtivos($this->esquemaFiltros) as $chip) {
@@ -681,7 +896,7 @@ class Dashboard extends Component
         }
 
         $dinamicos = [];
-        foreach ($this->graficosDinamicos as $gDin) {
+        foreach ($dados['graficosDinamicos'] ?? [] as $gDin) {
             $cfg = $gDin['config'] ?? [];
             $dinamicos[] = [
                 'titulo' => (string) ($cfg['title'] ?? 'Campo Dinâmico'),
@@ -689,21 +904,23 @@ class Dashboard extends Component
             ];
         }
 
+        $graficos = $dados['graficos'] ?? [];
+
         return [
             'cicloNome'            => $cicloAtual?->nome ?? 'Ciclo',
             'geradoEm'             => now()->format('d/m/Y H:i'),
             'usuarioNome'          => auth()->user()?->name ?? 'Sistema',
             'filtrosAplicados'     => $filtrosAplicados,
-            'kpis'                 => $this->resumoKpis,
-            'metricasPorIntervalo' => $this->metricasPorIntervalo,
+            'kpis'                 => $dados['kpis'],
+            'metricasPorIntervalo' => $dados['metricasPorIntervalo'],
             'tabelas'              => [
-                'Status da Inscrição'          => $this->extrairParesGrafico($this->graficoInscricoes),
-                'Distribuição por Curso'       => $this->extrairParesGrafico($this->graficoCursos),
-                'Distribuição por Unidade'     => $this->extrairParesGrafico($this->graficoUnidades),
-                'Faixa Etária'                 => $this->extrairParesGrafico($this->graficoIdades),
-                'Pessoas com Deficiência (PcD)' => $this->extrairParesGrafico($this->graficoPCD),
+                'Status da Inscrição'           => $this->extrairParesGrafico($graficos['grafico-status'] ?? []),
+                'Distribuição por Curso'        => $this->extrairParesGrafico($graficos['grafico-cursos'] ?? []),
+                'Distribuição por Unidade'      => $this->extrairParesGrafico($graficos['grafico-unidades'] ?? []),
+                'Faixa Etária'                  => $this->extrairParesGrafico($graficos['grafico-idades'] ?? []),
+                'Pessoas com Deficiência (PcD)' => $this->extrairParesGrafico($graficos['grafico-pcd'] ?? []),
             ],
-            'evolucaoDiaria' => $this->extrairParesGrafico($this->graficoInscricoesDia),
+            'evolucaoDiaria' => $this->extrairParesGrafico($graficos['grafico-inscricoes-dia'] ?? []),
             'dinamicos'      => $dinamicos,
         ];
     }
@@ -714,11 +931,40 @@ class Dashboard extends Component
             return collect();
         }
 
-        return CampoFormulario::where('ciclo_id', $this->filtroCiclo)
-            ->whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link'])
-            ->orderBy('etapa')
-            ->orderBy('ordem')
-            ->get(['name', 'label']);
+        return Cache::remember("report_dashboard_campos_export_{$this->filtroCiclo}", 300, fn() =>
+            CampoFormulario::where('ciclo_id', $this->filtroCiclo)
+                ->whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link'])
+                ->orderBy('etapa')
+                ->orderBy('ordem')
+                ->get(['name', 'label'])
+        );
+    }
+
+    private function obterQueryExportacaoBase()
+    {
+        return $this->montarQueryInscricoesFiltradas()
+            ->select([
+                'inscricoes.id',
+                'inscricoes.nome',
+                'inscricoes.cpf',
+                'inscricoes.email',
+                'inscricoes.celular',
+                'inscricoes.data_nascimento',
+                'inscricoes.unidade_id',
+                'inscricoes.curso_id',
+                'inscricoes.turno_id',
+                'inscricoes.status_inscricao_id',
+                'inscricoes.etapa_atual',
+                'inscricoes.origem',
+                'inscricoes.possui_deficiencia',
+                'inscricoes.pontuacao_total',
+                'inscricoes.posicao_ranking_geral',
+                'inscricoes.data_inscricao',
+                'inscricoes.created_at',
+                'inscricoes.dados_dinamicos',
+            ])
+            ->with(['unidade:id,nome', 'curso:id,nome', 'turno:id,nome', 'statusInscricao:id,nome'])
+            ->orderByDesc('inscricoes.id');
     }
 
     private function formatarLinhaInscricaoExportacao(Inscricao $insc, $camposDinamicos): array
@@ -798,7 +1044,7 @@ class Dashboard extends Component
             return null;
         }
 
-        $cicloAtual      = Ciclo::find($this->filtroCiclo);
+        $cicloAtual      = $this->obterCicloSelecionado();
         $slug            = Str::slug($cicloAtual?->nome ?? 'ciclo');
         $fileName        = "base-filtrada-{$slug}-" . now()->format('Ymd-His') . '.csv';
         $camposDinamicos = $this->obterCamposDinamicosExportacao();
@@ -812,9 +1058,7 @@ class Dashboard extends Component
             $cabecalho[] = trim(strip_tags((string) $campo->label)) ?: $campo->name;
         }
 
-        $query = $this->montarQueryInscricoesFiltradas()
-            ->with(['unidade:id,nome', 'curso:id,nome', 'turno:id,nome', 'statusInscricao:id,nome'])
-            ->orderByDesc('inscricoes.id');
+        $query = $this->obterQueryExportacaoBase();
 
         return response()->streamDownload(function () use ($query, $cabecalho, $camposDinamicos) {
             $handle = fopen('php://output', 'w');
@@ -847,9 +1091,7 @@ class Dashboard extends Component
 
         $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
 
-        // =====================================================================
         // ABA 1: INDICADORES GERENCIAIS
-        // =====================================================================
         $sheetInd = $spreadsheet->getActiveSheet();
         $sheetInd->setTitle('Indicadores');
 
@@ -866,7 +1108,6 @@ class Dashboard extends Component
         $sheetInd->setCellValue("B{$row}", !empty($payload['filtrosAplicados']) ? implode(' | ', $payload['filtrosAplicados']) : 'Nenhum filtro adicional');
         $row += 2;
 
-        // Bloco de KPIs
         $sheetInd->setCellValue("A{$row}", 'Indicador');
         $sheetInd->setCellValue("B{$row}", 'Valor');
         $sheetInd->getStyle("A{$row}:B{$row}")->getFont()->setBold(true);
@@ -885,7 +1126,6 @@ class Dashboard extends Component
         }
         $row++;
 
-        // Intervalos de Datas para Métricas
         if (!empty($payload['metricasPorIntervalo'])) {
             $sheetInd->setCellValue("A{$row}", 'Inscritos por Intervalo de Datas');
             $sheetInd->getStyle("A{$row}")->getFont()->setBold(true);
@@ -908,7 +1148,6 @@ class Dashboard extends Component
             $row++;
         }
 
-        // Tabelas de Distribuição (Nativas + Dinâmicas)
         $totalBase = max(1, (int) ($payload['kpis']['total_inscricoes'] ?? 0));
         $escreverTabela = function (string $titulo, array $linhas) use ($sheetInd, &$row, $totalBase) {
             if (empty($linhas)) {
@@ -941,9 +1180,7 @@ class Dashboard extends Component
             $sheetInd->getColumnDimension($colLetra)->setAutoSize(true);
         }
 
-        // =====================================================================
         // ABA 2: BASE FILTRADA DE INSCRIÇÕES
-        // =====================================================================
         $sheetBase = $spreadsheet->createSheet();
         $sheetBase->setTitle('Base Filtrada');
 
@@ -961,12 +1198,8 @@ class Dashboard extends Component
         $sheetBase->getStyle("A1:{$ultimaCol}1")->getFont()->setBold(true);
         $sheetBase->freezePane('A2');
 
-        $queryBase = $this->montarQueryInscricoesFiltradas()
-            ->with(['unidade:id,nome', 'curso:id,nome', 'turno:id,nome', 'statusInscricao:id,nome'])
-            ->orderByDesc('inscricoes.id');
-
         $rowBase = 2;
-        foreach ($queryBase->cursor() as $insc) {
+        foreach ($this->obterQueryExportacaoBase()->cursor() as $insc) {
             $sheetBase->fromArray(
                 $this->formatarLinhaInscricaoExportacao($insc, $camposDinamicos),
                 null,
@@ -992,12 +1225,21 @@ class Dashboard extends Component
 
     public function render()
     {
-        // Garante recarga automática quando qualquer método interno do trait ComFiltroAvancado altera $filtrosAvancados
+        // Garante recarga automática quando o trait ComFiltroAvancado altera $filtrosAvancados
         if (!$this->carregando && $this->filtroCiclo && $this->calcularHashFiltros() !== $this->filtrosHash) {
             $this->graficoDetalhado = [];
+            $this->tituloDetalhado  = '';
             $this->carregarDados();
         }
 
-        return view('livewire.report.dashboard');
+        $dados = $this->carregando ? $this->estruturaRelatorioVazia() : $this->dadosRelatorio;
+
+        return view('livewire.report.dashboard', [
+            'ciclosDb'             => $this->ciclosDb,
+            'resumoKpis'           => $dados['kpis'],
+            'metricasPorIntervalo' => $dados['metricasPorIntervalo'],
+            'graficos'             => $dados['graficos'],
+            'graficosDinamicos'    => $dados['graficosDinamicos'],
+        ]);
     }
 }

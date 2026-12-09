@@ -17,65 +17,64 @@ class Login extends Component
     public string $password = '';
     public bool $remember = false;
 
+    private const GUARD_DASHBOARDS = [
+        'web'     => 'dashboard',
+        'student' => 'student.dashboard',
+        'company' => 'company.dashboard',
+    ];
+
     public function mount()
     {
-        if (Auth::guard('web')->check()) {
-            return redirect()->route('dashboard');
-        }
-        if (Auth::guard('student')->check()) {
-            return redirect()->route('student.dashboard');
-        }
-        if (Auth::guard('company')->check()) {
-            return redirect()->route('company.dashboard');
+        foreach (self::GUARD_DASHBOARDS as $guard => $routeName) {
+            if (Auth::guard($guard)->check()) {
+                return redirect()->route($routeName);
+            }
         }
     }
 
     public function authenticate()
     {
-        $this->email = trim($this->email);
+        $this->email = Str::lower(trim($this->email));
 
         $this->validate([
             'email'    => 'required|email',
-            'password' => 'required',
+            'password' => 'required|string',
+        ], [
+            'email.required'    => 'Informe seu e-mail.',
+            'email.email'       => 'Informe um e-mail válido.',
+            'password.required' => 'Informe sua senha.',
         ]);
 
-        $throttleKey = Str::lower($this->email) . '|' . request()->ip();
+        $throttleKey = $this->email . '|' . request()->ip();
 
         if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
             $seconds = RateLimiter::availableIn($throttleKey);
+            $this->reset('password');
             $this->addError('email', "Muitas tentativas de login. Tente novamente em {$seconds} segundos.");
-            $this->dispatch('erro', msg: "Conta bloqueada temporariamente por segurança.");
-            return;
+            $this->dispatch('erro', msg: 'Conta bloqueada temporariamente por segurança.');
+            return null;
         }
 
-        $credenciais = ['email' => $this->email, 'password' => $this->password];
+        $credenciais     = ['email' => $this->email, 'password' => $this->password];
         $manterConectado = (bool) $this->remember;
 
-        if (Auth::guard('web')->attempt($credenciais, $manterConectado)) {
-            RateLimiter::clear($throttleKey);
-            session()->regenerate();
-            session(['manter_conectado' => $manterConectado]);
-            return redirect()->intended(route('dashboard'));
+        foreach (self::GUARD_DASHBOARDS as $guard => $routeName) {
+            if (Auth::guard($guard)->attempt($credenciais, $manterConectado)) {
+                RateLimiter::clear($throttleKey);
+                session()->regenerate();
+                session(['manter_conectado' => $manterConectado]);
+
+                return redirect()->intended(route($routeName));
+            }
         }
 
-        if (Auth::guard('student')->attempt($credenciais, $manterConectado)) {
-            RateLimiter::clear($throttleKey);
-            session()->regenerate();
-            session(['manter_conectado' => $manterConectado]);
-            return redirect()->intended(route('student.dashboard'));
-        }
+        RateLimiter::hit($throttleKey, 60);
+        $this->reset('password');
 
-        if (Auth::guard('company')->attempt($credenciais, $manterConectado)) {
-            RateLimiter::clear($throttleKey);
-            session()->regenerate();
-            session(['manter_conectado' => $manterConectado]);
-            return redirect()->intended(route('company.dashboard'));
-        }
-
-        RateLimiter::hit($throttleKey);
-        
         $this->addError('email', 'As credenciais fornecidas estão incorretas.');
         $this->dispatch('erro', msg: 'E-mail ou senha incorretos. Tente novamente.');
+
+        return null;
     }
 
     public function render()

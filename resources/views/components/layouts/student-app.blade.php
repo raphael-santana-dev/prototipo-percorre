@@ -1,12 +1,40 @@
+@php
+    $isProd = app()->environment('production');
+    $studentUser = auth('student')->user();
+    $studentName = $studentUser?->name ?? 'Estudante';
+    $studentEmail = $studentUser?->email ?? '';
+    $studentFirstName = explode(' ', trim($studentName))[0] ?: 'Estudante';
+    $partesNomeStudent = preg_split('/\s+/', trim($studentName)) ?: ['E'];
+    $studentIniciais = mb_strtoupper(
+        mb_substr($partesNomeStudent[0] ?? 'E', 0, 1)
+        . (count($partesNomeStudent) > 1 ? mb_substr(end($partesNomeStudent), 0, 1) : '')
+    );
+
+    $studentMenu = [
+        ['label' => 'Meu Painel', 'url' => route('student.dashboard'), 'icone' => 'ph-books', 'ativo' => request()->routeIs('student.dashboard'), 'mlAuto' => false],
+        ['label' => 'Minhas Solicitações', 'url' => route('student.solicitacoes'), 'icone' => 'ph-envelope-open', 'ativo' => request()->routeIs('student.solicitacoes'), 'mlAuto' => false],
+    ];
+
+    if ($studentUser?->matriculado) {
+        $studentMenu[] = ['label' => 'Avaliações', 'url' => route('avaliacoes.index'), 'icone' => 'ph-clipboard-text', 'ativo' => request()->routeIs('avaliacoes.*'), 'mlAuto' => false];
+    }
+
+    $studentMenu[] = ['label' => 'Meu Perfil', 'url' => route('student.profile'), 'icone' => 'ph-user-circle', 'ativo' => request()->routeIs('student.profile'), 'mlAuto' => true];
+@endphp
+
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}"
-      x-data="{ tema: localStorage.getItem('tema_sistema') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') }"
-      x-init="$watch('tema', valor => {
-          localStorage.setItem('tema_sistema', valor);
-          document.documentElement.classList.toggle('dark', valor === 'dark');
-      })"
-      :class="{ 'dark': tema === 'dark' }"
-      class="h-full">
+@if($isProd)
+    <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full">
+@else
+    <html lang="{{ str_replace('_', '-', app()->getLocale()) }}"
+          x-data="{ tema: localStorage.getItem('tema_sistema') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') }"
+          x-init="$watch('tema', valor => {
+              localStorage.setItem('tema_sistema', valor);
+              document.documentElement.classList.toggle('dark', valor === 'dark');
+          })"
+          :class="{ 'dark': tema === 'dark' }"
+          class="h-full">
+@endif
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -16,12 +44,16 @@
     <script>
         (function () {
             var d = document.documentElement;
-            var tema = localStorage.getItem('tema_sistema');
-            if (!tema) {
-                tema = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-                localStorage.setItem('tema_sistema', tema);
-            }
-            d.classList.toggle('dark', tema === 'dark');
+            @if(!$isProd)
+                var tema = localStorage.getItem('tema_sistema');
+                if (!tema) {
+                    tema = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+                    localStorage.setItem('tema_sistema', tema);
+                }
+                d.classList.toggle('dark', tema === 'dark');
+            @else
+                d.classList.remove('dark');
+            @endif
 
             var layout = localStorage.getItem('layoutMode');
             if (!layout) {
@@ -36,18 +68,6 @@
     @livewireStyles
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-
-@php
-    $studentUser = auth('student')->user();
-    $studentName = $studentUser?->name ?? 'Estudante';
-    $studentEmail = $studentUser?->email ?? '';
-    $studentFirstName = explode(' ', trim($studentName))[0] ?: 'Estudante';
-    $partesNomeStudent = preg_split('/\s+/', trim($studentName)) ?: ['E'];
-    $studentIniciais = mb_strtoupper(
-        mb_substr($partesNomeStudent[0] ?? 'E', 0, 1)
-        . (count($partesNomeStudent) > 1 ? mb_substr(end($partesNomeStudent), 0, 1) : '')
-    );
-@endphp
 
 <body class="h-full antialiased text-gray-900 bg-slate-50 dark:bg-gray-900 dark:text-gray-100 overflow-hidden">
 
@@ -86,9 +106,10 @@
                    x-show="!sidebarMinimized"
                    x-transition.opacity.duration.300ms
                    class="flex items-center gap-3 overflow-hidden whitespace-nowrap min-w-0">
-                    <img src="{{ Vite::asset('resources/images/logo-nav-white.svg') }}" class="h-8 w-auto max-w-none" alt="Instituto Percorre">
+                    <img src="{{ Vite::asset('resources/images/logo-nav-white.svg') }}" decoding="async" class="h-8 w-auto max-w-none" alt="Instituto Percorre">
                 </a>
-                <button @click="toggleMinimize()"
+                <button type="button"
+                        @click="toggleMinimize()"
                         class="p-1.5 text-white/70 hover:bg-white/10 hover:text-white rounded-lg transition-colors shrink-0"
                         title="Recolher / Expandir Menu">
                     <i class="text-xl ph ph-list"></i>
@@ -96,88 +117,23 @@
             </div>
 
             <div class="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar py-4 space-y-2 px-3 min-w-[72px]">
-
-                <a href="{{ route('student.dashboard') }}"
-                   x-data="{ hover: false }"
-                   @mouseenter="hover = true; if(sidebarMinimized) { $refs.pop.style.top = ($el.getBoundingClientRect().top + 6) + 'px'; $refs.pop.style.left = $el.getBoundingClientRect().right + 'px'; }"
-                   @mouseleave="hover = false"
-                   class="flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg transition-colors relative whitespace-nowrap overflow-hidden {{ request()->routeIs('student.dashboard') ? 'bg-white/15 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white' }}"
-                   :class="sidebarMinimized ? 'justify-center' : ''">
-                    <i class="text-xl ph ph-books shrink-0"></i>
-                    <span x-show="!sidebarMinimized" x-transition.opacity class="truncate">Meu Painel</span>
-
-                    <div x-ref="pop" x-show="sidebarMinimized && hover" x-transition.opacity.duration.200ms x-cloak class="fixed z-[999] pl-2 pointer-events-none">
-                        <div class="px-3 py-1.5 bg-gray-800 text-white text-xs font-bold rounded shadow-lg">
-                            Meu Painel
-                        </div>
-                    </div>
-                </a>
-
-                <a href="{{ route('student.solicitacoes') }}"
-                   x-data="{ hover: false }"
-                   @mouseenter="hover = true; if(sidebarMinimized) { $refs.pop.style.top = ($el.getBoundingClientRect().top + 6) + 'px'; $refs.pop.style.left = $el.getBoundingClientRect().right + 'px'; }"
-                   @mouseleave="hover = false"
-                   class="flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg transition-colors relative whitespace-nowrap overflow-hidden {{ request()->routeIs('student.solicitacoes') ? 'bg-white/15 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white' }}"
-                   :class="sidebarMinimized ? 'justify-center' : ''">
-                    <i class="text-xl ph ph-envelope-open shrink-0"></i>
-                    <span x-show="!sidebarMinimized" x-transition.opacity class="truncate">Minhas Solicitações</span>
-
-                    <div x-ref="pop" x-show="sidebarMinimized && hover" x-transition.opacity.duration.200ms x-cloak class="fixed z-[999] pl-2 pointer-events-none">
-                        <div class="px-3 py-1.5 bg-gray-800 text-white text-xs font-bold rounded shadow-lg">
-                            Minhas Solicitações
-                        </div>
-                    </div>
-                </a>
-
-                @if($studentUser?->matriculado)
-                    <a href="{{ route('avaliacoes.index') }}"
+                @foreach($studentMenu as $item)
+                    <a href="{{ $item['url'] }}"
                        x-data="{ hover: false }"
                        @mouseenter="hover = true; if(sidebarMinimized) { $refs.pop.style.top = ($el.getBoundingClientRect().top + 6) + 'px'; $refs.pop.style.left = $el.getBoundingClientRect().right + 'px'; }"
                        @mouseleave="hover = false"
-                       class="flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg transition-colors relative whitespace-nowrap overflow-hidden {{ request()->routeIs('avaliacoes.*') ? 'bg-white/15 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white' }}"
+                       class="flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg transition-colors relative whitespace-nowrap overflow-hidden {{ $item['ativo'] ? 'bg-white/15 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white' }}"
                        :class="sidebarMinimized ? 'justify-center' : ''">
-                        <i class="text-xl ph ph-clipboard-text shrink-0"></i>
-                        <span x-show="!sidebarMinimized" x-transition.opacity class="truncate">Avaliações</span>
+                        <i class="text-xl ph {{ $item['icone'] }} shrink-0"></i>
+                        <span x-show="!sidebarMinimized" x-transition.opacity class="truncate">{{ $item['label'] }}</span>
 
                         <div x-ref="pop" x-show="sidebarMinimized && hover" x-transition.opacity.duration.200ms x-cloak class="fixed z-[999] pl-2 pointer-events-none">
                             <div class="px-3 py-1.5 bg-gray-800 text-white text-xs font-bold rounded shadow-lg">
-                                Avaliações
+                                {{ $item['label'] }}
                             </div>
                         </div>
                     </a>
-                @endif
-
-                <!-- <a href="{{ route('portal.index') }}"
-                x-data="{ hover: false }"
-                @mouseenter="hover = true; if(sidebarMinimized) { $refs.pop.style.top = ($el.getBoundingClientRect().top + 6) + 'px'; $refs.pop.style.left = $el.getBoundingClientRect().right + 'px'; }"
-                @mouseleave="hover = false"
-                class="flex items-center gap-3 px-3 py-2.5 text-sm font-semibold text-white/80 rounded-lg hover:bg-white/10 hover:text-white transition-colors relative whitespace-nowrap"
-                :class="sidebarMinimized ? 'justify-center' : ''">
-                    <i class="text-xl ph ph-newspaper shrink-0"></i>
-                    <span x-show="!sidebarMinimized" x-transition.opacity>Portal Editorial</span>
-
-                    <div x-ref="pop" x-show="sidebarMinimized && hover" x-transition.opacity.duration.200ms x-cloak class="fixed z-[999] pl-2 pointer-events-none">
-                        <div class="px-3 py-1.5 bg-gray-800 text-white text-xs font-bold rounded shadow-lg">
-                            Portal Editorial
-                        </div>
-                    </div>
-                </a> -->
-
-                <a href="{{ route('student.profile') }}"
-                   x-data="{ hover: false }"
-                   @mouseenter="hover = true; if(sidebarMinimized) { $refs.pop.style.top = ($el.getBoundingClientRect().top + 6) + 'px'; $refs.pop.style.left = $el.getBoundingClientRect().right + 'px'; }"
-                   @mouseleave="hover = false"
-                   class="flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg transition-colors relative whitespace-nowrap overflow-hidden {{ request()->routeIs('student.profile') ? 'bg-white/15 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white' }}"
-                   :class="sidebarMinimized ? 'justify-center' : ''">
-                    <i class="text-xl ph ph-user-circle shrink-0"></i>
-                    <span x-show="!sidebarMinimized" x-transition.opacity class="truncate">Meu Perfil</span>
-
-                    <div x-ref="pop" x-show="sidebarMinimized && hover" x-transition.opacity.duration.200ms x-cloak class="fixed z-[999] pl-2 pointer-events-none">
-                        <div class="px-3 py-1.5 bg-gray-800 text-white text-xs font-bold rounded shadow-lg">
-                            Meu Perfil
-                        </div>
-                    </div>
-                </a>
+                @endforeach
             </div>
         </aside>
 
@@ -189,52 +145,36 @@
                     <div class="flex items-center justify-between h-full w-full gap-3">
 
                         <div class="flex items-center gap-4 min-w-0">
-                            <button @click="drawerOpen = true"
+                            <button type="button"
+                                    @click="drawerOpen = true"
                                     class="p-2 -ml-2 text-white/80 rounded-md md:hidden hover:bg-white/10 focus:outline-none transition-colors shrink-0"
                                     aria-label="Abrir menu">
                                 <i class="text-2xl ph ph-list"></i>
                             </button>
 
                             <a href="{{ route('student.dashboard') }}" class="flex items-center overflow-hidden">
-                                <img src="{{ Vite::asset('resources/images/logo-nav-white.svg') }}" class="h-7 w-auto md:hidden" alt="Instituto Percorre">
+                                <img src="{{ Vite::asset('resources/images/logo-nav-white.svg') }}" decoding="async" class="h-7 w-auto md:hidden" alt="Instituto Percorre">
                                 <div class="js-topcontrols flex-shrink-0 items-center gap-4 hidden md:flex" :class="loaded ? 'transition-all duration-300' : ''">
-                                    <img src="{{ Vite::asset('resources/images/logo-nav-white.svg') }}" class="h-8 w-auto max-w-none shrink-0" alt="Instituto Percorre">
+                                    <img src="{{ Vite::asset('resources/images/logo-nav-white.svg') }}" decoding="async" class="h-8 w-auto max-w-none shrink-0" alt="Instituto Percorre">
                                 </div>
                             </a>
                         </div>
 
                         <div class="flex items-center gap-2.5 sm:gap-4 text-white dark:text-gray-200 ml-auto shrink-0">
-                            @if(strtolower(trim($studentEmail ?: (auth('web')->user()?->email ?? ''))) === 'dev@percorre.com')
-                                @php
-                                    $envRawStu = strtolower((string) app()->environment());
-                                    if (in_array($envRawStu, ['production', 'prod', 'producao', 'produção'], true)) {
-                                        $envNomeStu = 'Produção';
-                                        $envClassesStu = 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40';
-                                        $envDotStu = 'bg-emerald-400 animate-pulse';
-                                    } elseif (in_array($envRawStu, ['staging', 'homolog', 'homologacao', 'homologação', 'hml', 'testing'], true)) {
-                                        $envNomeStu = 'Homologação';
-                                        $envClassesStu = 'bg-amber-500/20 text-amber-300 border-amber-400/40';
-                                        $envDotStu = 'bg-amber-400';
-                                    } else {
-                                        $envNomeStu = 'Local';
-                                        $envClassesStu = 'bg-sky-500/20 text-sky-300 border-sky-400/40';
-                                        $envDotStu = 'bg-sky-400';
-                                    }
-                                @endphp
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider border {{ $envClassesStu }} shrink-0 select-none">
-                                    <span class="w-2 h-2 rounded-full {{ $envDotStu }}"></span>
-                                    <span>{{ $envNomeStu }}</span>
-                                </span>
+                            <x-dev-env-badge :email="$studentEmail ?: (auth('web')->user()?->email ?? '')" />
+
+                            @if(!$isProd)
+                                <button type="button"
+                                        @click="tema = tema === 'light' ? 'dark' : 'light'"
+                                        class="flex items-center justify-center p-2 text-white/90 transition-colors rounded-full hover:bg-white/10 dark:text-gray-400 dark:hover:bg-gray-800"
+                                        title="Alternar Tema">
+                                    <i class="text-lg ph ph-moon" x-show="tema === 'light'"></i>
+                                    <i class="text-lg ph ph-sun text-ponkan-500" x-show="tema === 'dark'" x-cloak></i>
+                                </button>
                             @endif
 
-                            <button @click="tema = tema === 'light' ? 'dark' : 'light'"
-                                    class="flex items-center justify-center p-2 text-white/90 transition-colors rounded-full hover:bg-white/10 dark:text-gray-400 dark:hover:bg-gray-800"
-                                    title="Alternar Tema">
-                                <i class="text-lg ph ph-moon" x-show="tema === 'light'"></i>
-                                <i class="text-lg ph ph-sun text-ponkan-500" x-show="tema === 'dark'" x-cloak></i>
-                            </button>
-
-                            <button @click="toggleLayout()"
+                            <button type="button"
+                                    @click="toggleLayout()"
                                     class="hidden md:flex items-center justify-center p-2 text-white/90 transition-colors rounded-full hover:bg-white/10 dark:text-gray-400 dark:hover:bg-gray-800"
                                     title="Alterar Posição do Menu">
                                 <i class="text-lg ph ph-layout" x-show="layoutMode === 'top'"></i>
@@ -257,31 +197,12 @@
                  :class="loaded ? 'transition-all duration-300 ease-in-out' : ''">
                 <div class="mx-auto w-full max-w-8xl px-4 sm:px-6 lg:px-8">
                     <div class="flex items-center min-h-[3rem] py-1 gap-1 lg:gap-2 overflow-x-auto custom-scrollbar">
-                        <a href="{{ route('student.dashboard') }}"
-                           class="whitespace-nowrap flex items-center gap-2 px-3 py-2 text-sm font-bold transition-colors rounded-md {{ request()->routeIs('student.dashboard') ? 'text-ponkan-600 bg-orange-50 dark:bg-gray-800 dark:text-ponkan-400' : 'text-gray-600 hover:text-ponkan-600 hover:bg-orange-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-ponkan-400' }}">
-                            <i class="text-lg ph ph-books"></i> Meu Painel
-                        </a>
-
-                        <a href="{{ route('student.solicitacoes') }}"
-                           class="whitespace-nowrap flex items-center gap-2 px-3 py-2 text-sm font-bold transition-colors rounded-md {{ request()->routeIs('student.solicitacoes') ? 'text-ponkan-600 bg-orange-50 dark:bg-gray-800 dark:text-ponkan-400' : 'text-gray-600 hover:text-ponkan-600 hover:bg-orange-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-ponkan-400' }}">
-                            <i class="text-lg ph ph-envelope-open"></i> Minhas Solicitações
-                        </a>
-
-                        @if($studentUser?->matriculado)
-                            <a href="{{ route('avaliacoes.index') }}"
-                               class="whitespace-nowrap flex items-center gap-2 px-3 py-2 text-sm font-bold transition-colors rounded-md {{ request()->routeIs('avaliacoes.*') ? 'text-ponkan-600 bg-orange-50 dark:bg-gray-800 dark:text-ponkan-400' : 'text-gray-600 hover:text-ponkan-600 hover:bg-orange-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-ponkan-400' }}">
-                                <i class="text-lg ph ph-clipboard-text"></i> Avaliações
+                        @foreach($studentMenu as $item)
+                            <a href="{{ $item['url'] }}"
+                               class="whitespace-nowrap flex items-center gap-2 px-3 py-2 text-sm font-bold transition-colors rounded-md {{ $item['mlAuto'] ? 'ml-auto' : '' }} {{ $item['ativo'] ? 'text-ponkan-600 bg-orange-50 dark:bg-gray-800 dark:text-ponkan-400' : 'text-gray-600 hover:text-ponkan-600 hover:bg-orange-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-ponkan-400' }}">
+                                <i class="text-lg ph {{ $item['icone'] }}"></i> {{ $item['label'] }}
                             </a>
-                        @endif
-
-                        <!-- <a href="{{ route('portal.index') }}" class="whitespace-nowrap flex items-center gap-2 px-3 py-2 text-sm font-bold text-gray-600 transition-colors rounded-md hover:text-ponkan-600 hover:bg-orange-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-ponkan-400">
-                            <i class="text-lg ph ph-newspaper"></i> Portal Editorial
-                        </a> -->
-
-                        <a href="{{ route('student.profile') }}"
-                           class="whitespace-nowrap flex items-center gap-2 px-3 py-2 text-sm font-bold transition-colors rounded-md ml-auto {{ request()->routeIs('student.profile') ? 'text-ponkan-600 bg-orange-50 dark:bg-gray-800 dark:text-ponkan-400' : 'text-gray-600 hover:text-ponkan-600 hover:bg-orange-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-ponkan-400' }}">
-                            <i class="text-lg ph ph-user-circle"></i> Meu Perfil
-                        </a>
+                        @endforeach
                     </div>
                 </div>
             </nav>
@@ -318,35 +239,13 @@
             </div>
 
             <div class="flex-1 px-3 py-4 space-y-1 overflow-y-auto custom-scrollbar">
-                <a href="{{ route('student.dashboard') }}"
-                   @click="drawerOpen = false"
-                   class="flex items-center gap-3 px-3 py-3 text-sm font-bold rounded-lg transition-colors {{ request()->routeIs('student.dashboard') ? 'bg-orange-50 text-ponkan-600 dark:bg-gray-700 dark:text-ponkan-400' : 'text-gray-700 dark:text-gray-200 hover:bg-orange-50 hover:text-ponkan-600 dark:hover:bg-gray-700' }}">
-                    <i class="text-lg ph ph-books shrink-0"></i> Meu Painel
-                </a>
-
-                <a href="{{ route('student.solicitacoes') }}"
-                   @click="drawerOpen = false"
-                   class="flex items-center gap-3 px-3 py-3 text-sm font-bold rounded-lg transition-colors {{ request()->routeIs('student.solicitacoes') ? 'bg-orange-50 text-ponkan-600 dark:bg-gray-700 dark:text-ponkan-400' : 'text-gray-700 dark:text-gray-200 hover:bg-orange-50 hover:text-ponkan-600 dark:hover:bg-gray-700' }}">
-                    <i class="text-lg ph ph-envelope-open shrink-0"></i> Minhas Solicitações
-                </a>
-
-                @if($studentUser?->matriculado)
-                    <a href="{{ route('avaliacoes.index') }}"
+                @foreach($studentMenu as $item)
+                    <a href="{{ $item['url'] }}"
                        @click="drawerOpen = false"
-                       class="flex items-center gap-3 px-3 py-3 text-sm font-bold rounded-lg transition-colors {{ request()->routeIs('avaliacoes.*') ? 'bg-orange-50 text-ponkan-600 dark:bg-gray-700 dark:text-ponkan-400' : 'text-gray-700 dark:text-gray-200 hover:bg-orange-50 hover:text-ponkan-600 dark:hover:bg-gray-700' }}">
-                        <i class="text-lg ph ph-clipboard-text shrink-0"></i> Avaliações
+                       class="flex items-center gap-3 px-3 py-3 text-sm font-bold rounded-lg transition-colors {{ $item['ativo'] ? 'bg-orange-50 text-ponkan-600 dark:bg-gray-700 dark:text-ponkan-400' : 'text-gray-700 dark:text-gray-200 hover:bg-orange-50 hover:text-ponkan-600 dark:hover:bg-gray-700' }}">
+                        <i class="text-lg ph {{ $item['icone'] }} shrink-0"></i> {{ $item['label'] }}
                     </a>
-                @endif
-
-                <!-- <a href="{{ route('portal.index') }}" class="flex items-center gap-3 px-3 py-3 text-sm font-bold text-gray-700 rounded-lg dark:text-gray-200 hover:bg-orange-50 hover:text-ponkan-600 dark:hover:bg-gray-700">
-                    <i class="text-lg ph ph-newspaper"></i> Portal Editorial
-                </a> -->
-
-                <a href="{{ route('student.profile') }}"
-                   @click="drawerOpen = false"
-                   class="flex items-center gap-3 px-3 py-3 text-sm font-bold rounded-lg transition-colors {{ request()->routeIs('student.profile') ? 'bg-orange-50 text-ponkan-600 dark:bg-gray-700 dark:text-ponkan-400' : 'text-gray-700 dark:text-gray-200 hover:bg-orange-50 hover:text-ponkan-600 dark:hover:bg-gray-700' }}">
-                    <i class="text-lg ph ph-user-circle shrink-0"></i> Meu Perfil
-                </a>
+                @endforeach
             </div>
 
             <div class="p-4 border-t border-gray-100 dark:border-gray-700 flex items-center gap-3">
