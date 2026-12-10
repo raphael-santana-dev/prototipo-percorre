@@ -153,7 +153,7 @@ services:
   # 5. Worker de Filas (Prioriza 'high' antes de 'default' em 1 processo enxuto)
   # ============================================================================
   queue:
-    image: ${IMAGE_APP:-percorre-app:latest}
+    image: ${APP_IMAGE:-percorre-app:latest}
     restart: unless-stopped
     stop_grace_period: 60s
     env_file:
