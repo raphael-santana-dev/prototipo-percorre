@@ -16,11 +16,11 @@ x-app-environment: &app-environment
   REDIS_CACHE_PASSWORD: "null"
   REDIS_CACHE_DB: "0"
 
-  # Drivers otimizados (podem ser ajustados no .env se necessário)
-  CACHE_STORE: ${CACHE_STORE:-redis}
-  SESSION_DRIVER: ${SESSION_DRIVER:-redis}
-  SESSION_CONNECTION: ${SESSION_CONNECTION:-default}
-  QUEUE_CONNECTION: ${QUEUE_CONNECTION:-redis}
+  # Drivers otimizados para a stack Docker (sobrescrevem eventual 'database' do .env)
+  CACHE_STORE: redis
+  SESSION_DRIVER: redis
+  SESSION_CONNECTION: default
+  QUEUE_CONNECTION: redis
   REDIS_QUEUE_RETRY_AFTER: ${REDIS_QUEUE_RETRY_AFTER:-1900}
   REDIS_QUEUE_BLOCK_FOR: ${REDIS_QUEUE_BLOCK_FOR:-5}
 
