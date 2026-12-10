@@ -1,0 +1,38 @@
+# Controle de versão e IDE
+.git
+.gitignore
+.github
+.vscode
+.idea
+*.log
+
+# Ambientes e segredos (NUNCA entram na imagem)
+.env
+.env.*
+!.env.example
+
+# Dependências e builds locais (serão gerados limpos nos stages)
+node_modules
+vendor
+public/build
+public/hot
+public/storage
+
+# Dados dinâmicos, caches e uploads locais
+storage/app/*
+!storage/app/.gitignore
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/testing/*
+storage/framework/views/*
+storage/logs/*
+bootstrap/cache/*.php
+
+# Testes e artefatos de desenvolvimento
+tests
+phpunit.xml
+compose.yaml
+compose.prod.yaml
+docker-compose*.yml
+*.sql
+*.sqlite

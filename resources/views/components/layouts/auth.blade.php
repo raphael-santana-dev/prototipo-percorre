@@ -39,7 +39,6 @@
 
     @livewireStyles
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
 </head>
 <body class="h-full flex items-center justify-center transition-colors duration-300 bg-slate-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 antialiased overflow-x-hidden">
 

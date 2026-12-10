@@ -1,0 +1,215 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-environment: &app-environment
+  # Rede interna Docker para os dois Redis (sobrescreve eventual 127.0.0.1 do .env)
+  REDIS_CLIENT: phpredis
+  REDIS_HOST: redis-state
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: "null"
+  REDIS_DB: "0"
+  REDIS_CACHE_HOST: redis-cache
+  REDIS_CACHE_PORT: "6379"
+  REDIS_CACHE_PASSWORD: "null"
+  REDIS_CACHE_DB: "0"
+
+  # Drivers otimizados para a stack Docker (sobrescrevem eventual 'database' do .env)
+  CACHE_STORE: redis
+  SESSION_DRIVER: redis
+  SESSION_CONNECTION: default
+  QUEUE_CONNECTION: redis
+  REDIS_QUEUE_RETRY_AFTER: ${REDIS_QUEUE_RETRY_AFTER:-1900}
+  REDIS_QUEUE_BLOCK_FOR: ${REDIS_QUEUE_BLOCK_FOR:-5}
+
+  # Logs com rotação diária + saída padrão capturada pelo Docker (protege SSD de 20GB)
+  LOG_CHANNEL: ${LOG_CHANNEL:-stack}
+  LOG_STACK: ${LOG_STACK:-daily,stderr}
+  LOG_DAILY_DAYS: ${LOG_DAILY_DAYS:-7}
+  LOG_LEVEL: ${LOG_LEVEL:-warning}
+
+  # Dimensionamento PHP/OPcache/FPM (padrões calibrados para e2-micro 1GB; escalável via .env em prod 16GB)
+  PHP_MEMORY_LIMIT: ${PHP_MEMORY_LIMIT:-256M}
+  OPCACHE_MEMORY: ${OPCACHE_MEMORY:-96}
+  OPCACHE_INTERNED_STRINGS: ${OPCACHE_INTERNED_STRINGS:-16}
+  OPCACHE_JIT_BUFFER: ${OPCACHE_JIT_BUFFER:-0}
+  FPM_MAX_CHILDREN: ${FPM_MAX_CHILDREN:-6}
+  FPM_START_SERVERS: ${FPM_START_SERVERS:-2}
+  FPM_MIN_SPARE: ${FPM_MIN_SPARE:-1}
+  FPM_MAX_SPARE: ${FPM_MAX_SPARE:-3}
+
+x-app-volumes: &app-volumes
+  - ${DATA_PATH:-./storage}/app:/var/www/html/storage/app
+  - ${DATA_PATH:-./storage}/logs:/var/www/html/storage/logs
+
+services:
+  # ============================================================================
+  # 1. PHP 8.3-FPM (Aplicação principal)
+  # ============================================================================
+  app:
+    build:
+      context: .
+      dockerfile: docker/production/Dockerfile
+      target: app
+    image: ${IMAGE_APP:-percorre-app:latest}
+    restart: unless-stopped
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      <<: *app-environment
+    volumes: *app-volumes
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis-cache:
+        condition: service_healthy
+      redis-state:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "SCRIPT_NAME=/fpm-ping SCRIPT_FILENAME=/fpm-ping REQUEST_METHOD=GET cgi-fcgi -bind -connect 127.0.0.1:9000 | grep -q pong"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    networks:
+      - percorre_net
+    logging: *default-logging
+
+  # ============================================================================
+  # 2. Nginx Interno (Assets estáticos + Proxy FastCGI -> app:9000)
+  #    Exposto SOMENTE em 127.0.0.1:8080 (Nginx do host recebe tráfego externo)
+  # ============================================================================
+  web:
+    build:
+      context: .
+      dockerfile: docker/production/Dockerfile
+      target: web
+    image: ${IMAGE_WEB:-percorre-web:latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_BIND_PORT:-8080}:80"
+    volumes:
+      - ${DATA_PATH:-./storage}/app/public:/var/www/html/storage/app/public:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/fpm-ping | grep -q pong"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - percorre_net
+    logging: *default-logging
+
+  # ============================================================================
+  # 3. Redis Cache (Volátil — LRU para feature toggles, filtros, locks de UI)
+  # ============================================================================
+  redis-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly no
+      --save ""
+      --maxmemory ${REDIS_CACHE_MAXMEMORY:-64mb}
+      --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - percorre_net
+    logging: *default-logging
+
+  # ============================================================================
+  # 4. Redis State (Persistente AOF + noeviction — Sessões, Filas e Locks)
+  # ============================================================================
+  redis-state:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory ${REDIS_STATE_MAXMEMORY:-48mb}
+      --maxmemory-policy noeviction
+    volumes:
+      - redis_state_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - percorre_net
+    logging: *default-logging
+
+  # ============================================================================
+  # 5. Worker de Filas (Prioriza 'high' antes de 'default' em 1 processo enxuto)
+  # ============================================================================
+  queue:
+    image: ${IMAGE_APP:-percorre-app:latest}
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      <<: *app-environment
+    volumes: *app-volumes
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: >
+      php artisan queue:work redis
+      --queue=high,default
+      --sleep=3
+      --tries=3
+      --backoff=30
+      --timeout=${QUEUE_TIMEOUT:-1800}
+      --max-time=3600
+      --memory=${QUEUE_MEMORY:-256}
+    depends_on:
+      app:
+        condition: service_healthy
+      redis-state:
+        condition: service_healthy
+    networks:
+      - percorre_net
+    logging: *default-logging
+
+  # ============================================================================
+  # 6. Agendador de Tarefas (Cron do Laravel — pode ser desativado com replicas: 0)
+  # ============================================================================
+  scheduler:
+    image: ${IMAGE_APP:-percorre-app:latest}
+    restart: unless-stopped
+    deploy:
+      replicas: ${SCHEDULER_REPLICAS:-1}
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      <<: *app-environment
+    volumes: *app-volumes
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: php artisan schedule:work
+    depends_on:
+      app:
+        condition: service_healthy
+      redis-state:
+        condition: service_healthy
+    networks:
+      - percorre_net
+    logging: *default-logging
+
+networks:
+  percorre_net:
+    driver: bridge
+
+volumes:
+  redis_state_data:
+    driver: local

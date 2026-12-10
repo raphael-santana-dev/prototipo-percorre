@@ -23,6 +23,7 @@ class CheckSessionInactivity
         'pingLock',
         'verificarLockInscricao',
         'monitorarProgresso',
+        'atualizarContador',
     ];
 
     /**
