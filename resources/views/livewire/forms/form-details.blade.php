@@ -272,8 +272,7 @@
             :headers="$this->headers"
             :registros="$respostas"
             :ordenacaoCampo="$ordenacaoCampo"
-            :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="false">
+            :ordenacaoDirecao="$ordenacaoDirecao">
 
             @forelse($respostas as $resp)
                 @php

@@ -14,8 +14,7 @@
         :headers="$this->headers" 
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="false">
+        :ordenacaoDirecao="$ordenacaoDirecao">
         
         @forelse($registros as $av)
             <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">

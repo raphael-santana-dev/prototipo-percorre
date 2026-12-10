@@ -85,9 +85,7 @@
             :headers="$this->headers"
             :registros="$registros"
             :ordenacaoCampo="$ordenacaoCampo"
-            :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="$permiteGrid"
-            :modoExibicao="$modoExibicao">
+            :ordenacaoDirecao="$ordenacaoDirecao">
 
             @forelse($registros as $inscricao)
                 <tr class="bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700 transition-colors">
@@ -135,21 +133,6 @@
             @empty
                 <tr><td colspan="5" class="px-4 py-12 text-center text-gray-500 dark:text-gray-400">Nenhum candidato localizado.</td></tr>   
             @endforelse
-
-            <x-slot name="gridSlot">
-                @foreach($registros as $inscricao)
-                    <div class="flex flex-col p-4 bg-white border border-gray-100 shadow-sm rounded-xl hover:shadow-md transition-shadow">
-                        <div class="flex justify-between mb-2">
-                            <span class="text-xs font-medium text-gray-500">#{{ $inscricao->id }}</span>
-                            @if($pode('inscricao.inscritos.validar_docs'))
-                                <button wire:click="abrirDossie({{ $inscricao->id }})" class="text-purpura-600 hover:text-purpura-800"><i class="text-xl ph-bold ph-folder-open"></i></button>
-                            @endif
-                        </div>
-                        <h4 class="text-sm font-bold text-gray-900 truncate">{{ $inscricao->nome }}</h4>
-                        <p class="text-xs text-gray-500 truncate mb-3"><i class="ph-fill ph-graduation-cap"></i> {{ $inscricao->curso->nome ?? 'N/A' }}</p>
-                    </div>
-                @endforeach
-            </x-slot>
         </x-table>
     </div>
 
@@ -198,8 +181,6 @@
             @empty
                 <tr><td colspan="5" class="px-4 py-12 text-center text-gray-500">Nenhum documento aguardando revisão de inteligência artificial.</td></tr>
             @endforelse
-
-            <x-slot name="gridSlot"></x-slot>
         </x-table>
     </div>
 

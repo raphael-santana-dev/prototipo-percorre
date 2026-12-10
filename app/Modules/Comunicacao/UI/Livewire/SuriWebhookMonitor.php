@@ -32,7 +32,6 @@ class SuriWebhookMonitor extends Component
         // $this->autorizarTela('suri.monitor.listar', 'Monitor de Webhooks Suri');
         
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = false; // Como é um log técnico, forçamos a visualização em tabela
         $this->ordenacaoDirecao = 'desc';
     }
 

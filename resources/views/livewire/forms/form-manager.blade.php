@@ -26,9 +26,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         @forelse ($registros as $form)
             <tr class="transition-colors hover:bg-gray-50 dark:hover:bg-gray-700/50">
@@ -194,45 +192,5 @@
                 </td>
             </tr>
         @endforelse
-
-        <x-slot name="gridSlot">
-            @foreach ($registros as $form)
-                <div class="flex flex-col p-4 bg-white border border-gray-200 shadow-xs rounded-xl dark:bg-gray-800 dark:border-gray-700 hover:shadow-md transition-shadow">
-                    <div class="flex items-center justify-between mb-2">
-                        @if($pode('instituicao.formularios.respostas'))
-                            <a href="{{ route('formularios.show', $form->id) }}" class="text-sm font-bold text-gray-900 hover:text-purpura-600 dark:text-white truncate pr-2">
-                                {{ $form->titulo }}
-                            </a>
-                        @else
-                            <span class="text-sm font-bold text-gray-900 dark:text-white truncate pr-2">{{ $form->titulo }}</span>
-                        @endif
-                        <span class="px-2 py-0.5 text-[10px] font-mono font-bold text-gray-500 bg-gray-100 rounded border border-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600">#{{ $form->id }}</span>
-                    </div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400 mb-4 line-clamp-2 min-h-[32px]">
-                        {{ $form->descricao ?: 'Sem descrição informada...' }}
-                    </div>
-                    <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700">
-                        <div class="flex items-center gap-2">
-                            @if($pode('instituicao.formularios.status'))
-                                <x-toggle :status="$form->status" action="toggleStatus({{ $form->id }})" />
-                            @else
-                                <span class="w-2 h-2 rounded-full {{ $form->status ? 'bg-emerald-500' : 'bg-gray-400' }}"></span>
-                            @endif
-                            <span class="text-[10px] font-bold {{ $form->status ? 'text-emerald-600' : 'text-gray-400' }}">
-                                {{ $form->total_respostas }} resp.
-                            </span>
-                        </div>
-                        <div class="flex items-center gap-1">
-                            @if($pode('instituicao.formularios.respostas'))
-                                <a href="{{ route('formularios.show', $form->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Ver Respostas"><i class="text-lg ph-bold ph-eye"></i></a>
-                            @endif
-                            @if($pode('instituicao.formularios.construir'))
-                                <a href="{{ route('construtor.campos', ['tipo' => 'formulario', 'id' => $form->id]) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-600 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Construtor"><i class="text-lg ph-bold ph-list-dashes"></i></a>
-                            @endif
-                        </div>
-                    </div>
-                </div>
-            @endforeach
-        </x-slot>
     </x-table>
 </div>

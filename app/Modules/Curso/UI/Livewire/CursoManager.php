@@ -59,7 +59,7 @@ class CursoManager extends Component
     public function mount()
     {
         $this->autorizarTela('instituicao.cursos.listar', 'gerenciamento de cursos');
-        $this->breadcrumbs = BreadcrumbHelper::generate();$this->permiteGrid = true;
+        $this->breadcrumbs = BreadcrumbHelper::generate();
     }
 
     public function toggleStatus($id): void

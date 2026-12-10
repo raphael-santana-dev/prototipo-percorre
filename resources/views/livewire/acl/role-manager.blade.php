@@ -26,9 +26,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         @forelse($registros as $role)
             <tr class="transition-colors hover:bg-gray-50 dark:hover:bg-gray-700/50">
@@ -78,40 +76,6 @@
             </tr>
         @endforelse
 
-        <x-slot name="gridSlot">
-            @foreach($registros as $role)
-                <div class="flex flex-col p-4 bg-white border border-gray-100 shadow-sm rounded-xl dark:bg-gray-800 dark:border-gray-700 hover:shadow-md transition-shadow">
-                    <div class="flex items-center justify-between mb-4">
-                        <span class="inline-flex px-3 py-1 text-[10px] font-bold text-purpura-700 bg-purpura-100 border border-purpura-200 rounded-full uppercase tracking-wider">{{ $role->name }}</span>
-                        <span class="text-[10px] font-medium text-gray-400">#{{ $role->id }}</span>
-                    </div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400 mb-4 font-bold flex items-center gap-1.5">
-                        <i class="ph-fill ph-users"></i> {{ $role->users_count }} usuários
-                    </div>
-                    <div class="flex items-center justify-end mt-auto pt-4 border-t border-gray-100 dark:border-gray-700">
-                        <div class="flex items-center gap-1">
-                            @if($pode('administracao.perfis.editar'))
-                                <a href="{{ route('roles.permissions', $role->id) }}" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-ponkan-500 hover:bg-ponkan-50 dark:hover:bg-gray-600" title="Permissões">
-                                    <i class="text-lg ph ph-key"></i>
-                                </a>
-                            @endif
-                            @if(!in_array($role->name, ['dev', 'admin']))
-                                @if($pode('administracao.perfis.editar'))
-                                    <button wire:click="edit({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-purpura-500 hover:bg-purpura-50 dark:hover:bg-gray-600" title="Editar">
-                                        <i class="text-lg ph ph-pencil-simple"></i>
-                                    </button>
-                                @endif
-                                @if($pode('administracao.perfis.excluir'))
-                                    <button wire:click="delete({{ $role->id }})" class="p-1.5 text-gray-400 transition-colors rounded-lg hover:text-red-500 hover:bg-red-50 dark:hover:bg-gray-600" title="Excluir" onclick="confirm('Excluir este grupo?') || event.stopImmediatePropagation()">
-                                        <i class="text-lg ph ph-trash"></i>
-                                    </button>
-                                @endif
-                            @endif
-                        </div>
-                    </div>
-                </div>
-            @endforeach
-        </x-slot>
     </x-table>
 
     @if($showModal)

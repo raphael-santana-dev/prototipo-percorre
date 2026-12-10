@@ -29,7 +29,6 @@ class EmailLogManager extends Component
         $this->autorizarTela('comunicacao.monitor_emails.listar', 'monitor de e-mails');
         
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = false;
     }
 
     public function updating($nomePropriedade)

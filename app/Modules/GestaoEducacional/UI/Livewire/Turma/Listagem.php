@@ -17,7 +17,6 @@ class Listagem extends Component
     {
         //abort_if(!feature('turma.listar'), 403, 'Módulo de turmas desativado.');
         //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('turma.listar'), 403, 'Acesso restrito.');
-        $this->permiteGrid = false;
     }
 
     public function getHeadersProperty()

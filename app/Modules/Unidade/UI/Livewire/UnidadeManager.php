@@ -58,7 +58,6 @@ class UnidadeManager extends Component
     {
         $this->autorizarTela('instituicao.unidades.listar', 'gerenciamento de unidades');
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
     }
 
     public function updatingFiltroBusca()

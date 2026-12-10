@@ -29,7 +29,6 @@ class EsteiraManager extends Component
             ['label' => 'Automações', 'url' => route('automacoes.index')],
             ['label' => 'Esteiras de Disparo', 'url' => route('esteiras.index')],
         ];
-        $this->permiteGrid = false;
     }
 
     public function updating($nomePropriedade)

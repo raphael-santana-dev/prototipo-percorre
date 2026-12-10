@@ -26,9 +26,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         <x-slot name="search">
             <div class="relative w-full sm:w-72 shrink-0">
@@ -112,45 +110,6 @@
                 </td>
             </tr>
         @endforelse
-
-        <x-slot name="gridSlot">
-            @foreach($registros as $unidade)
-                <div class="flex flex-col p-4 bg-white border border-gray-200 rounded-lg dark:bg-gray-800 dark:border-gray-700 hover:border-gray-300 transition">
-                    <div class="flex items-center justify-between mb-2">
-                        <div class="text-sm font-semibold text-gray-900 dark:text-white truncate">{{ $unidade->nome }}</div>
-                        <span class="px-2 py-0.5 text-[10px] font-mono text-gray-500 bg-gray-100 rounded border border-gray-200 dark:bg-gray-700 dark:text-gray-300">#{{ $unidade->id }}</span>
-                    </div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400 mb-4 space-y-1">
-                        <div>{{ $unidade->cidade }}/{{ $unidade->estado }}</div>
-                        <div>{{ $unidade->cursos_count ?? 0 }} curso(s) vinculado(s)</div>
-                    </div>
-                    <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700">
-                        @if($pode('instituicao.unidades.status'))
-                            <div class="flex items-center gap-2">
-                                <x-toggle :status="$unidade->status === 'Ativa'" action="toggleStatus({{ $unidade->id }})" />
-                                <span class="text-[11px] font-medium {{ $unidade->status === 'Ativa' ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400' }}">{{ $unidade->status === 'Ativa' ? 'Ativa' : 'Inativa' }}</span>
-                            </div>
-                        @else
-                            <span class="px-2 py-0.5 text-[11px] font-medium rounded border {{ $unidade->status === 'Ativa' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-50 text-gray-500 border-gray-200' }}">{{ $unidade->status === 'Ativa' ? 'Ativa' : 'Inativa' }}</span>
-                        @endif
-                        <div class="flex items-center gap-1">
-                            @if($pode('instituicao.unidades.visualizar'))
-                                <button wire:click="showQuickView({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Visualização Rápida"><i class="text-base ph ph-info"></i></button>
-                            @endif
-                            @if($pode('instituicao.unidades.detalhar'))
-                                <a href="{{ route('unidades.show', $unidade->id) }}" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Página Completa"><i class="text-base ph ph-eye"></i></a>
-                            @endif
-                            @if($pode('instituicao.unidades.editar'))
-                                <button wire:click="edit({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Editar"><i class="text-base ph ph-pencil-simple"></i></button>
-                            @endif
-                            @if($pode('instituicao.unidades.excluir'))
-                                <button wire:click="delete({{ $unidade->id }})" class="p-1.5 text-gray-400 hover:text-red-600 rounded" title="Excluir" onclick="confirm('Excluir esta unidade?') || event.stopImmediatePropagation()"><i class="text-base ph ph-trash"></i></button>
-                            @endif
-                        </div>
-                    </div>
-                </div>
-            @endforeach
-        </x-slot>
     </x-table>
 
     {{-- MODAL PADRONIZADO COM <x-modal> --}}

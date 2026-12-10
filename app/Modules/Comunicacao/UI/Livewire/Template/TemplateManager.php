@@ -151,7 +151,6 @@ class TemplateManager extends Component
     {
         $this->autorizarTela('comunicacao.templates.listar', 'templates de comunicação');
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = false;
     }
 
     public function alternarAba(string $aba): void

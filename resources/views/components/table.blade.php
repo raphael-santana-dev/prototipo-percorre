@@ -3,8 +3,6 @@
     'registros',
     'ordenacaoCampo' => null,
     'ordenacaoDirecao' => 'asc',
-    'permiteGrid' => false,
-    'modoExibicao' => 'lista',
 ])
 
 <div class="w-full">

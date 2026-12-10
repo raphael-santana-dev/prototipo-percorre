@@ -1058,8 +1058,7 @@
                         :headers="$this->headers"
                         :registros="$formulariosLista"
                         :ordenacaoCampo="$ordenacaoCampo"
-                        :ordenacaoDirecao="$ordenacaoDirecao"
-                        :permiteGrid="false">
+                        :ordenacaoDirecao="$ordenacaoDirecao">
 
                         <x-slot name="search">
                             <div class="relative w-full sm:w-72 shrink-0 my-2 mx-4">

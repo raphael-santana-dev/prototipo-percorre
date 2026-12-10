@@ -43,8 +43,6 @@ class RolePermissionManager extends Component
             ['label' => 'Grupos (Roles)', 'url' => route('roles.index')],
             ['label' => 'Permissões: ' . strtoupper($this->roleName), 'url' => '#'],
         ];
-
-        $this->permiteGrid = false;
     }
 
     public function getHeadersProperty()

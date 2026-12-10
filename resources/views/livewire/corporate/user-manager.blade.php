@@ -26,9 +26,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         <x-slot name="search">
             <div class="relative w-full sm:w-80 shrink-0">
@@ -225,58 +223,6 @@
                 </td>
             </tr>
         @endforelse
-
-        <x-slot name="gridSlot">
-            @foreach($registros as $user)
-                @php
-                    $isTravadoCard = $user->possuiTravaPorVinculoAtiva();
-                    $combinacoesCard = $isTravadoCard ? $user->obterCombinacoesVinculoAtivas() : [];
-                @endphp
-                <div class="flex flex-col p-4 bg-white border border-gray-200 rounded-lg dark:bg-gray-800 dark:border-gray-700">
-                    <div class="flex items-start justify-between mb-2">
-                        <div>
-                            <div class="text-sm font-bold text-gray-900 dark:text-white truncate max-w-[180px]">{{ $user->name }}</div>
-                            <div class="text-[10px] text-gray-500 truncate max-w-[180px]">{{ $user->email }}</div>
-                        </div>
-                    </div>
-                    <div class="flex flex-wrap gap-1 my-3">
-                        @foreach($user->roles as $role)
-                            <span class="inline-flex px-2 py-0.5 text-[10px] font-bold text-purpura-700 bg-purpura-100 border border-purpura-200 rounded uppercase">{{ $role->name }}</span>
-                        @endforeach
-                    </div>
-                    <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700">
-                        <span class="text-[10px] font-bold {{ $isTravadoCard ? 'text-amber-700' : 'text-blue-600' }}">
-                            <i class="{{ $isTravadoCard ? 'ph-fill ph-lock-key' : 'ph ph-globe' }}"></i>
-                            {{ $isTravadoCard ? count($combinacoesCard) . ' VÍNCULO(S)' : 'GLOBAL' }}
-                        </span>
-                        
-                        <div class="flex items-center gap-1">
-                            @if($pode('administracao.usuarios.visualizar'))
-                                <button wire:click="showQuickDetails({{ $user->id }})" class="p-1.5 text-gray-400 hover:text-purpura-500 rounded-lg" title="Ficha Rápida"><i class="text-base ph ph-info"></i></button>
-                            @endif
-                            @if($pode('administracao.usuarios.detalhar'))
-                                <a href="{{ route('users.show', $user->id) }}" class="p-1.5 text-gray-400 hover:text-ponkan-500 rounded-lg" title="Visualizar Perfil"><i class="text-base ph ph-eye"></i></a>
-                            @endif
-                            @if($pode('administracao.usuarios.primeiro_acesso') && (!$user->hasRole('dev') || $isDev))
-                                <button type="button"
-                                        wire:click="reenviarEmailPrimeiroAcesso({{ $user->id }})"
-                                        wire:confirm="Gerar uma nova senha provisória e reenviar o e-mail de primeiro acesso para {{ $user->email }}?"
-                                        class="p-1.5 text-gray-400 hover:text-emerald-600 rounded-lg"
-                                        title="Reenviar E-mail de Primeiro Acesso">
-                                    <i class="text-base ph ph-paper-plane-tilt"></i>
-                                </button>
-                            @endif
-                            @if($pode('administracao.usuarios.editar') && (!$user->hasRole('dev') || $isDev))
-                                <button wire:click="edit({{ $user->id }})" class="p-1.5 text-gray-400 hover:text-blue-500 rounded-lg" title="Editar Usuário"><i class="text-base ph ph-pencil-simple"></i></button>
-                            @endif
-                            @if($user->id !== auth()->id() && !$user->hasRole('dev') && $pode('administracao.usuarios.excluir'))
-                                <button wire:click="delete({{ $user->id }})" class="p-1.5 text-gray-400 hover:text-red-500 rounded-lg" title="Excluir Usuário" onclick="confirm('Excluir este usuário?') || event.stopImmediatePropagation()"><i class="text-base ph ph-trash"></i></button>
-                            @endif
-                        </div>
-                    </div>
-                </div>
-            @endforeach
-        </x-slot>
     </x-table>
 
     {{-- MODAL WIZARD EM TELA CHEIA (IDÊNTICO AO DE CICLOS COM X-TELEPORT E Z-[999]) --}}

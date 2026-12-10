@@ -106,9 +106,7 @@
         :headers="$this->headers" 
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
         
         @forelse($registros as $log)
             <tr class="hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors" wire:key="audit-row-{{ $log->id }}">
@@ -154,36 +152,5 @@
                 </td>
             </tr>
         @endforelse
-
-        <x-slot name="gridSlot">
-            @foreach($registros as $log)
-                <div class="flex flex-col p-4 bg-white border border-gray-200 rounded-lg dark:bg-gray-800 dark:border-gray-700 hover:border-gray-300 transition">
-                    <div class="flex items-start justify-between mb-2">
-                        <span class="px-2 py-0.5 text-[10px] font-medium rounded border uppercase
-                            @if($log->acao === 'criacao') bg-emerald-50 text-emerald-700 border-emerald-200
-                            @elseif($log->acao === 'atualizacao') bg-blue-50 text-blue-700 border-blue-200
-                            @elseif($log->acao === 'exclusao') bg-red-50 text-red-700 border-red-200
-                            @else bg-gray-100 text-gray-700 border-gray-200 @endif">
-                            {{ $log->acao }}
-                        </span>
-                        <span class="text-[11px] font-mono text-gray-400">#{{ $log->id }}</span>
-                    </div>
-                    
-                    <div class="text-sm font-semibold text-gray-900 dark:text-white truncate font-mono">{{ $log->tabela_alterada }}</div>
-                    <div class="text-xs text-gray-500 mb-3">{{ $log->created_at->format('d/m/Y H:i') }}</div>
-                    
-                    <div class="flex items-center justify-between mt-auto pt-3 border-t border-gray-100 dark:border-gray-700">
-                        <div class="text-xs text-gray-600 dark:text-gray-300 truncate max-w-[140px]">
-                            {{ $log->usuario_nome ?? 'Sistema' }}
-                        </div>
-                        @if($pode('administracao.auditoria.visualizar'))
-                            <button wire:click="showQuickView({{ $log->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded transition-colors">
-                                <i class="text-base ph ph-info"></i>
-                            </button>
-                        @endif
-                    </div>
-                </div>
-            @endforeach
-        </x-slot>
     </x-table>
 </div>

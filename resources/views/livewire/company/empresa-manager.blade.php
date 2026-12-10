@@ -31,9 +31,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         @forelse ($registros as $empresa)
             <tr wire:key="empresa-{{ $empresa->id }}" class="transition-colors hover:bg-gray-50 dark:hover:bg-gray-700/50">
@@ -85,8 +83,6 @@
                 </td>
             </tr>
         @endforelse
-
-        <x-slot name="gridSlot"></x-slot>
 
     </x-table>
 </div>

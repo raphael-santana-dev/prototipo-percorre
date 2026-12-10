@@ -25,9 +25,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         {{-- CAMPO DE BUSCA INLINE NA TABELA --}}
         <x-slot name="search">
@@ -118,34 +116,6 @@
         @empty
             <tr><td colspan="5" class="px-4 py-12 text-center text-gray-400">Nenhuma permissão encontrada.</td></tr>
         @endforelse
-
-        {{-- VISÃO MOBILE (GRID SLOT) --}}
-        <x-slot name="gridSlot">
-            @foreach($registros as $permission)
-                <div wire:key="card-{{ $permission->id }}" class="card !p-4 !gap-0 hover:border-gray-300 dark:hover:border-gray-600 transition-colors">
-                    <div class="flex items-center justify-between mb-3 w-full">
-                        <span class="inline-flex px-2 py-0.5 text-[10px] font-bold text-purpura-700 bg-purpura-100 border border-purpura-200 rounded uppercase">
-                            {{ $permission->module }}
-                        </span>
-                        <span class="text-[10px] font-bold text-gray-400">#{{ $permission->id }}</span>
-                    </div>
-
-                    <h4 class="text-sm font-bold text-gray-900 dark:text-white mb-1">{{ $permission->name }}</h4>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mb-4">{{ $permission->description ?: '-' }}</p>
-
-                    <div class="flex items-center justify-end mt-auto pt-4 border-t border-gray-100 dark:border-gray-700 w-full">
-                        <div class="flex items-center gap-1">
-                            @if($pode('administracao.permissoes.editar'))
-                                <button wire:click="abrirModal({{ $permission->id }})" class="p-1.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-gray-700 rounded-md transition"><i class="text-lg ph-bold ph-pencil-simple"></i></button>
-                            @endif
-                            @if($pode('administracao.permissoes.excluir'))
-                                <button wire:click="excluir({{ $permission->id }})" class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-700 rounded-md transition" onclick="confirm('Excluir permissão?') || event.stopImmediatePropagation()"><i class="text-lg ph-bold ph-trash"></i></button>
-                            @endif
-                        </div>
-                    </div>
-                </div>
-            @endforeach
-        </x-slot>
     </x-table>
 
     <!-- MODAIS E COMPONENTES OCULTOS (MANTIDOS INTACTOS) -->

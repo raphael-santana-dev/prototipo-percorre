@@ -34,7 +34,6 @@ class ConteudoCategoriaManager extends Component
             ['label' => 'Gestão de Conteúdo', 'url' => '#'],
             ['label' => 'Categorias', 'url' => '#'],
         ];
-        $this->permiteGrid = false;
     }
 
     public function updatingFiltroBusca()

@@ -59,8 +59,6 @@ class UserExtraPermissionManager extends Component
             ['label' => 'Usuários', 'url' => route('users.index')],
             ['label' => 'Permissões Extras: ' . strtoupper($this->userName), 'url' => '#'],
         ];
-
-        $this->permiteGrid = false;
     }
 
     public function getHeadersProperty()

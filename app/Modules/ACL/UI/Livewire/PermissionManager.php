@@ -38,7 +38,6 @@ class PermissionManager extends Component
     {
         $this->autorizarTela('administracao.permissoes.listar', 'gerenciamento de permissões');
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
     }
 
     public function updating($nomePropriedade)

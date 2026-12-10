@@ -37,7 +37,6 @@ class AutomacaoManager extends Component
         $this->autorizarTela('comunicacao.automacao.listar', 'gestão de automações');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = false;
     }
 
     public function previewTemplate($templateId)

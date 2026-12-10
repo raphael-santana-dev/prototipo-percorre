@@ -81,9 +81,7 @@
             :headers="$this->headers" 
             :registros="$registros"
             :ordenacaoCampo="$ordenacaoCampo"
-            :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="$permiteGrid"
-            :modoExibicao="$modoExibicao">
+            :ordenacaoDirecao="$ordenacaoDirecao">
             
             @forelse($registros as $log)
                 <tr class="hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors">

@@ -17,7 +17,6 @@ class Listagem extends Component
     {
         //abort_if(!feature('periodo_avaliacao.listar'), 403, 'Módulo desativado.');
         //abort_if(!auth()->user()->hasRole('dev') && !auth()->user()->can('periodo_avaliacao.listar'), 403, 'Acesso restrito.');
-        $this->permiteGrid = false;
     }
 
     public function getHeadersProperty()

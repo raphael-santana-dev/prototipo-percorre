@@ -34,7 +34,6 @@ class RoleManager extends Component
         $this->autorizarTela('administracao.perfis.listar', 'perfis de acesso');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
     }
 
     public function openModal()

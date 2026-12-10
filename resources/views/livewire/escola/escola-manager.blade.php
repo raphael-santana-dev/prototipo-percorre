@@ -28,9 +28,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         <x-slot name="search">
             <div class="relative w-full sm:w-72 shrink-0">
@@ -140,38 +138,6 @@
                 </td>
             </tr>
         @endforelse
-
-        <x-slot name="gridSlot">
-            @foreach($registros as $escola)
-                <div wire:key="escola-card-{{ $escola->id }}" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 flex flex-col gap-3">
-                    <div class="flex items-center justify-between gap-2">
-                        <span class="px-2 py-0.5 text-[10px] font-medium rounded border {{ $escola->tipo === 'estadual' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-100 text-gray-700 border-gray-200' }}">
-                            {{ ucfirst($escola->tipo) }}
-                        </span>
-                        <span class="text-[11px] font-mono text-gray-400">#{{ str_pad($escola->id, 3, '0', STR_PAD_LEFT) }}</span>
-                    </div>
-
-                    <div>
-                        <h4 class="text-sm font-semibold text-gray-900 dark:text-white truncate">{{ $escola->nome }}</h4>
-                        <p class="text-xs text-gray-500 mt-0.5">Região: {{ $escola->regiao }}</p>
-                    </div>
-
-                    <div class="flex items-center justify-between pt-3 mt-auto border-t border-gray-100 dark:border-gray-700">
-                        <span class="text-[11px] font-medium {{ $escola->status ? 'text-emerald-700' : 'text-gray-400' }}">
-                            {{ $escola->status ? 'Ativa' : 'Inativa' }}
-                        </span>
-                        <div class="flex items-center gap-1">
-                            @if($pode('instituicao.escolas.editar'))
-                                <button type="button" wire:click="abrirModal({{ $escola->id }})" class="p-1.5 text-gray-400 hover:text-gray-900 rounded transition" title="Editar"><i class="ph ph-pencil-simple text-base"></i></button>
-                            @endif
-                            @if($pode('instituicao.escolas.excluir'))
-                                <button type="button" wire:click="excluir({{ $escola->id }})" wire:confirm="Excluir esta escola permanentemente?" class="p-1.5 text-gray-400 hover:text-red-600 rounded transition" title="Excluir"><i class="ph ph-trash text-base"></i></button>
-                            @endif
-                        </div>
-                    </div>
-                </div>
-            @endforeach
-        </x-slot>
     </x-table>
 
     {{-- MODAL DE CADASTRO / EDIÇÃO --}}
