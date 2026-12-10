@@ -1,7 +1,6 @@
 #!/bin/sh
 set -e
 
-# Garante subpastas graváveis mesmo quando storage/app e storage/logs vêm de bind mount do host
 mkdir -p \
     /var/www/html/storage/app/public \
     /var/www/html/storage/app/private \
@@ -11,7 +10,10 @@ mkdir -p \
     /var/www/html/storage/logs \
     /var/www/html/bootstrap/cache
 
-# Descobre pacotes (Stage 2 do Dockerfile usa --no-scripts)
+# Remove caches de pacotes/serviços de dev antes de inicializar o Artisan
+rm -f /var/www/html/bootstrap/cache/*.php
+
+# Descobre apenas os pacotes de produção instalados no vendor/
 php /var/www/html/artisan package:discover --ansi --no-interaction
 
 # Gera cache de configuração em todos os containers PHP (app, queue e scheduler)
