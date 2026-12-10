@@ -53,7 +53,7 @@ services:
       context: .
       dockerfile: docker/production/Dockerfile
       target: app
-    image: ${IMAGE_APP:-percorre-app:latest}
+    image: ${APP_IMAGE:-percorre-app:latest}
     restart: unless-stopped
     env_file:
       - ${ENV_FILE:-.env}
@@ -86,7 +86,7 @@ services:
       context: .
       dockerfile: docker/production/Dockerfile
       target: web
-    image: ${IMAGE_WEB:-percorre-web:latest}
+    image: ${WEB_IMAGE:-percorre-web:latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${APP_BIND_PORT:-8080}:80"
