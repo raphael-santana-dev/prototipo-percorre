@@ -7,6 +7,7 @@ use Livewire\WithFileUploads;
 use Livewire\Attributes\Computed;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -27,9 +28,11 @@ class ComunicadoForm extends Component
 {
     use WithFileUploads, ValidaAcesso;
 
+    public string $canal_envio = 'email'; // 'email', 'whatsapp', 'ambos'
     public $template_id = '';
 
     public array $destinatarios = [];
+    public array $destinatarios_whatsapp = [];
     public array $cc = [];
     public array $bcc = [];
 
@@ -62,6 +65,25 @@ class ComunicadoForm extends Component
         $this->breadcrumbs = BreadcrumbHelper::generate();
     }
 
+    public function setCanalEnvio(string $canal): void
+    {
+        if (!in_array($canal, ['email', 'whatsapp', 'ambos'], true)) {
+            return;
+        }
+
+        $this->canal_envio = $canal;
+
+        if (!empty($this->template_id)) {
+            $compativel = $this->templatesCompativeis->contains(fn($t) => (string) $t->id === (string) $this->template_id);
+            if (!$compativel) {
+                $this->template_id = '';
+            }
+        }
+
+        $this->resetErrorBag(['template_id', 'destinatarios', 'destinatarios_whatsapp']);
+        unset($this->templatesCompativeis, $this->templateSelecionado, $this->alcanceEstimado);
+    }
+
     public function updatedFiltroPublico(string $valor): void
     {
         if (in_array($valor, ['inscritos_ciclo', 'estudantes_ciclo'], true) && empty($this->filtro_ciclo)) {
@@ -75,12 +97,12 @@ class ComunicadoForm extends Component
             $this->apenas_matriculados = false;
         }
 
-        unset($this->totalDestinatariosEstimado);
+        unset($this->alcanceEstimado);
     }
 
     public function updatedFiltroCiclo(): void
     {
-        unset($this->camposFiltroDisponiveis, $this->totalDestinatariosEstimado);
+        unset($this->camposFiltroDisponiveis, $this->alcanceEstimado);
     }
 
     public function adicionarRegraDinamica(string $conector = 'AND'): void
@@ -97,14 +119,14 @@ class ComunicadoForm extends Component
             'valor'    => '',
         ];
 
-        unset($this->totalDestinatariosEstimado);
+        unset($this->alcanceEstimado);
     }
 
     public function removerRegraDinamica(int $index): void
     {
         unset($this->regras_dinamicas[$index]);
         $this->regras_dinamicas = array_values($this->regras_dinamicas);
-        unset($this->totalDestinatariosEstimado);
+        unset($this->alcanceEstimado);
     }
 
     public function removerAnexoUpload(int $index): void
@@ -115,9 +137,44 @@ class ComunicadoForm extends Component
         }
     }
 
+    public static function normalizarTelefone(?string $valor): ?string
+    {
+        $digitos = preg_replace('/\D/', '', (string) $valor);
+        $digitos = ltrim($digitos, '0');
+
+        if ($digitos === '') {
+            return null;
+        }
+
+        $len = strlen($digitos);
+        if ($len === 10 || $len === 11) {
+            $digitos = '55' . $digitos;
+            $len = strlen($digitos);
+        }
+
+        if ($len < 12 || $len > 15) {
+            return null;
+        }
+
+        return $digitos;
+    }
+
     private function temColunaLegado(): bool
     {
         return Cache::remember('schema_inscricoes_has_legado', 3600, fn() => Schema::hasColumn('inscricoes', 'legado'));
+    }
+
+    private function colunaTelefoneTabela(string $tabela): ?string
+    {
+        return Cache::remember("schema_phone_col_{$tabela}_v1", 3600, function () use ($tabela): ?string {
+            foreach (['celular', 'telefone', 'whatsapp'] as $col) {
+                if (Schema::hasColumn($tabela, $col)) {
+                    return $col;
+                }
+            }
+
+            return null;
+        });
     }
 
     private function obterIdCicloPadrao(): ?int
@@ -127,7 +184,7 @@ class ComunicadoForm extends Component
             return null;
         }
 
-        $agora = now();
+        $agora   = now();
         $vigente = $ciclos->first(fn($c) => (bool) $c->status && $c->data_inicio <= $agora && $c->data_fim >= $agora);
 
         return (int) ($vigente ?? $ciclos->first())->id;
@@ -141,6 +198,38 @@ class ComunicadoForm extends Component
                 ->orderByDesc('id')
                 ->get()
         );
+    }
+
+    #[Computed]
+    public function templatesCompativeis()
+    {
+        $todos = Cache::remember('comunicado_form_templates_ativos_v2', 120, fn() =>
+            EmailTemplate::ativos()
+                ->orderBy('nome')
+                ->get(['id', 'nome', 'assunto', 'canal', 'suri_template_id'])
+        );
+
+        return $todos->filter(function ($tpl) {
+            $canalTpl = $tpl->canal ?: 'email';
+
+            return match ($this->canal_envio) {
+                'email'    => in_array($canalTpl, ['email', 'ambos'], true),
+                'whatsapp' => in_array($canalTpl, ['whatsapp', 'ambos'], true),
+                'ambos'    => $canalTpl === 'ambos',
+                default    => false,
+            };
+        })->values();
+    }
+
+    #[Computed]
+    public function templateSelecionado()
+    {
+        if (empty($this->template_id)) {
+            return null;
+        }
+
+        return EmailTemplate::select(['id', 'nome', 'assunto', 'corpo', 'canal', 'suri_template_id'])
+            ->find($this->template_id);
     }
 
     #[Computed]
@@ -179,16 +268,6 @@ class ComunicadoForm extends Component
 
             return $campos;
         });
-    }
-
-    #[Computed]
-    public function templateSelecionado()
-    {
-        if (empty($this->template_id)) {
-            return null;
-        }
-
-        return EmailTemplate::select(['id', 'nome', 'assunto', 'corpo', 'canal'])->find($this->template_id);
     }
 
     protected function avaliarRegraEmRegistro(object $insc, array $regra): bool
@@ -261,11 +340,17 @@ class ComunicadoForm extends Component
         return array_values(array_filter($this->regras_dinamicas, fn($r) => !empty($r['campo'])));
     }
 
-    protected function filtrarRegistrosPorRegrasDinamicas($query, array $regrasValidas, string $campoRetorno = 'email'): array
+    /**
+     * Filtra registros por regras dinâmicas retornando e-mails, telefones e student_ids únicos.
+     *
+     * @return array{emails: array<int, string>, whatsapp: array<int, string>, student_ids: array<int, int>}
+     */
+    protected function filtrarInscricoesPorRegrasDinamicas($query, array $regrasValidas): array
     {
         $cols = [
             'inscricoes.id',
             'inscricoes.email',
+            'inscricoes.celular',
             'inscricoes.student_id',
             'inscricoes.possui_deficiencia',
             'inscricoes.natureza_deficiencia',
@@ -277,7 +362,9 @@ class ComunicadoForm extends Component
             'inscricoes.dados_dinamicos',
         ];
 
-        $resultado = [];
+        $emailsSet     = [];
+        $phonesSet     = [];
+        $studentIdsSet = [];
 
         foreach ($query->toBase()->select($cols)->cursor() as $row) {
             $passouTudo = null;
@@ -290,185 +377,249 @@ class ComunicadoForm extends Component
             }
 
             if ($passouTudo) {
-                if ($campoRetorno === 'student_id') {
-                    if (!empty($row->student_id)) {
-                        $resultado[(int) $row->student_id] = true;
-                    }
-                } else {
-                    $mail = mb_strtolower(trim((string) ($row->email ?? '')), 'UTF-8');
-                    if ($mail !== '') {
-                        $resultado[$mail] = true;
-                    }
+                $mail = mb_strtolower(trim((string) ($row->email ?? '')), 'UTF-8');
+                if ($mail !== '' && filter_var($mail, FILTER_VALIDATE_EMAIL)) {
+                    $emailsSet[$mail] = true;
+                }
+
+                $tel = self::normalizarTelefone($row->celular ?? null);
+                if ($tel !== null) {
+                    $phonesSet[$tel] = true;
+                }
+
+                if (!empty($row->student_id)) {
+                    $studentIdsSet[(int) $row->student_id] = true;
                 }
             }
         }
 
-        return array_keys($resultado);
+        return [
+            'emails'      => array_keys($emailsSet),
+            'whatsapp'    => array_keys($phonesSet),
+            'student_ids' => array_keys($studentIdsSet),
+        ];
     }
 
-    protected function obterQueryStudentsFiltrados()
+    /**
+     * Coleta e-mails e/ou telefones conforme o modo, segmento e canal selecionado.
+     *
+     * @return array{emails: array<int, string>, whatsapp: array<int, string>}
+     */
+    private function coletarContatosPorCanal(): array
     {
-        $queryInsc = $this->montarQueryBaseInscricoes()->whereNotNull('inscricoes.student_id');
-        $regras    = $this->regrasDinamicasValidas();
+        $precisaEmail = in_array($this->canal_envio, ['email', 'ambos'], true);
+        $precisaWpp   = in_array($this->canal_envio, ['whatsapp', 'ambos'], true);
 
-        $queryStudents = Student::query()
-            ->whereNotNull('students.email')
-            ->where('students.email', '!=', '');
-
-        if ($this->apenas_matriculados) {
-            $queryStudents->where('students.matriculado', true);
-        }
-
-        if (empty($regras)) {
-            return $queryStudents->whereIn('students.id', $queryInsc->select('inscricoes.student_id'));
-        }
-
-        $studentIds = $this->filtrarRegistrosPorRegrasDinamicas($queryInsc, $regras, 'student_id');
-        if (empty($studentIds)) {
-            return $queryStudents->whereRaw('1 = 0');
-        }
-
-        return $queryStudents->whereIn('students.id', $studentIds);
-    }
-
-    protected function obterEmailsInscricoesFiltradas(): array
-    {
-        $query = $this->montarQueryBaseInscricoes()
-            ->whereNotNull('inscricoes.email')
-            ->where('inscricoes.email', '!=', '');
-
-        $regrasValidas = $this->regrasDinamicasValidas();
-
-        if (empty($regrasValidas)) {
-            return $query
-                ->selectRaw('LOWER(TRIM(inscricoes.email)) AS email_norm')
-                ->distinct()
-                ->pluck('email_norm')
-                ->filter()
-                ->values()
-                ->all();
-        }
-
-        return $this->filtrarRegistrosPorRegrasDinamicas($query, $regrasValidas, 'email');
-    }
-
-    protected function obterEmailsStudentsFiltrados(): array
-    {
-        return $this->obterQueryStudentsFiltrados()
-            ->selectRaw('LOWER(TRIM(students.email)) AS email_norm')
-            ->distinct()
-            ->pluck('email_norm')
-            ->filter()
-            ->values()
-            ->all();
-    }
-
-    #[Computed]
-    public function totalDestinatariosEstimado(): int
-    {
         if ($this->modo_selecao === 'manual') {
-            return count(array_filter($this->destinatarios));
-        }
-
-        if ($this->filtro_publico === 'todos') {
-            return (int) User::whereNotNull('email')
-                ->where('email', '!=', '')
-                ->selectRaw('COUNT(DISTINCT LOWER(TRIM(email))) AS total')
-                ->value('total');
-        }
-
-        if ($this->filtro_publico === 'grupo' && !empty($this->filtro_role)) {
-            return (int) User::role($this->filtro_role)
-                ->whereNotNull('email')
-                ->where('email', '!=', '')
-                ->selectRaw('COUNT(DISTINCT LOWER(TRIM(email))) AS total')
-                ->value('total');
-        }
-
-        if ($this->filtro_publico === 'estudantes_ciclo') {
-            if (empty($this->filtro_ciclo)) {
-                return 0;
+            $emails = [];
+            if ($precisaEmail) {
+                $emails = array_values(array_unique(array_filter(
+                    array_map(fn($e) => mb_strtolower(trim((string) $e), 'UTF-8'), $this->destinatarios),
+                    fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL)
+                )));
             }
 
-            return (int) $this->obterQueryStudentsFiltrados()
-                ->selectRaw('COUNT(DISTINCT LOWER(TRIM(students.email))) AS total')
-                ->value('total');
+            $phones = [];
+            if ($precisaWpp) {
+                $phones = array_values(array_unique(array_filter(
+                    array_map(fn($p) => self::normalizarTelefone((string) $p), $this->destinatarios_whatsapp)
+                )));
+            }
+
+            return ['emails' => $emails, 'whatsapp' => $phones];
         }
 
-        if (in_array($this->filtro_publico, ['inscritos_ciclo', 'unidade', 'curso', 'respostas_formulario'], true)) {
-            if ($this->filtro_publico === 'inscritos_ciclo' && empty($this->filtro_ciclo)) {
-                return 0;
-            }
-            if ($this->filtro_publico === 'unidade' && empty($this->filtro_unidade)) {
-                return 0;
-            }
-            if ($this->filtro_publico === 'curso' && empty($this->filtro_curso)) {
-                return 0;
-            }
-
-            $regrasValidas = $this->regrasDinamicasValidas();
-            if (empty($regrasValidas)) {
-                return (int) $this->montarQueryBaseInscricoes()
-                    ->whereNotNull('inscricoes.email')
-                    ->where('inscricoes.email', '!=', '')
-                    ->selectRaw('COUNT(DISTINCT LOWER(TRIM(inscricoes.email))) AS total')
-                    ->value('total');
-            }
-
-            return count($this->obterEmailsInscricoesFiltradas());
+        if (empty($this->filtro_publico)) {
+            return ['emails' => [], 'whatsapp' => []];
         }
 
-        return 0;
-    }
+        // Segmentos de Usuários do Sistema (Equipe)
+        if (in_array($this->filtro_publico, ['todos', 'grupo'], true)) {
+            if ($this->filtro_publico === 'grupo' && empty($this->filtro_role)) {
+                return ['emails' => [], 'whatsapp' => []];
+            }
 
-    private function coletarDestinatariosFinais(): array
-    {
-        if ($this->modo_selecao === 'manual') {
-            return array_values(array_unique(array_filter(
-                array_map(fn($e) => mb_strtolower(trim((string) $e), 'UTF-8'), $this->destinatarios)
-            )));
-        }
-
-        $emails = match ($this->filtro_publico) {
-            'todos' => User::whereNotNull('email')
-                ->where('email', '!=', '')
-                ->selectRaw('LOWER(TRIM(email)) AS email_norm')
-                ->distinct()
-                ->pluck('email_norm')
-                ->all(),
-
-            'grupo' => !empty($this->filtro_role)
+            $userQuery = $this->filtro_publico === 'grupo'
                 ? User::role($this->filtro_role)
+                : User::query();
+
+            $emails = [];
+            if ($precisaEmail) {
+                $emails = (clone $userQuery)
                     ->whereNotNull('email')
                     ->where('email', '!=', '')
                     ->selectRaw('LOWER(TRIM(email)) AS email_norm')
                     ->distinct()
                     ->pluck('email_norm')
-                    ->all()
-                : [],
+                    ->filter(fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))
+                    ->values()
+                    ->all();
+            }
 
-            'estudantes_ciclo' => !empty($this->filtro_ciclo)
-                ? $this->obterEmailsStudentsFiltrados()
-                : [],
+            $phones = [];
+            $colTelUser = $this->colunaTelefoneTabela('users');
+            if ($precisaWpp && $colTelUser) {
+                $brutos = (clone $userQuery)
+                    ->whereNotNull($colTelUser)
+                    ->where($colTelUser, '!=', '')
+                    ->pluck($colTelUser)
+                    ->all();
 
-            'inscritos_ciclo' => !empty($this->filtro_ciclo)
-                ? $this->obterEmailsInscricoesFiltradas()
-                : [],
+                $phones = array_values(array_unique(array_filter(
+                    array_map(fn($p) => self::normalizarTelefone((string) $p), $brutos)
+                )));
+            }
 
-            'unidade' => !empty($this->filtro_unidade)
-                ? $this->obterEmailsInscricoesFiltradas()
-                : [],
+            return ['emails' => $emails, 'whatsapp' => $phones];
+        }
 
-            'curso' => !empty($this->filtro_curso)
-                ? $this->obterEmailsInscricoesFiltradas()
-                : [],
+        // Segmento: Estudantes (Students) de um Ciclo
+        if ($this->filtro_publico === 'estudantes_ciclo') {
+            if (empty($this->filtro_ciclo)) {
+                return ['emails' => [], 'whatsapp' => []];
+            }
 
-            'respostas_formulario' => $this->obterEmailsInscricoesFiltradas(),
+            $queryInsc = $this->montarQueryBaseInscricoes()->whereNotNull('inscricoes.student_id');
+            $regras    = $this->regrasDinamicasValidas();
 
-            default => [],
-        };
+            $studentIdsPermitidos = null;
+            if (!empty($regras)) {
+                $filtrado = $this->filtrarInscricoesPorRegrasDinamicas($queryInsc, $regras);
+                $studentIdsPermitidos = $filtrado['student_ids'];
+                if (empty($studentIdsPermitidos)) {
+                    return ['emails' => [], 'whatsapp' => []];
+                }
+            }
 
-        return array_values(array_unique(array_filter($emails, fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))));
+            $queryStudents = Student::query();
+            if ($this->apenas_matriculados) {
+                $queryStudents->where('students.matriculado', true);
+            }
+
+            if ($studentIdsPermitidos !== null) {
+                $queryStudents->whereIn('students.id', $studentIdsPermitidos);
+            } else {
+                $queryStudents->whereIn('students.id', (clone $queryInsc)->select('inscricoes.student_id'));
+            }
+
+            $emails = [];
+            if ($precisaEmail) {
+                $emails = (clone $queryStudents)
+                    ->whereNotNull('students.email')
+                    ->where('students.email', '!=', '')
+                    ->selectRaw('LOWER(TRIM(students.email)) AS email_norm')
+                    ->distinct()
+                    ->pluck('email_norm')
+                    ->filter(fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))
+                    ->values()
+                    ->all();
+            }
+
+            $phones = [];
+            if ($precisaWpp) {
+                $idsStudentsFinais = (clone $queryStudents)->pluck('students.id')->all();
+                if (!empty($idsStudentsFinais)) {
+                    $telefonesBrutos = [];
+
+                    $colTelStudent = $this->colunaTelefoneTabela('students');
+                    if ($colTelStudent) {
+                        $telefonesBrutos = array_merge(
+                            $telefonesBrutos,
+                            Student::whereIn('id', $idsStudentsFinais)
+                                ->whereNotNull($colTelStudent)
+                                ->where($colTelStudent, '!=', '')
+                                ->pluck($colTelStudent)
+                                ->all()
+                        );
+                    }
+
+                    $telefonesBrutos = array_merge(
+                        $telefonesBrutos,
+                        (clone $queryInsc)
+                            ->whereIn('inscricoes.student_id', $idsStudentsFinais)
+                            ->whereNotNull('inscricoes.celular')
+                            ->where('inscricoes.celular', '!=', '')
+                            ->pluck('inscricoes.celular')
+                            ->all()
+                    );
+
+                    $phones = array_values(array_unique(array_filter(
+                        array_map(fn($p) => self::normalizarTelefone((string) $p), $telefonesBrutos)
+                    )));
+                }
+            }
+
+            return ['emails' => $emails, 'whatsapp' => $phones];
+        }
+
+        // Segmentos de Inscrições (ciclo, unidade, curso, respostas do formulário)
+        if (in_array($this->filtro_publico, ['inscritos_ciclo', 'unidade', 'curso', 'respostas_formulario'], true)) {
+            if ($this->filtro_publico === 'inscritos_ciclo' && empty($this->filtro_ciclo)) {
+                return ['emails' => [], 'whatsapp' => []];
+            }
+            if ($this->filtro_publico === 'unidade' && empty($this->filtro_unidade)) {
+                return ['emails' => [], 'whatsapp' => []];
+            }
+            if ($this->filtro_publico === 'curso' && empty($this->filtro_curso)) {
+                return ['emails' => [], 'whatsapp' => []];
+            }
+
+            $query  = $this->montarQueryBaseInscricoes();
+            $regras = $this->regrasDinamicasValidas();
+
+            if (!empty($regras)) {
+                $filtrado = $this->filtrarInscricoesPorRegrasDinamicas($query, $regras);
+
+                return [
+                    'emails'   => $precisaEmail ? $filtrado['emails'] : [],
+                    'whatsapp' => $precisaWpp ? $filtrado['whatsapp'] : [],
+                ];
+            }
+
+            $emails = [];
+            if ($precisaEmail) {
+                $emails = (clone $query)
+                    ->whereNotNull('inscricoes.email')
+                    ->where('inscricoes.email', '!=', '')
+                    ->selectRaw('LOWER(TRIM(inscricoes.email)) AS email_norm')
+                    ->distinct()
+                    ->pluck('email_norm')
+                    ->filter(fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))
+                    ->values()
+                    ->all();
+            }
+
+            $phones = [];
+            if ($precisaWpp) {
+                $brutos = (clone $query)
+                    ->whereNotNull('inscricoes.celular')
+                    ->where('inscricoes.celular', '!=', '')
+                    ->pluck('inscricoes.celular')
+                    ->all();
+
+                $phones = array_values(array_unique(array_filter(
+                    array_map(fn($p) => self::normalizarTelefone((string) $p), $brutos)
+                )));
+            }
+
+            return ['emails' => $emails, 'whatsapp' => $phones];
+        }
+
+        return ['emails' => [], 'whatsapp' => []];
+    }
+
+    #[Computed]
+    public function alcanceEstimado(): array
+    {
+        $contatos = $this->coletarContatosPorCanal();
+        $qtdEmail = count($contatos['emails']);
+        $qtdWpp   = count($contatos['whatsapp']);
+
+        return [
+            'emails'   => $qtdEmail,
+            'whatsapp' => $qtdWpp,
+            'total'    => $qtdEmail + $qtdWpp,
+        ];
     }
 
     public function salvar()
@@ -477,57 +628,99 @@ class ComunicadoForm extends Component
             return null;
         }
 
-        $this->cc            = array_values(array_filter(array_map('trim', $this->cc)));
-        $this->bcc           = array_values(array_filter(array_map('trim', $this->bcc)));
-        $destinatariosFinais = $this->coletarDestinatariosFinais();
-
-        if ($this->modo_selecao === 'dinamico') {
-            $this->destinatarios = $destinatariosFinais;
-        } else {
-            $this->destinatarios = array_values(array_filter(array_map('trim', $this->destinatarios)));
-            $destinatariosFinais = $this->destinatarios;
-        }
-
-        $regras = [
+        $this->validate([
+            'canal_envio'     => 'required|in:email,whatsapp,ambos',
             'template_id'     => 'required|exists:email_templates,id',
-            'destinatarios'   => 'required|array|min:1',
-            'destinatarios.*' => 'email',
             'anexos_upload.*' => 'max:10240',
-        ];
-
-        if ($this->tipo_envio === 'agendado') {
-            $regras['data_agendamento'] = 'required|date|after_or_equal:now';
-        }
-
-        $this->validate($regras, [
-            'template_id.required'            => 'Selecione um template para o comunicado.',
-            'destinatarios.required'          => 'Nenhum destinatário válido foi encontrado ou informado.',
-            'destinatarios.min'               => 'Informe pelo menos 1 destinatário para realizar o disparo.',
+            'data_agendamento' => $this->tipo_envio === 'agendado' ? 'required|date|after_or_equal:now' : 'nullable',
+        ], [
+            'template_id.required'            => 'Selecione um template compatível para o comunicado.',
             'data_agendamento.required'       => 'Informe a data e hora para o envio programado.',
             'data_agendamento.after_or_equal' => 'A data de agendamento não pode estar no passado.',
         ]);
 
+        $template   = EmailTemplate::findOrFail($this->template_id);
+        $canalTpl   = $template->canal ?: 'email';
+        $compativel = match ($this->canal_envio) {
+            'email'    => in_array($canalTpl, ['email', 'ambos'], true),
+            'whatsapp' => in_array($canalTpl, ['whatsapp', 'ambos'], true),
+            'ambos'    => $canalTpl === 'ambos',
+            default    => false,
+        };
+
+        if (!$compativel) {
+            $this->addError('template_id', 'O template escolhido não é compatível com o canal de disparo selecionado.');
+            return null;
+        }
+
+        $enviarEmail = in_array($this->canal_envio, ['email', 'ambos'], true);
+        $enviarWpp   = in_array($this->canal_envio, ['whatsapp', 'ambos'], true);
+
+        if ($enviarWpp && empty($template->suri_template_id)) {
+            $this->addError('template_id', 'Este template não possui ID sincronizado na Suri para disparo via WhatsApp.');
+            return null;
+        }
+
+        $this->cc  = $enviarEmail ? array_values(array_filter(array_map('trim', $this->cc), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))) : [];
+        $this->bcc = $enviarEmail ? array_values(array_filter(array_map('trim', $this->bcc), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))) : [];
+
+        $contatos     = $this->coletarContatosPorCanal();
+        $emailsFinais = $contatos['emails'];
+        $phonesFinais = $contatos['whatsapp'];
+
+        if ($this->canal_envio === 'email' && empty($emailsFinais)) {
+            $this->addError('destinatarios', 'Informe ou filtre pelo menos 1 e-mail válido para o disparo.');
+            return null;
+        }
+
+        if ($this->canal_envio === 'whatsapp' && empty($phonesFinais)) {
+            $this->addError('destinatarios_whatsapp', 'Informe ou filtre pelo menos 1 número de WhatsApp válido (com DDD).');
+            return null;
+        }
+
+        if ($this->canal_envio === 'ambos' && empty($emailsFinais) && empty($phonesFinais)) {
+            $this->addError('destinatarios', 'Nenhum e-mail ou número de WhatsApp válido foi encontrado para o disparo.');
+            return null;
+        }
+
         $caminhosAnexos = [];
-        if (!empty($this->anexos_upload)) {
+        if ($enviarEmail && !empty($this->anexos_upload)) {
             foreach ($this->anexos_upload as $anexo) {
                 $caminhosAnexos[] = $anexo->store('comunicados/anexos', 'public');
             }
         }
 
         $dataEnvio   = $this->tipo_envio === 'agendado' ? Carbon::parse($this->data_agendamento) : now();
-        $template    = EmailTemplate::findOrFail($this->template_id);
         $temLegado   = $this->temColunaLegado();
-        $colsLogMeta = Cache::remember('schema_com_logs_meta_comunicado_v1', 3600, fn() => [
+        $operador    = auth()->user()?->name ?? 'Sistema';
+        $colsLogMeta = Cache::remember('schema_com_logs_meta_comunicado_v2', 3600, fn() => [
             'inscricao_id'   => Schema::hasColumn('comunicacao_logs', 'inscricao_id'),
+            'template_id'    => Schema::hasColumn('comunicacao_logs', 'template_id'),
             'template_nome'  => Schema::hasColumn('comunicacao_logs', 'template_nome'),
             'tracking_token' => Schema::hasColumn('comunicacao_logs', 'tracking_token'),
+            'canal'          => Schema::hasColumn('comunicacao_logs', 'canal'),
+            'usuario_nome'   => Schema::hasColumn('comunicacao_logs', 'usuario_nome'),
+            'gatilho'        => Schema::hasColumn('comunicacao_logs', 'gatilho'),
         ]);
 
-        $comunicado = DB::transaction(function () use ($destinatariosFinais, $caminhosAnexos, $dataEnvio, $template, $temLegado, $colsLogMeta) {
+        $destinatariosResumo = array_values(array_unique(array_merge($emailsFinais, $phonesFinais)));
+
+        $comunicado = DB::transaction(function () use (
+            $destinatariosResumo,
+            $emailsFinais,
+            $phonesFinais,
+            $caminhosAnexos,
+            $dataEnvio,
+            $template,
+            $temLegado,
+            $operador,
+            $colsLogMeta,
+            $enviarWpp
+        ) {
             $comunicado = Comunicado::create([
-                'template_id'      => $this->template_id,
+                'template_id'      => $template->id,
                 'inscricao_id'     => null,
-                'destinatarios'    => $destinatariosFinais,
+                'destinatarios'    => $destinatariosResumo,
                 'cc'               => $this->cc,
                 'bcc'              => $this->bcc,
                 'anexos'           => $caminhosAnexos,
@@ -538,20 +731,17 @@ class ComunicadoForm extends Component
             $agora      = now();
             $anexosJson = json_encode($caminhosAnexos, JSON_UNESCAPED_UNICODE);
 
-            // Carregamento e inserção em lote (elimina N+1 de User/Inscricao/Student e INSERT individual)
-            foreach (array_chunk($destinatariosFinais, 300) as $chunkEmails) {
-                $emailsLower = array_values(array_unique(array_map(
-                    fn($e) => mb_strtolower(trim($e), 'UTF-8'),
-                    $chunkEmails
-                )));
+            // =================================================================
+            // 1. LOGS DE E-MAIL EM LOTE
+            // =================================================================
+            foreach (array_chunk($emailsFinais, 300) as $chunkEmails) {
+                $placeholders = implode(',', array_fill(0, count($chunkEmails), '?'));
 
-                $placeholders = implode(',', array_fill(0, count($emailsLower), '?'));
-
-                $usersMap = User::whereRaw("LOWER(email) IN ({$placeholders})", $emailsLower)
+                $usersMap = User::whereRaw("LOWER(email) IN ({$placeholders})", $chunkEmails)
                     ->get()
                     ->keyBy(fn($u) => mb_strtolower(trim((string) $u->email), 'UTF-8'));
 
-                $studentsMap = Student::whereRaw("LOWER(email) IN ({$placeholders})", $emailsLower)
+                $studentsMap = Student::whereRaw("LOWER(email) IN ({$placeholders})", $chunkEmails)
                     ->get()
                     ->keyBy(fn($s) => mb_strtolower(trim((string) $s->email), 'UTF-8'));
 
@@ -561,7 +751,7 @@ class ComunicadoForm extends Component
                     'turno:id,nome',
                     'ciclo:id,nome',
                     'statusInscricao:id,nome',
-                ])->whereRaw("LOWER(email) IN ({$placeholders})", $emailsLower);
+                ])->whereRaw("LOWER(email) IN ({$placeholders})", $chunkEmails);
 
                 if ($temLegado) {
                     $inscQuery->where(function ($q) {
@@ -583,18 +773,25 @@ class ComunicadoForm extends Component
 
                 $loteLogs = [];
                 foreach ($chunkEmails as $email) {
-                    $emailLower = mb_strtolower(trim($email), 'UTF-8');
-                    $user       = $usersMap->get($emailLower);
-                    $student    = $studentsMap->get($emailLower);
-                    $inscricao  = $inscricoesMap[$emailLower] ?? null;
-                    $extras     = array_filter(['user' => $user, 'student' => $student]);
+                    $user      = $usersMap->get($email);
+                    $student   = $studentsMap->get($email);
+                    $inscricao = $inscricoesMap[$email] ?? null;
+
+                    $extras = array_filter([
+                        'user'               => $user,
+                        'student'            => $student,
+                        'disparado_por_nome' => $operador,
+                        'link_retomada_url'  => $inscricao
+                            ? route('inscricao.retomar', ['token' => Crypt::encrypt($inscricao->id)])
+                            : null,
+                    ]);
 
                     $linha = [
                         'comunicado_id'    => $comunicado->id,
                         'origem'           => 'comunicado',
                         'destinatario'     => $email,
-                        'assunto'          => EmailParserService::parseTexto($template->assunto, $inscricao, $extras),
-                        'corpo'            => EmailParserService::parseTexto($template->corpo, $inscricao, $extras),
+                        'assunto'          => EmailParserService::parseTexto($template->assunto ?: $template->nome, $inscricao, $extras, $template),
+                        'corpo'            => EmailParserService::parseTexto($template->corpo, $inscricao, $extras, $template),
                         'anexos'           => $anexosJson,
                         'data_agendamento' => $dataEnvio,
                         'status'           => 'pendente',
@@ -602,21 +799,101 @@ class ComunicadoForm extends Component
                         'updated_at'       => $agora,
                     ];
 
-                    if ($colsLogMeta['inscricao_id']) {
-                        $linha['inscricao_id'] = $inscricao?->id;
-                    }
-                    if ($colsLogMeta['template_nome']) {
-                        $linha['template_nome'] = $template->nome;
-                    }
-                    if ($colsLogMeta['tracking_token']) {
-                        $linha['tracking_token'] = (string) Str::uuid();
-                    }
+                    if ($colsLogMeta['inscricao_id'])   $linha['inscricao_id']   = $inscricao?->id;
+                    if ($colsLogMeta['template_id'])    $linha['template_id']    = $template->id;
+                    if ($colsLogMeta['template_nome'])  $linha['template_nome']  = $template->nome . ($enviarWpp ? ' (E-mail)' : '');
+                    if ($colsLogMeta['tracking_token']) $linha['tracking_token'] = (string) Str::uuid();
+                    if ($colsLogMeta['canal'])          $linha['canal']          = 'email';
+                    if ($colsLogMeta['usuario_nome'])   $linha['usuario_nome']   = $operador;
+                    if ($colsLogMeta['gatilho'])        $linha['gatilho']        = 'comunicado.manual';
 
                     $loteLogs[] = $linha;
                 }
 
                 if (!empty($loteLogs)) {
                     ComunicacaoLog::insert($loteLogs);
+                }
+            }
+
+            // =================================================================
+            // 2. LOGS DE WHATSAPP (SURI) EM LOTE
+            // =================================================================
+            foreach (array_chunk($phonesFinais, 300) as $chunkPhones) {
+                $variantesBusca = [];
+                foreach ($chunkPhones as $phoneNorm) {
+                    $variantesBusca[] = $phoneNorm;
+                    if (str_starts_with($phoneNorm, '55') && in_array(strlen($phoneNorm), [12, 13], true)) {
+                        $variantesBusca[] = substr($phoneNorm, 2);
+                    }
+                }
+                $variantesBusca = array_values(array_unique($variantesBusca));
+                $placeholders   = implode(',', array_fill(0, count($variantesBusca), '?'));
+
+                $inscQuery = Inscricao::with([
+                    'curso:id,nome',
+                    'unidade:id,nome',
+                    'turno:id,nome',
+                    'ciclo:id,nome',
+                    'statusInscricao:id,nome',
+                ])->whereRaw("REGEXP_REPLACE(COALESCE(celular, ''), '[^0-9]', '', 'g') IN ({$placeholders})", $variantesBusca);
+
+                if ($temLegado) {
+                    $inscQuery->where(function ($q) {
+                        $q->where('legado', false)->orWhereNull('legado');
+                    });
+                }
+
+                if (!empty($this->filtro_ciclo)) {
+                    $inscQuery->where('ciclo_id', (int) $this->filtro_ciclo);
+                }
+
+                $inscPorFone = [];
+                foreach ($inscQuery->orderByDesc('id')->get() as $insc) {
+                    $foneNorm = self::normalizarTelefone($insc->celular);
+                    if ($foneNorm && !isset($inscPorFone[$foneNorm])) {
+                        $inscPorFone[$foneNorm] = $insc;
+                    }
+                }
+
+                $loteWpp = [];
+                foreach ($chunkPhones as $phoneNorm) {
+                    $inscricao = $inscPorFone[$phoneNorm] ?? null;
+
+                    $extras = array_filter([
+                        'celular'            => $phoneNorm,
+                        'telefone'           => $phoneNorm,
+                        'disparado_por_nome' => $operador,
+                        'link_retomada_url'  => $inscricao
+                            ? route('inscricao.retomar', ['token' => Crypt::encrypt($inscricao->id)])
+                            : null,
+                    ]);
+
+                    $linha = [
+                        'comunicado_id'    => $comunicado->id,
+                        'origem'           => 'comunicado',
+                        'destinatario'     => $phoneNorm,
+                        'assunto'          => 'WhatsApp: ' . $template->nome,
+                        'corpo'            => EmailParserService::parseTexto($template->corpo, $inscricao, $extras, $template),
+                        'anexos'           => '[]',
+                        'data_agendamento' => $dataEnvio,
+                        'status'           => 'pendente',
+                        'created_at'       => $agora,
+                        'updated_at'       => $agora,
+                    ];
+
+                    if ($colsLogMeta['inscricao_id'])   $linha['inscricao_id']   = $inscricao?->id;
+                    if ($colsLogMeta['template_id'])    $linha['template_id']    = $template->id;
+                    if ($colsLogMeta['template_nome'])  $linha['template_nome']  = $template->nome . ' (WhatsApp)';
+                    if ($colsLogMeta['tracking_token']) $linha['tracking_token'] = null;
+                    if ($colsLogMeta['canal'])          $linha['canal']          = 'whatsapp';
+                    if ($colsLogMeta['usuario_nome'])   $linha['usuario_nome']   = $operador;
+                    if ($colsLogMeta['gatilho'])        $linha['gatilho']        = 'comunicado.manual';
+
+                    $loteWpp[] = $linha;
+                }
+
+                if (!empty($loteWpp)) {
+                    ComunicacaoLog::insert($loteWpp);
                 }
             }
 
@@ -627,9 +904,14 @@ class ComunicadoForm extends Component
             ProcessarComunicadoJob::dispatch($comunicado);
         }
 
+        $resumoPartes = [];
+        if (count($emailsFinais) > 0) $resumoPartes[] = count($emailsFinais) . ' e-mail(s)';
+        if (count($phonesFinais) > 0) $resumoPartes[] = count($phonesFinais) . ' WhatsApp(s)';
+        $resumoStr = implode(' e ', $resumoPartes);
+
         $this->dispatch('sucesso', msg: $this->tipo_envio === 'agendado'
-            ? 'Comunicado agendado com sucesso!'
-            : 'Disparo colocado na fila de envio!');
+            ? "Comunicado agendado com sucesso ({$resumoStr})!"
+            : "Disparo colocado na fila de envio ({$resumoStr})!");
 
         return redirect()->route('comunicados.index');
     }
@@ -646,19 +928,14 @@ class ComunicadoForm extends Component
             ])
             : ['roles' => collect(), 'unidades' => collect(), 'cursos' => collect()];
 
-        $templates = Cache::remember('comunicado_form_templates_ativos_v1', 120, fn() =>
-            EmailTemplate::ativos()
-                ->orderBy('nome')
-                ->get(['id', 'nome', 'assunto', 'canal'])
-        );
-
         return view('livewire.comunicacao.comunicado.comunicado-form', [
-            'templates'           => $templates,
+            'templates'           => $this->templatesCompativeis,
             'ciclosDisponiveis'   => $this->ciclosDisponiveis,
             'rolesDisponiveis'    => $catalogos['roles'],
             'unidadesDisponiveis' => $catalogos['unidades'],
             'cursosDisponiveis'   => $catalogos['cursos'],
             'segmentosComCiclo'   => self::SEGMENTOS_COM_CICLO,
+            'usersTemTelefone'    => $this->colunaTelefoneTabela('users') !== null,
         ])->layout('components.layouts.app', ['title' => 'Novo Disparo de Comunicado']);
     }
 }
