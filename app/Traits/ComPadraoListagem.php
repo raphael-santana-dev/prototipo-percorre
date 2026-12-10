@@ -4,32 +4,34 @@ namespace App\Traits;
 
 trait ComPadraoListagem
 {
-    public $porPagina = 10; 
-    public $ordenacaoCampo = null; 
-    public $ordenacaoDirecao = 'asc'; 
+    public int $porPagina = 10;
+    public ?string $ordenacaoCampo = null;
+    public string $ordenacaoDirecao = 'asc';
 
-    public bool $permiteGrid = false; 
-    public string $modoExibicao = 'lista';
-
-    public function ordenarPor($campo)
+    public function ordenarPor(string $campo): void
     {
         if ($this->ordenacaoCampo === $campo) {
             $this->ordenacaoDirecao = $this->ordenacaoDirecao === 'asc' ? 'desc' : 'asc';
         } else {
-            $this->ordenacaoCampo = $campo;
+            $this->ordenacaoCampo   = $campo;
             $this->ordenacaoDirecao = 'asc';
         }
-    }
 
-    public function updatingPorPagina()
-    {
-        $this->resetPage();
-    }
-
-    public function alternarModoExibicao($modo)
-    {
-        if (in_array($modo, ['lista', 'grid'])) {
-            $this->modoExibicao = $modo;
+        if (method_exists($this, 'resetPage')) {
+            $this->resetPage();
         }
+    }
+
+    public function updatingPorPagina(): void
+    {
+        if (method_exists($this, 'resetPage')) {
+            $this->resetPage();
+        }
+    }
+
+    public function updatedPorPagina($valor): void
+    {
+        $limite = (int) $valor;
+        $this->porPagina = max(5, min(100, $limite));
     }
 }
