@@ -10,6 +10,7 @@ use Livewire\Attributes\Computed;
 use App\Models\Ciclo;
 use App\Models\Curso;
 use App\Models\Etapa;
+use App\Models\FormularioFase;
 use App\Models\Inscricao;
 use App\Models\OfertaVaga;
 use App\Models\StatusInscricao;
@@ -18,6 +19,7 @@ use App\Modules\Unidade\Domain\Models\Unidade;
 use App\Modules\Turno\Domain\Models\Turno;
 use App\Modules\Student\Domain\Models\Student;
 use App\Traits\ComFiltroAvancado;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
@@ -93,6 +95,111 @@ class Dashboard extends Component
             : (is_array($ciclo->datas_metricas) ? $ciclo->datas_metricas : []);
 
         return is_array($raw) ? $raw : [];
+    }
+
+    /**
+     * Identifica a última fase liberada do ciclo selecionado e monta o critério SQL
+     * de conclusão compatível com concluirFaseAtualEAguardar() e avancarEtapa().
+     */
+    private function obterInfoUltimaFaseLiberada(): array
+    {
+        $padrao = [
+            'possui_fases'    => false,
+            'numero'          => 1,
+            'nome'            => 'Fluxo Contínuo',
+            'label_card'      => 'Concluídos Fase 1',
+            'subtitulo_fase'  => null,
+            'max_pagina'      => null,
+            'eh_ultima_etapa' => true,
+            'sql_concluido'   => 'inscricoes.etapa_atual = 99',
+        ];
+
+        if (empty($this->filtroCiclo)) {
+            return $padrao;
+        }
+
+        $fases = FormularioFase::where('ciclo_id', $this->filtroCiclo)
+            ->orderBy('data_liberacao', 'asc')
+            ->orderBy('id', 'asc')
+            ->get(['id', 'nome', 'paginas', 'data_liberacao', 'data_encerramento']);
+
+        if ($fases->isEmpty()) {
+            return $padrao;
+        }
+
+        $maxEtapaDinamica = (int) (CampoFormulario::where('ciclo_id', $this->filtroCiclo)
+            ->where('tipo', '!=', 'config')
+            ->max('etapa') ?? 1);
+        $maxEtapaTab = (int) (Etapa::where('ciclo_id', $this->filtroCiclo)->max('numero') ?? 1);
+
+        $cfgRaw = CampoFormulario::where('ciclo_id', $this->filtroCiclo)
+            ->where('name', '_form_config')
+            ->value('configuracoes');
+        $cfgArr = is_string($cfgRaw)
+            ? (json_decode($cfgRaw, true) ?: [])
+            : (is_array($cfgRaw) ? $cfgRaw : []);
+
+        $etapaFixos  = max(1, (int) ($cfgArr['fixed_fields_etapa'] ?? 1));
+        $totalEtapas = max(1, $maxEtapaDinamica, $maxEtapaTab, $etapaFixos);
+
+        $agora             = now();
+        $ultimaAtiva       = null;
+        $numUltimaAtiva    = null;
+        $ultimaLiberada    = null;
+        $numUltimaLiberada = null;
+
+        foreach ($fases->values() as $idx => $fase) {
+            $num    = $idx + 1;
+            $inicio = $fase->data_liberacao ? Carbon::parse($fase->data_liberacao) : null;
+            $fim    = $fase->data_encerramento ? Carbon::parse($fase->data_encerramento) : null;
+
+            $jaLiberada = !$inicio || $agora->gte($inicio);
+            if (!$jaLiberada) {
+                continue;
+            }
+
+            $ultimaLiberada    = $fase;
+            $numUltimaLiberada = $num;
+
+            if (!$fim || $agora->lte($fim)) {
+                $ultimaAtiva    = $fase;
+                $numUltimaAtiva = $num;
+            }
+        }
+
+        // Prioriza a última fase ativa; se todas as liberadas já encerraram, usa a última liberada;
+        // se nenhuma foi liberada ainda (ciclo futuro), utiliza a Fase 1.
+        $faseAlvo   = $ultimaAtiva ?? $ultimaLiberada ?? $fases->first();
+        $numeroFase = $numUltimaAtiva ?? $numUltimaLiberada ?? 1;
+
+        $paginasRaw = is_string($faseAlvo->paginas)
+            ? (json_decode($faseAlvo->paginas, true) ?: [])
+            : (is_array($faseAlvo->paginas) ? $faseAlvo->paginas : []);
+
+        $paginasInt    = array_values(array_filter(array_map('intval', $paginasRaw), fn($p) => $p >= 1));
+        $maxPagina     = !empty($paginasInt) ? max($paginasInt) : $totalEtapas;
+        $ehUltimaEtapa = $maxPagina >= $totalEtapas;
+
+        $sqlConcluido = $ehUltimaEtapa
+            ? 'inscricoes.etapa_atual = 99'
+            : "(inscricoes.etapa_atual = 99 OR (inscricoes.etapa_atual > {$maxPagina} AND inscricoes.etapa_atual < 99))";
+
+        $nomeFaseLimpo = trim((string) ($faseAlvo->nome ?? ''));
+        $nomePadrao    = "Fase {$numeroFase}";
+        $subtituloFase = ($nomeFaseLimpo !== '' && mb_strtolower($nomeFaseLimpo, 'UTF-8') !== mb_strtolower($nomePadrao, 'UTF-8'))
+            ? $nomeFaseLimpo
+            : null;
+
+        return [
+            'possui_fases'    => true,
+            'numero'          => $numeroFase,
+            'nome'            => $nomeFaseLimpo ?: $nomePadrao,
+            'label_card'      => "Concluídos Fase {$numeroFase}",
+            'subtitulo_fase'  => $subtituloFase,
+            'max_pagina'      => $maxPagina,
+            'eh_ultima_etapa' => $ehUltimaEtapa,
+            'sql_concluido'   => $sqlConcluido,
+        ];
     }
 
     private function obterCatalogosGlobais(): array
@@ -391,7 +498,7 @@ class Dashboard extends Component
             ? 'u_' . $user->id
             : 'global';
 
-        return 'dashboard_gerencial_v2_' . $this->filtroCiclo . '_' . $escopoUser . '_' . $this->calcularHashFiltros();
+        return 'dashboard_gerencial_v3_' . $this->filtroCiclo . '_' . $escopoUser . '_' . $this->calcularHashFiltros();
     }
 
     protected function montarQueryInscricoesFiltradas(bool $ignorarIntervaloMetrica = false)
@@ -453,23 +560,36 @@ class Dashboard extends Component
 
         return Cache::remember($this->obterChaveCache(), 600, function () {
             $catalogos = $this->obterCatalogosGlobais();
+            $infoFase  = $this->obterInfoUltimaFaseLiberada();
             $queryBase = $this->montarQueryInscricoesFiltradas();
+
+            $tabelaStudents       = (new Student())->getTable();
+            $studentUsaSoftDelete = in_array(SoftDeletes::class, class_uses_recursive(Student::class), true);
+            $filtroSoftDeleteSt   = $studentUsaSoftDelete ? 'AND s.deleted_at IS NULL' : '';
+            $limite7Dias          = now()->subDays(7)->format('Y-m-d H:i:s');
+            $condicaoConcluidoSql = $infoFase['sql_concluido'];
 
             // 1. KPIs + PcD + Faixas Etárias em 1 única query agregada no PostgreSQL
             $resumoRow = (clone $queryBase)->selectRaw("
                 COUNT(*) AS total_inscricoes,
-                SUM(CASE WHEN inscricoes.etapa_atual = 99 THEN 1 ELSE 0 END) AS total_finalizados,
+                SUM(CASE WHEN {$condicaoConcluidoSql} THEN 1 ELSE 0 END) AS total_concluidos_fase,
+                SUM(CASE WHEN inscricoes.unidade_id IS NULL OR inscricoes.curso_id IS NULL OR inscricoes.turno_id IS NULL THEN 1 ELSE 0 END) AS total_sem_oferta,
+                SUM(CASE WHEN EXISTS (SELECT 1 FROM {$tabelaStudents} s WHERE s.id = inscricoes.student_id AND s.matriculado = true {$filtroSoftDeleteSt}) THEN 1 ELSE 0 END) AS total_matriculados,
+                SUM(CASE WHEN COALESCE(inscricoes.data_inscricao, inscricoes.created_at) >= ? THEN 1 ELSE 0 END) AS total_ultimos_7_dias,
                 SUM(CASE WHEN LOWER(TRIM(COALESCE(inscricoes.possui_deficiencia::text, ''))) IN ('sim', 's', '1', 'true') THEN 1 ELSE 0 END) AS total_pcd_sim,
                 SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) < 18 THEN 1 ELSE 0 END) AS idade_menor_18,
                 SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) BETWEEN 18 AND 24 THEN 1 ELSE 0 END) AS idade_18_24,
                 SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) BETWEEN 25 AND 34 THEN 1 ELSE 0 END) AS idade_25_34,
                 SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) BETWEEN 35 AND 45 THEN 1 ELSE 0 END) AS idade_35_45,
                 SUM(CASE WHEN inscricoes.data_nascimento IS NOT NULL AND EXTRACT(YEAR FROM AGE(CURRENT_DATE, inscricoes.data_nascimento::date)) > 45 THEN 1 ELSE 0 END) AS idade_acima_45
-            ")->first();
+            ", [$limite7Dias])->first();
 
-            $totalInscricoes  = (int) ($resumoRow->total_inscricoes ?? 0);
-            $totalFinalizados = (int) ($resumoRow->total_finalizados ?? 0);
-            $totalPcdSim      = (int) ($resumoRow->total_pcd_sim ?? 0);
+            $totalInscricoes     = (int) ($resumoRow->total_inscricoes ?? 0);
+            $totalConcluidosFase = (int) ($resumoRow->total_concluidos_fase ?? 0);
+            $totalSemOferta      = (int) ($resumoRow->total_sem_oferta ?? 0);
+            $totalMatriculados   = (int) ($resumoRow->total_matriculados ?? 0);
+            $totalUltimos7Dias   = (int) ($resumoRow->total_ultimos_7_dias ?? 0);
+            $totalPcdSim         = (int) ($resumoRow->total_pcd_sim ?? 0);
 
             $pcdContagem = [
                 'Sim' => $totalPcdSim,
@@ -677,9 +797,13 @@ class Dashboard extends Component
                 }
             }
 
-            $taxaConclusao = $totalInscricoes > 0 ? round(($totalFinalizados / $totalInscricoes) * 100, 1) : 0;
-            $taxaOcupacao  = $totalVagas > 0 ? round(($vagasPreenchidas / $totalVagas) * 100, 1) : 0;
-            $alturaCursos  = max(320, min(520, count($cursoContagem) * 34 + 70));
+            $taxaConclusao       = $totalInscricoes > 0 ? round(($totalConcluidosFase / $totalInscricoes) * 100, 1) : 0;
+            $taxaOcupacao        = $totalVagas > 0 ? round(($vagasPreenchidas / $totalVagas) * 100, 1) : 0;
+            $percentualSemOferta = $totalInscricoes > 0 ? round(($totalSemOferta / $totalInscricoes) * 100, 1) : 0;
+            $taxaMatricula       = $totalInscricoes > 0 ? round(($totalMatriculados / $totalInscricoes) * 100, 1) : 0;
+            $percentualPcd       = $totalInscricoes > 0 ? round(($totalPcdSim / $totalInscricoes) * 100, 1) : 0;
+            $mediaDiaria7Dias    = round($totalUltimos7Dias / 7, 1);
+            $alturaCursos        = max(320, min(520, count($cursoContagem) * 34 + 70));
 
             $graficos = [
                 'grafico-inscricoes-dia' => [
@@ -744,14 +868,27 @@ class Dashboard extends Component
 
             return [
                 'kpis' => [
-                    'total_inscricoes'    => $totalInscricoes,
-                    'total_finalizados'   => $totalFinalizados,
-                    'total_pendentes'     => max(0, $totalInscricoes - $totalFinalizados),
-                    'taxa_conclusao'      => $taxaConclusao,
-                    'total_vagas'         => $totalVagas,
-                    'vagas_preenchidas'   => $vagasPreenchidas,
-                    'taxa_ocupacao'       => $taxaOcupacao,
-                    'candidatos_por_vaga' => $totalVagas > 0 ? round($totalInscricoes / $totalVagas, 1) : 0,
+                    'total_inscricoes'      => $totalInscricoes,
+                    'total_concluidos_fase' => $totalConcluidosFase,
+                    'total_finalizados'     => $totalConcluidosFase,
+                    'fase_atual_numero'     => $infoFase['numero'],
+                    'fase_atual_nome'       => $infoFase['nome'],
+                    'fase_atual_label'      => $infoFase['label_card'],
+                    'fase_atual_subtitulo'  => $infoFase['subtitulo_fase'],
+                    'total_pendentes'       => max(0, $totalInscricoes - $totalConcluidosFase),
+                    'taxa_conclusao'        => $taxaConclusao,
+                    'total_vagas'           => $totalVagas,
+                    'vagas_preenchidas'     => $vagasPreenchidas,
+                    'taxa_ocupacao'         => $taxaOcupacao,
+                    'candidatos_por_vaga'   => $totalVagas > 0 ? round($totalInscricoes / $totalVagas, 1) : 0,
+                    'total_sem_oferta'      => $totalSemOferta,
+                    'percentual_sem_oferta' => $percentualSemOferta,
+                    'total_matriculados'    => $totalMatriculados,
+                    'taxa_matricula'        => $taxaMatricula,
+                    'total_pcd'             => $totalPcdSim,
+                    'percentual_pcd'        => $percentualPcd,
+                    'total_ultimos_7_dias'  => $totalUltimos7Dias,
+                    'media_diaria_7_dias'   => $mediaDiaria7Dias,
                 ],
                 'metricasPorIntervalo' => $metricasPorIntervalo,
                 'graficos'             => $graficos,
@@ -764,14 +901,27 @@ class Dashboard extends Component
     {
         return [
             'kpis' => [
-                'total_inscricoes'    => 0,
-                'total_finalizados'   => 0,
-                'total_pendentes'     => 0,
-                'taxa_conclusao'      => 0,
-                'total_vagas'         => 0,
-                'vagas_preenchidas'   => 0,
-                'taxa_ocupacao'       => 0,
-                'candidatos_por_vaga' => 0,
+                'total_inscricoes'      => 0,
+                'total_concluidos_fase' => 0,
+                'total_finalizados'     => 0,
+                'fase_atual_numero'     => 1,
+                'fase_atual_nome'       => 'Fase 1',
+                'fase_atual_label'      => 'Concluídos Fase 1',
+                'fase_atual_subtitulo'  => null,
+                'total_pendentes'       => 0,
+                'taxa_conclusao'        => 0,
+                'total_vagas'           => 0,
+                'vagas_preenchidas'     => 0,
+                'taxa_ocupacao'         => 0,
+                'candidatos_por_vaga'   => 0,
+                'total_sem_oferta'      => 0,
+                'percentual_sem_oferta' => 0,
+                'total_matriculados'    => 0,
+                'taxa_matricula'        => 0,
+                'total_pcd'             => 0,
+                'percentual_pcd'        => 0,
+                'total_ultimos_7_dias'  => 0,
+                'media_diaria_7_dias'   => 0,
             ],
             'metricasPorIntervalo' => [],
             'graficos'             => [],
@@ -1113,11 +1263,17 @@ class Dashboard extends Component
         $sheetInd->getStyle("A{$row}:B{$row}")->getFont()->setBold(true);
         $row++;
 
+        $labelConcluidosFase = $payload['kpis']['fase_atual_label'] ?? 'Concluídos Fase 1';
+
         $kpisLinhas = [
-            'Total de Inscritos (Filtrados)' => $payload['kpis']['total_inscricoes'] ?? 0,
-            'Formulários Concluídos'         => $payload['kpis']['total_finalizados'] ?? 0,
-            'Vagas Ofertadas'                => $payload['kpis']['total_vagas'] ?? 0,
-            'Candidatos por Vaga'            => $payload['kpis']['candidatos_por_vaga'] ?? 0,
+            'Total de Inscritos (Filtrados)'  => $payload['kpis']['total_inscricoes'] ?? 0,
+            $labelConcluidosFase              => $payload['kpis']['total_concluidos_fase'] ?? 0,
+            'Vagas Ofertadas'                 => $payload['kpis']['total_vagas'] ?? 0,
+            'Candidatos por Vaga'             => $payload['kpis']['candidatos_por_vaga'] ?? 0,
+            'Sem Unidade / Curso / Turno'     => $payload['kpis']['total_sem_oferta'] ?? 0,
+            'Matriculados'                    => $payload['kpis']['total_matriculados'] ?? 0,
+            'Candidatos PcD'                  => $payload['kpis']['total_pcd'] ?? 0,
+            'Inscrições (Últimos 7 dias)'     => $payload['kpis']['total_ultimos_7_dias'] ?? 0,
         ];
         foreach ($kpisLinhas as $kLabel => $kValor) {
             $sheetInd->setCellValue("A{$row}", $kLabel);

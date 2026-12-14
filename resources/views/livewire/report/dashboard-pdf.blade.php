@@ -11,12 +11,17 @@
         .meta { font-size: 9.5px; color: #6b7280; margin-top: 4px; }
         .filtros { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px 10px; margin-bottom: 14px; font-size: 9.5px; }
         .filtros strong { color: #374151; }
-        .kpi-table { width: 100%; border-collapse: separate; border-spacing: 8px 0; margin: 0 -8px 16px -8px; }
-        .kpi-card { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; text-align: left; width: 25%; }
-        .kpi-label { font-size: 8.5px; text-transform: uppercase; color: #6b7280; font-weight: bold; }
-        .kpi-value { font-size: 18px; font-weight: bold; color: #111827; margin-top: 3px; }
+        .kpi-table { width: 100%; border-collapse: separate; border-spacing: 8px 8px; margin: -4px -8px 14px -8px; table-layout: fixed; }
+        .kpi-card { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 9px 10px; text-align: left; width: 25%; vertical-align: top; }
+        .kpi-label { font-size: 8px; text-transform: uppercase; color: #6b7280; font-weight: bold; }
+        .kpi-value { font-size: 17px; font-weight: bold; color: #111827; margin-top: 3px; }
+        .kpi-sub { font-size: 8.5px; color: #6b7280; margin-top: 3px; }
         .kpi-accent { color: #6b21a8; }
         .kpi-green { color: #059669; }
+        .kpi-rose { color: #e11d48; }
+        .kpi-teal { color: #0d9488; }
+        .kpi-sky { color: #0284c7; }
+        .kpi-indigo { color: #4f46e5; }
         .section { margin-bottom: 16px; page-break-inside: avoid; }
         .section-title { font-size: 11px; font-weight: bold; text-transform: uppercase; color: #4b5563; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }
         table.data { width: 100%; border-collapse: collapse; font-size: 10px; }
@@ -48,18 +53,46 @@
             <td class="kpi-card">
                 <div class="kpi-label">Inscritos (Filtrados)</div>
                 <div class="kpi-value">{{ number_format($kpis['total_inscricoes'] ?? 0, 0, ',', '.') }}</div>
+                <div class="kpi-sub">{{ number_format($kpis['total_pendentes'] ?? 0, 0, ',', '.') }} em andamento na fase</div>
             </td>
             <td class="kpi-card">
-                <div class="kpi-label">Concluídos</div>
-                <div class="kpi-value kpi-green">{{ number_format($kpis['total_finalizados'] ?? 0, 0, ',', '.') }}</div>
+                <div class="kpi-label">{{ $kpis['fase_atual_label'] ?? 'Concluídos Fase 1' }}</div>
+                <div class="kpi-value kpi-green">{{ number_format($kpis['total_concluidos_fase'] ?? ($kpis['total_finalizados'] ?? 0), 0, ',', '.') }}</div>
+                <div class="kpi-sub">
+                    {{ $kpis['taxa_conclusao'] ?? 0 }}% de conclusão{{ !empty($kpis['fase_atual_subtitulo']) ? ' • ' . $kpis['fase_atual_subtitulo'] : '' }}
+                </div>
             </td>
             <td class="kpi-card">
                 <div class="kpi-label">Vagas Ofertadas</div>
                 <div class="kpi-value">{{ number_format($kpis['total_vagas'] ?? 0, 0, ',', '.') }}</div>
+                <div class="kpi-sub">{{ number_format($kpis['vagas_preenchidas'] ?? 0, 0, ',', '.') }} ocupadas ({{ $kpis['taxa_ocupacao'] ?? 0 }}%)</div>
             </td>
             <td class="kpi-card">
                 <div class="kpi-label">Candidatos / Vaga</div>
                 <div class="kpi-value kpi-accent">{{ $kpis['candidatos_por_vaga'] ?? 0 }}</div>
+                <div class="kpi-sub">Relação demanda × oferta</div>
+            </td>
+        </tr>
+        <tr>
+            <td class="kpi-card">
+                <div class="kpi-label">Sem Unid. / Curso / Turno</div>
+                <div class="kpi-value kpi-rose">{{ number_format($kpis['total_sem_oferta'] ?? 0, 0, ',', '.') }}</div>
+                <div class="kpi-sub">{{ $kpis['percentual_sem_oferta'] ?? 0 }}% com seleção incompleta</div>
+            </td>
+            <td class="kpi-card">
+                <div class="kpi-label">Matriculados</div>
+                <div class="kpi-value kpi-teal">{{ number_format($kpis['total_matriculados'] ?? 0, 0, ',', '.') }}</div>
+                <div class="kpi-sub">{{ $kpis['taxa_matricula'] ?? 0 }}% dos inscritos filtrados</div>
+            </td>
+            <td class="kpi-card">
+                <div class="kpi-label">Candidatos PcD</div>
+                <div class="kpi-value kpi-sky">{{ number_format($kpis['total_pcd'] ?? 0, 0, ',', '.') }}</div>
+                <div class="kpi-sub">{{ $kpis['percentual_pcd'] ?? 0 }}% do total filtrado</div>
+            </td>
+            <td class="kpi-card">
+                <div class="kpi-label">Últimos 7 Dias</div>
+                <div class="kpi-value kpi-indigo">{{ number_format($kpis['total_ultimos_7_dias'] ?? 0, 0, ',', '.') }}</div>
+                <div class="kpi-sub">Média de {{ number_format($kpis['media_diaria_7_dias'] ?? 0, 1, ',', '.') }}/dia</div>
             </td>
         </tr>
     </table>

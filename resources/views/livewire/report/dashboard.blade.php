@@ -127,7 +127,7 @@
     @if($carregando)
         <div class="space-y-6 animate-pulse">
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                @for ($i = 0; $i < 4; $i++)
+                @for ($i = 0; $i < 8; $i++)
                     <div class="h-24 bg-gray-200 dark:bg-gray-700 rounded-xl"></div>
                 @endfor
             </div>
@@ -141,16 +141,17 @@
         <div wire:loading.class="opacity-60 transition-opacity"
              wire:target="filtroCiclo, alternarIntervaloMetrica, limparTodosFiltros, atualizarManualmente">
 
-            {{-- KPIs PRINCIPAIS --}}
+            {{-- KPIs PRINCIPAIS (8 CARDS EM 2 LINHAS DE 4) --}}
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                {{-- 1. Inscritos (Filtrados) --}}
                 <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
                     <div class="min-w-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Inscritos (Filtrados)</span>
                         <div class="text-2xl font-black text-gray-900 dark:text-white mt-1">
                             {{ number_format($resumoKpis['total_inscricoes'] ?? 0, 0, ',', '.') }}
                         </div>
-                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block">
-                            {{ number_format($resumoKpis['total_pendentes'] ?? 0, 0, ',', '.') }} em andamento
+                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block truncate">
+                            {{ number_format($resumoKpis['total_pendentes'] ?? 0, 0, ',', '.') }} em andamento na fase
                         </span>
                     </div>
                     <span class="w-9 h-9 rounded-lg bg-purpura-50 dark:bg-purpura-900/30 text-purpura-600 dark:text-purpura-400 flex items-center justify-center shrink-0">
@@ -158,14 +159,19 @@
                     </span>
                 </div>
 
+                {{-- 2. Concluídos Fase X (última fase liberada do ciclo) --}}
                 <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
                     <div class="min-w-0">
-                        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Concluídos</span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400 truncate block"
+                              title="{{ $resumoKpis['fase_atual_nome'] ?? '' }}">
+                            {{ $resumoKpis['fase_atual_label'] ?? 'Concluídos Fase 1' }}
+                        </span>
                         <div class="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                            {{ number_format($resumoKpis['total_finalizados'] ?? 0, 0, ',', '.') }}
+                            {{ number_format($resumoKpis['total_concluidos_fase'] ?? 0, 0, ',', '.') }}
                         </div>
-                        <span class="text-[11px] text-emerald-600/80 dark:text-emerald-400/80 font-semibold mt-1 block">
-                            {{ $resumoKpis['taxa_conclusao'] ?? 0 }}% de conclusão
+                        <span class="text-[11px] text-emerald-600/80 dark:text-emerald-400/80 font-semibold mt-1 block truncate"
+                              title="{{ $resumoKpis['fase_atual_subtitulo'] ?? '' }}">
+                            {{ $resumoKpis['taxa_conclusao'] ?? 0 }}% de conclusão{{ !empty($resumoKpis['fase_atual_subtitulo']) ? ' · ' . $resumoKpis['fase_atual_subtitulo'] : '' }}
                         </span>
                     </div>
                     <span class="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -173,13 +179,14 @@
                     </span>
                 </div>
 
+                {{-- 3. Vagas Ofertadas --}}
                 <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
                     <div class="min-w-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Vagas Ofertadas</span>
                         <div class="text-2xl font-black text-gray-900 dark:text-white mt-1">
                             {{ number_format($resumoKpis['total_vagas'] ?? 0, 0, ',', '.') }}
                         </div>
-                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block">
+                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block truncate">
                             {{ number_format($resumoKpis['vagas_preenchidas'] ?? 0, 0, ',', '.') }} ocupadas ({{ $resumoKpis['taxa_ocupacao'] ?? 0 }}%)
                         </span>
                     </div>
@@ -188,18 +195,86 @@
                     </span>
                 </div>
 
+                {{-- 4. Candidatos / Vaga --}}
                 <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
                     <div class="min-w-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Candidatos / Vaga</span>
                         <div class="text-2xl font-black text-purpura-600 dark:text-purpura-400 mt-1">
                             {{ $resumoKpis['candidatos_por_vaga'] ?? 0 }}
                         </div>
-                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block">
+                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block truncate">
                             Relação demanda × oferta
                         </span>
                     </div>
                     <span class="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                         <i class="ph-fill ph-scales text-lg"></i>
+                    </span>
+                </div>
+
+                {{-- 5. Sem Unidade / Curso / Turno --}}
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400 truncate block"
+                              title="Inscritos com unidade, curso ou turno em branco">
+                            Sem Unid. / Curso / Turno
+                        </span>
+                        <div class="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1">
+                            {{ number_format($resumoKpis['total_sem_oferta'] ?? 0, 0, ',', '.') }}
+                        </div>
+                        <span class="text-[11px] text-rose-600/80 dark:text-rose-400/80 font-semibold mt-1 block truncate">
+                            {{ $resumoKpis['percentual_sem_oferta'] ?? 0 }}% com seleção incompleta
+                        </span>
+                    </div>
+                    <span class="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                        <i class="ph-fill ph-warning-circle text-lg"></i>
+                    </span>
+                </div>
+
+                {{-- 6. Matriculados --}}
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Matriculados</span>
+                        <div class="text-2xl font-black text-teal-600 dark:text-teal-400 mt-1">
+                            {{ number_format($resumoKpis['total_matriculados'] ?? 0, 0, ',', '.') }}
+                        </div>
+                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block truncate">
+                            {{ $resumoKpis['taxa_matricula'] ?? 0 }}% dos inscritos filtrados
+                        </span>
+                    </div>
+                    <span class="w-9 h-9 rounded-lg bg-teal-50 dark:bg-teal-900/30 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                        <i class="ph-fill ph-student text-lg"></i>
+                    </span>
+                </div>
+
+                {{-- 7. Candidatos PcD --}}
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Candidatos PcD</span>
+                        <div class="text-2xl font-black text-sky-600 dark:text-sky-400 mt-1">
+                            {{ number_format($resumoKpis['total_pcd'] ?? 0, 0, ',', '.') }}
+                        </div>
+                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block truncate">
+                            {{ $resumoKpis['percentual_pcd'] ?? 0 }}% do total filtrado
+                        </span>
+                    </div>
+                    <span class="w-9 h-9 rounded-lg bg-sky-50 dark:bg-sky-900/30 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                        <i class="ph-fill ph-wheelchair text-lg"></i>
+                    </span>
+                </div>
+
+                {{-- 8. Inscrições nos Últimos 7 Dias --}}
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex items-start justify-between gap-3 min-w-0">
+                    <div class="min-w-0">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Últimos 7 Dias</span>
+                        <div class="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
+                            {{ number_format($resumoKpis['total_ultimos_7_dias'] ?? 0, 0, ',', '.') }}
+                        </div>
+                        <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block truncate">
+                            Média de {{ number_format($resumoKpis['media_diaria_7_dias'] ?? 0, 1, ',', '.') }}/dia
+                        </span>
+                    </div>
+                    <span class="w-9 h-9 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <i class="ph-fill ph-trend-up text-lg"></i>
                     </span>
                 </div>
             </div>
