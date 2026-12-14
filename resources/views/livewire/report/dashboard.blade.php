@@ -7,8 +7,8 @@
             });
         }
      }"
-     wire:init="carregarDados"
-     wire:poll.120s.visible="carregarDados">
+     wire:init="carregarDados(true)"
+     wire:poll.300s.visible="carregarDados">
 
     {{-- CABEÇALHO + CONTROLES + FILTROS --}}
     <div class="mb-6 bg-white dark:bg-gray-800 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 space-y-3.5">

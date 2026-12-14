@@ -74,8 +74,8 @@ return new class extends Migration
 
         // 7. Índices auxiliares para cálculo de vagas e fases do ciclo
         DB::statement("
-            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_oferta_vagas_ciclo_filtros
-            ON oferta_vagas (ciclo_id, unidade_id, curso_id, turno_id)
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ofertas_vagas_ciclo_filtros
+            ON ofertas_vagas (ciclo_id, unidade_id, curso_id, turno_id)
         ");
 
         DB::statement("
@@ -92,7 +92,7 @@ return new class extends Migration
         DB::statement("DROP INDEX CONCURRENTLY IF EXISTS idx_inscricoes_ciclo_etapa");
         DB::statement("DROP INDEX CONCURRENTLY IF EXISTS idx_inscricoes_ciclo_student");
         DB::statement("DROP INDEX CONCURRENTLY IF EXISTS idx_students_matriculados");
-        DB::statement("DROP INDEX CONCURRENTLY IF EXISTS idx_oferta_vagas_ciclo_filtros");
+        DB::statement("DROP INDEX CONCURRENTLY IF EXISTS idx_ofertas_vagas_ciclo_filtros");
         DB::statement("DROP INDEX CONCURRENTLY IF EXISTS idx_formulario_fases_ciclo_lib");
     }
 };
