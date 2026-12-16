@@ -23,6 +23,8 @@ use App\Modules\Comunicacao\Services\AutomacaoService;
 use App\Traits\ComPadraoListagem;
 use App\Traits\ComFiltroAvancado;
 use App\Traits\ValidaAcesso;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Bus;
@@ -128,6 +130,107 @@ class RegistrationManager extends Component
 
     private ?Ciclo $cicloPadraoMemo = null;
     private bool $cicloPadraoCarregado = false;
+
+    private function obterCatalogosListagem(): array
+    {
+        return Cache::remember('reg_manager_catalogos_v2', 300, function () {
+            $statusRows = StatusInscricao::orderBy('nome')->get(['id', 'nome', 'cor']);
+            $statusMap  = [];
+            $statusArr  = [];
+
+            foreach ($statusRows as $st) {
+                $statusMap[$st->id] = [
+                    'id'   => $st->id,
+                    'nome' => $st->nome,
+                    'cor'  => $st->cor ?? '#9CA3AF',
+                ];
+                $statusArr[$st->id] = $st->nome;
+            }
+
+            return [
+                'status'         => $statusArr,
+                'status_map'     => $statusMap,
+                'ciclos'         => Ciclo::orderBy('id', 'desc')->pluck('nome', 'id')->toArray(),
+                'ciclos_doc_map' => Ciclo::pluck('status_documentacao_id', 'id')->toArray(),
+                'unidades'       => \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray(),
+                'unidades_todas' => \App\Modules\Unidade\Domain\Models\Unidade::pluck('nome', 'id')->toArray(),
+                'turnos'         => \App\Modules\Turno\Domain\Models\Turno::orderBy('nome')->pluck('nome', 'id')->toArray(),
+                'cursos'         => \App\Models\Curso::whereIn('status', ['Ativo', '1', true])->orderBy('nome')->pluck('nome', 'id')->toArray(),
+                'cursos_todos'   => \App\Models\Curso::pluck('nome', 'id')->toArray(),
+            ];
+        });
+    }
+
+    private function obterCicloComPipeline(?int $cicloId): ?Ciclo
+    {
+        if (empty($cicloId)) {
+            return null;
+        }
+
+        return Cache::remember("reg_manager_ciclo_pipeline_{$cicloId}", 300, fn() =>
+            Ciclo::select([
+                'id',
+                'nome',
+                'status',
+                'bloqueado',
+                'tipo_ciclo',
+                'slug_projeto',
+                'data_inicio',
+                'data_fim',
+                'status_documentacao_id',
+            ])
+                ->with('statusPipeline:id,nome,cor')
+                ->find($cicloId)
+        );
+    }
+
+    private function obterVersaoCacheListagem(?int $cicloId): int
+    {
+        $chave = 'reg_list_ver_' . ($cicloId ?: 'all');
+        return (int) Cache::get($chave, 1);
+    }
+
+    private function invalidarCacheListagem(?int $cicloId = null): void
+    {
+        $chaves = ['reg_list_ver_all'];
+
+        if (!empty($cicloId)) {
+            $chaves[] = "reg_list_ver_{$cicloId}";
+        } elseif (!empty($this->filtroCiclo)) {
+            $chaves[] = "reg_list_ver_{$this->filtroCiclo}";
+        }
+
+        foreach (array_unique($chaves) as $chave) {
+            $novaVersao = ((int) Cache::get($chave, 1)) + 1;
+            Cache::put($chave, $novaVersao, 86400);
+        }
+    }
+
+    private function obterChaveCacheResumo(?int $cicloIdRef): string
+    {
+        $user = auth()->user();
+        $escopoUser = ($user && method_exists($user, 'temVisaoGlobal') && !$user->temVisaoGlobal('inscricoes'))
+            ? 'u_' . $user->id
+            : 'global';
+
+        $filtrosOrdenados = $this->filtrosAvancados;
+        ksort($filtrosOrdenados);
+
+        $hash = md5(json_encode([
+            'nome'      => trim((string) $this->filtroNome),
+            'status'    => (string) $this->filtroStatus,
+            'ciclo'     => (string) $this->filtroCiclo,
+            'unidade'   => (string) $this->filtroUnidade,
+            'turno'     => (string) $this->filtroTurno,
+            'curso'     => (string) $this->filtroCurso,
+            'etapa'     => (string) $this->filtroEtapa,
+            'avancados' => $filtrosOrdenados,
+        ]));
+
+        $ver = $this->obterVersaoCacheListagem($cicloIdRef);
+
+        return "reg_list_resumo_v2_{$escopoUser}_c" . ($cicloIdRef ?: 'all') . "_v{$ver}_{$hash}";
+    }
 
     public function baixarFichaInscricaoPdf(int $inscricaoId)
     {
@@ -343,7 +446,7 @@ class RegistrationManager extends Component
     public function abrirModalDocumentacao(int $inscricaoId): void
     {
         $u = auth()->user();
-        $podeEnviar = feature('inscricao.inscritos.enviar_docs') && ($u->hasRole('dev') || $u->can('inscricao.inscritos.enviar_docs'));
+        $podeEnviar  = feature('inscricao.inscritos.enviar_docs') && ($u->hasRole('dev') || $u->can('inscricao.inscritos.enviar_docs'));
         $podeValidar = feature('inscricao.inscritos.validar_docs') && ($u->hasRole('dev') || $u->can('inscricao.inscritos.validar_docs'));
 
         if (!$podeEnviar && !$podeValidar) {
@@ -427,6 +530,7 @@ class RegistrationManager extends Component
             }
         }
 
+        $this->invalidarCacheListagem();
         $this->desmarcarTodas();
 
         $partes = [];
@@ -481,6 +585,7 @@ class RegistrationManager extends Component
                 $this->docModalMatriculado = false;
             }
 
+            $this->invalidarCacheListagem((int) $inscricao->ciclo_id);
             $this->dispatch('sucesso', msg: "Matrícula de {$inscricao->nome} desativada.");
             return;
         }
@@ -546,6 +651,7 @@ class RegistrationManager extends Component
             $this->docModalMatriculado = true;
         }
 
+        $this->invalidarCacheListagem((int) $inscricao->ciclo_id);
         $this->dispatch('sucesso', msg: $contaNova
             ? "Matrícula confirmada, acesso criado e notificação enviada para {$inscricao->nome}!"
             : "Matrícula confirmada, acesso ativado e notificação enviada para {$inscricao->nome}!");
@@ -555,9 +661,9 @@ class RegistrationManager extends Component
     {
         if (!$this->docModalInscricaoId) return;
 
-        $insc = Inscricao::select(['id', 'ciclo_id'])->findOrFail($this->docModalInscricaoId);
+        $insc     = Inscricao::select(['id', 'ciclo_id'])->findOrFail($this->docModalInscricaoId);
         $exigidos = \App\Modules\Matricula\Domain\Models\DocumentoExigido::where('ciclo_id', $insc->ciclo_id)->get();
-        $salvos = \App\Modules\Matricula\Domain\Models\DocumentoMatricula::where('inscricao_id', $insc->id)
+        $salvos   = \App\Modules\Matricula\Domain\Models\DocumentoMatricula::where('inscricao_id', $insc->id)
             ->get()
             ->keyBy('documento_exigido_id');
 
@@ -571,7 +677,7 @@ class RegistrationManager extends Component
         $this->docModalArquivosEnviados = [];
         foreach ($exigidos as $doc) {
             if ($salvos->has($doc->id)) {
-                $s = $salvos->get($doc->id);
+                $s     = $salvos->get($doc->id);
                 $logIa = is_array($s->log_ia) ? $s->log_ia : (json_decode($s->log_ia ?? '{}', true) ?: []);
                 $this->docModalArquivosEnviados[$doc->id] = [
                     'id'              => $s->id,
@@ -612,9 +718,9 @@ class RegistrationManager extends Component
             "uploadsDocModal.{$documentoExigidoId}.max"   => 'O tamanho máximo do documento é de 10MB.',
         ]);
 
-        $file = $this->uploadsDocModal[$documentoExigidoId];
+        $file           = $this->uploadsDocModal[$documentoExigidoId];
         $documentoModel = \App\Modules\Matricula\Domain\Models\DocumentoExigido::findOrFail($documentoExigidoId);
-        $participante = auth()->user();
+        $participante   = auth()->user();
 
         $docMatricula = \App\Modules\Matricula\Domain\Models\DocumentoMatricula::firstOrNew([
             'inscricao_id'         => $insc->id,
@@ -645,17 +751,17 @@ class RegistrationManager extends Component
 
             if ($resultadoIa['valido']) {
                 $docMatricula->status_analise = 'valido_ia';
-                $docMatricula->log_ia = array_merge($resultadoIa['raw'] ?? [], $metaParticipante);
+                $docMatricula->log_ia         = array_merge($resultadoIa['raw'] ?? [], $metaParticipante);
             } else {
                 $docMatricula->status_analise = 'analise_manual';
-                $docMatricula->log_ia = array_merge([
+                $docMatricula->log_ia         = array_merge([
                     'motivo_rejeicao' => $resultadoIa['motivo_rejeicao'] ?? 'Recusado pela IA e encaminhado para análise manual.',
                     'raw'             => $resultadoIa['raw'] ?? [],
                 ], $metaParticipante);
             }
         } else {
             $docMatricula->status_analise = 'aprovado_manual';
-            $docMatricula->log_ia = array_merge([
+            $docMatricula->log_ia         = array_merge([
                 'observacao' => 'Documento enviado pela Listagem de Inscrições com validação por IA desativada.',
             ], $metaParticipante);
         }
@@ -680,7 +786,7 @@ class RegistrationManager extends Component
             ->where('documento_exigido_id', $documentoExigidoId)
             ->firstOrFail();
 
-        $logAtual = is_array($docMatricula->log_ia) ? $docMatricula->log_ia : [];
+        $logAtual                              = is_array($docMatricula->log_ia) ? $docMatricula->log_ia : [];
         $logAtual['aprovado_por_participante'] = auth()->user()->name;
         $logAtual['data_aprovacao_manual']     = now()->format('d/m/Y H:i');
 
@@ -885,16 +991,7 @@ class RegistrationManager extends Component
     public function esquemaFiltros(): array
     {
         $cicloIdRef = $this->filtroCiclo ?: $this->obterCicloPadrao()?->id;
-
-        $dropdowns = Cache::remember('filtros_registration_arr', 3600, function () {
-            return [
-                'status'   => StatusInscricao::orderBy('nome')->pluck('nome', 'id')->toArray(),
-                'ciclos'   => Ciclo::orderBy('id', 'desc')->pluck('nome', 'id')->toArray(),
-                'unidades' => \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->pluck('nome', 'id')->toArray(),
-                'turnos'   => \App\Modules\Turno\Domain\Models\Turno::orderBy('nome')->pluck('nome', 'id')->toArray(),
-                'cursos'   => \App\Models\Curso::whereIn('status', ['Ativo', '1', true])->pluck('nome', 'id')->toArray(),
-            ];
-        });
+        $dropdowns  = $this->obterCatalogosListagem();
 
         $dadosCicloCache = $cicloIdRef
             ? Cache::remember("filtros_ciclo_meta_{$cicloIdRef}", 300, function () use ($cicloIdRef) {
@@ -905,7 +1002,7 @@ class RegistrationManager extends Component
                     $etapasOpcoes[(string) $et->numero] = "Passo {$et->numero} - {$et->nome}";
                 }
 
-                $cicloRef = Ciclo::select(['id', 'datas_metricas'])->find($cicloIdRef);
+                $cicloRef         = Ciclo::select(['id', 'datas_metricas'])->find($cicloIdRef);
                 $datasMetricasRaw = is_string($cicloRef?->datas_metricas)
                     ? (json_decode($cicloRef->datas_metricas, true) ?: [])
                     : (is_array($cicloRef?->datas_metricas) ? $cicloRef->datas_metricas : []);
@@ -1011,21 +1108,25 @@ class RegistrationManager extends Component
     protected function obterCicloPadrao(?int $cicloId = null): ?Ciclo
     {
         if ($cicloId) {
-            return Ciclo::find($cicloId);
+            return $this->obterCicloComPipeline($cicloId);
         }
 
         if ($this->cicloPadraoCarregado) {
             return $this->cicloPadraoMemo;
         }
 
-        $agora = now();
+        $this->cicloPadraoMemo = Cache::remember('reg_manager_ciclo_padrao_v1', 180, function () {
+            $agora = now();
 
-        $cicloAtivo = Ciclo::where('status', true)
-            ->where('data_inicio', '<=', $agora)
-            ->where('data_fim', '>=', $agora)
-            ->first();
+            $cicloAtivo = Ciclo::select(['id', 'nome', 'status', 'data_inicio', 'data_fim'])
+                ->where('status', true)
+                ->where('data_inicio', '<=', $agora)
+                ->where('data_fim', '>=', $agora)
+                ->first();
 
-        $this->cicloPadraoMemo      = $cicloAtivo ?? Ciclo::latest('id')->first();
+            return $cicloAtivo ?? Ciclo::select(['id', 'nome', 'status', 'data_inicio', 'data_fim'])->latest('id')->first();
+        });
+
         $this->cicloPadraoCarregado = true;
 
         return $this->cicloPadraoMemo;
@@ -1053,6 +1154,9 @@ class RegistrationManager extends Component
         Inscricao::whereIn('id', $this->selecionadas)
             ->where('legado', false)
             ->update(['ciclo_id' => $this->cicloDestinoId]);
+
+        $this->invalidarCacheListagem($this->filtroCiclo ? (int) $this->filtroCiclo : null);
+        $this->invalidarCacheListagem((int) $this->cicloDestinoId);
 
         $this->modalMoverCicloAberto = false;
         $this->desmarcarTodas();
@@ -1137,6 +1241,7 @@ class RegistrationManager extends Component
 
         if (auth()->user()->hasAnyRole(['dev', 'admin']) || auth()->user()->can('secretaria.solicitacoes.aprovar')) {
             $inscricao = Inscricao::create($payload);
+            $this->invalidarCacheListagem((int) $this->ciclo_id);
             AutomacaoService::disparar('inscricao.criada', $inscricao);
 
             if (!empty($this->celular)) {
@@ -1180,10 +1285,11 @@ class RegistrationManager extends Component
             return;
         }
 
-        $insc = Inscricao::select(['id', 'legado'])->findOrFail($id);
+        $insc = Inscricao::select(['id', 'ciclo_id', 'legado'])->findOrFail($id);
         $insc->legado = !$insc->legado;
         $insc->save();
 
+        $this->invalidarCacheListagem((int) $insc->ciclo_id);
         $this->dispatch('sucesso', msg: $insc->legado
             ? "Inscrição #{$insc->id} marcada como Legado (somente leitura)!"
             : "Inscrição #{$insc->id} desmarcada como Legado (edição liberada)!");
@@ -1202,6 +1308,7 @@ class RegistrationManager extends Component
 
         $qtd = Inscricao::whereIn('id', $this->selecionadas)->update(['legado' => $statusLegado]);
 
+        $this->invalidarCacheListagem();
         $this->desmarcarTodas();
         $this->dispatch('sucesso', msg: $statusLegado
             ? "{$qtd} inscrição(ões) marcada(s) como Legado (somente visualização)!"
@@ -1214,12 +1321,15 @@ class RegistrationManager extends Component
             return;
         }
 
-        $insc = Inscricao::select(['id', 'legado'])->findOrFail($id);
+        $insc = Inscricao::select(['id', 'ciclo_id', 'legado'])->findOrFail($id);
         if ($insc->legado) {
             $this->dispatch('erro', msg: 'Inscrições marcadas como Legado não podem ser excluídas ou alteradas.');
             return;
         }
+        $cicloId = (int) $insc->ciclo_id;
         $insc->delete();
+
+        $this->invalidarCacheListagem($cicloId);
 
         if (($key = array_search((string) $id, $this->selecionadas, true)) !== false || ($key = array_search((int) $id, $this->selecionadas, true)) !== false) {
             unset($this->selecionadas[$key]);
@@ -1329,10 +1439,11 @@ class RegistrationManager extends Component
         $query = Inscricao::query();
 
         if (!empty($this->filtroNome)) {
-            $query->where(function ($q) {
-                $q->where('inscricoes.nome', 'ilike', '%' . $this->filtroNome . '%')
-                  ->orWhere('inscricoes.cpf', 'like', '%' . $this->filtroNome . '%')
-                  ->orWhere('inscricoes.email', 'like', '%' . $this->filtroNome . '%');
+            $termo = trim((string) $this->filtroNome);
+            $query->where(function ($q) use ($termo) {
+                $q->where('inscricoes.nome', 'ilike', '%' . $termo . '%')
+                  ->orWhere('inscricoes.cpf', 'like', '%' . $termo . '%')
+                  ->orWhere('inscricoes.email', 'ilike', '%' . $termo . '%');
             });
         }
         if (!empty($this->filtroStatus))  $query->where('inscricoes.status_inscricao_id', $this->filtroStatus);
@@ -1780,9 +1891,23 @@ class RegistrationManager extends Component
         $this->modalSolicitarAlteracaoAberto = true;
     }
 
+    #[Computed]
+    public function inscricoesSolicitacaoModal()
+    {
+        if (!$this->modalSolicitarAlteracaoAberto || empty($this->inscricoesParaSolicitar)) {
+            return collect();
+        }
+
+        return Inscricao::select(['id', 'nome', 'cpf', 'curso_id', 'unidade_id'])
+            ->with(['curso:id,nome', 'unidade:id,nome'])
+            ->whereIn('id', $this->inscricoesParaSolicitar)
+            ->get();
+    }
+
     public function removerDaSolicitacao($id)
     {
         $this->inscricoesParaSolicitar = array_values(array_diff($this->inscricoesParaSolicitar, [(string) $id, (int) $id]));
+        unset($this->inscricoesSolicitacaoModal);
         if (count($this->inscricoesParaSolicitar) === 0) {
             $this->modalSolicitarAlteracaoAberto = false;
         }
@@ -1992,11 +2117,25 @@ class RegistrationManager extends Component
         }
 
         if ($value) {
-            $idsPagina = $this->obterQueryFiltrada()
+            $page    = max(1, (int) $this->getPage());
+            $perPage = max(1, (int) ($this->porPagina ?? 15));
+
+            $query = $this->obterQueryFiltrada()
                 ->apenasVinculosPermitidos()
-                ->select('inscricoes.id')
-                ->paginate($this->porPagina)
-                ->pluck('id')
+                ->select('inscricoes.id');
+
+            if ($this->ordenacaoCampo) {
+                if (in_array($this->ordenacaoCampo, ['posicao_ranking_geral', 'posicao_ranking_unidade', 'posicao_ranking_curso', 'posicao_ranking'], true)) {
+                    $query->orderByRaw("inscricoes.{$this->ordenacaoCampo} {$this->ordenacaoDirecao} NULLS LAST");
+                } else {
+                    $query->orderBy("inscricoes.{$this->ordenacaoCampo}", $this->ordenacaoDirecao);
+                }
+            } else {
+                $query->orderBy('inscricoes.id', 'desc');
+            }
+
+            $idsPagina = $query->forPage($page, $perPage)
+                ->pluck('inscricoes.id')
                 ->map(fn($id) => (string) $id)
                 ->all();
 
@@ -2267,6 +2406,7 @@ class RegistrationManager extends Component
 
         $qtd = DB::transaction(fn() => Inscricao::whereIn('id', $ids)->delete());
 
+        $this->invalidarCacheListagem();
         $this->desmarcarTodas();
         $this->dispatch('sucesso', msg: "{$qtd} inscrição(ões) excluída(s) permanentemente!");
     }
@@ -2283,8 +2423,8 @@ class RegistrationManager extends Component
         }
 
         $this->resetErrorBag('automacaoLoteId');
-        $this->automacaoLoteId            = '';
-        $this->automacaoLoteForcarReenvio = true;
+        $this->automacaoLoteId             = '';
+        $this->automacaoLoteForcarReenvio  = true;
         $this->modalDisparoAutomacaoAberto = true;
     }
 
@@ -2346,7 +2486,7 @@ class RegistrationManager extends Component
             return;
         }
 
-        $ids = array_values(array_unique(array_filter(array_map('intval', $this->selecionadas))));
+        $ids        = array_values(array_unique(array_filter(array_map('intval', $this->selecionadas))));
         $inscricoes = Inscricao::with(['curso', 'unidade', 'turno', 'ciclo'])
             ->whereIn('id', $ids)
             ->get();
@@ -2356,10 +2496,10 @@ class RegistrationManager extends Component
             return;
         }
 
-        $gatilho        = $automacao->evento_gatilho ?: 'manual.automacao_lote';
-        $operadorNome   = auth()->user()->name ?? 'Equipe';
-        $forcarReenvio  = (bool) $this->automacaoLoteForcarReenvio;
-        $enviados       = 0;
+        $gatilho       = $automacao->evento_gatilho ?: 'manual.automacao_lote';
+        $operadorNome  = auth()->user()->name ?? 'Equipe';
+        $forcarReenvio = (bool) $this->automacaoLoteForcarReenvio;
+        $enviados      = 0;
 
         foreach ($inscricoes as $inscricao) {
             $tokenRetomada = \Illuminate\Support\Facades\Crypt::encrypt($inscricao->id);
@@ -2438,7 +2578,7 @@ class RegistrationManager extends Component
 
     private function verificarAntiSpam($inscricoesValidas, $statusId, $isLote)
     {
-        $statusNovo    = StatusInscricao::find($statusId);
+        $statusNovo = StatusInscricao::find($statusId);
         if (!$statusNovo) {
             return;
         }
@@ -2509,6 +2649,7 @@ class RegistrationManager extends Component
                 AutomacaoService::disparar($eventoGatilho, $insc, [], $forcarReenvio);
             }
 
+            $this->invalidarCacheListagem();
             $this->modalLoteAberto = false;
             $this->novoStatusId    = '';
             $this->desmarcarTodas();
@@ -2528,6 +2669,7 @@ class RegistrationManager extends Component
         ]);
 
         dispatch(new \App\Jobs\ProcessarStatusEmLoteJob($tracking->id, $ids, $statusId))->afterResponse();
+        $this->invalidarCacheListagem();
         $this->dispatch('tarefa-iniciada');
 
         $this->modalLoteAberto = false;
@@ -2763,6 +2905,7 @@ class RegistrationManager extends Component
         ]);
 
         dispatch(new \App\Jobs\AvancarStatusNoFunilJob($tracking->id, $this->selecionadas))->afterResponse();
+        $this->invalidarCacheListagem();
         $this->dispatch('tarefa-iniciada');
 
         $this->desmarcarTodas();
@@ -2771,16 +2914,74 @@ class RegistrationManager extends Component
 
     public function render()
     {
+        $catalogos         = $this->obterCatalogosListagem();
+        $cicloPadrao       = $this->filtroCiclo ? null : $this->obterCicloPadrao();
+        $cicloIdReferencia = $this->filtroCiclo ? (int) $this->filtroCiclo : ($cicloPadrao ? (int) $cicloPadrao->id : null);
+        $cicloAtualModel   = $this->obterCicloComPipeline($cicloIdReferencia);
+        $cicloBloqueado    = $cicloAtualModel ? (bool) $cicloAtualModel->bloqueado : false;
+
         $queryBase = $this->obterQueryFiltrada()->apenasVinculosPermitidos();
 
-        // 1. Contagem por status agrupada por ID (sem JOIN)
-        $statusCountsById = (clone $queryBase)
-            ->selectRaw('inscricoes.status_inscricao_id, count(*) as total')
-            ->groupBy('inscricoes.status_inscricao_id')
-            ->pluck('total', 'status_inscricao_id')
-            ->toArray();
+        // 1. Contagem por status + Total Geral + Total de Vagas em cache (elimina o COUNT(*) duplicado do paginate)
+        $resumoCache = Cache::flexible($this->obterChaveCacheResumo($cicloIdReferencia), [60, 300], function () use ($queryBase, $cicloIdReferencia) {
+            $statusRows = (clone $queryBase)
+                ->toBase()
+                ->selectRaw('inscricoes.status_inscricao_id, COUNT(*) AS total')
+                ->groupBy('inscricoes.status_inscricao_id')
+                ->get();
 
-        // 2. Paginação trazendo apenas as colunas necessárias (sem dados_dinamicos inteiro)
+            $countsById = [];
+            $totalGeral = 0;
+
+            foreach ($statusRows as $row) {
+                $qtd = (int) $row->total;
+                $totalGeral += $qtd;
+                if ($row->status_inscricao_id !== null) {
+                    $countsById[(int) $row->status_inscricao_id] = $qtd;
+                }
+            }
+
+            $totalVagasQuery = OfertaVaga::query();
+            if (!empty($cicloIdReferencia)) {
+                $totalVagasQuery->where('ciclo_id', $cicloIdReferencia);
+            }
+
+            $unidadesFiltro = !empty($this->filtroUnidade)
+                ? [(int) $this->filtroUnidade]
+                : array_values(array_filter((array) ($this->filtrosAvancados['unidade_id'] ?? [])));
+            if (!empty($unidadesFiltro)) {
+                $totalVagasQuery->whereIn('unidade_id', $unidadesFiltro);
+            }
+
+            $cursosFiltro = !empty($this->filtroCurso)
+                ? [(int) $this->filtroCurso]
+                : array_values(array_filter((array) ($this->filtrosAvancados['curso_id'] ?? [])));
+            if (!empty($cursosFiltro)) {
+                $totalVagasQuery->whereIn('curso_id', $cursosFiltro);
+            }
+
+            $turnosFiltro = !empty($this->filtroTurno)
+                ? [(int) $this->filtroTurno]
+                : array_values(array_filter((array) ($this->filtrosAvancados['turno_id'] ?? [])));
+            if (!empty($turnosFiltro)) {
+                $totalVagasQuery->whereIn('turno_id', $turnosFiltro);
+            }
+
+            return [
+                'status_counts' => $countsById,
+                'total_geral'   => $totalGeral,
+                'total_vagas'   => (int) ($totalVagasQuery->sum('vagas') ?? 0),
+            ];
+        });
+
+        $statusCountsById = $resumoCache['status_counts'];
+        $totalGeral       = (int) $resumoCache['total_geral'];
+        $totalVagas       = (int) $resumoCache['total_vagas'];
+
+        // 2. Paginação manual leve (sem COUNT(*) extra, sem eager loads redundantes e sem de-TOAST de dados_dinamicos para não-PcD)
+        $page    = max(1, (int) $this->getPage());
+        $perPage = max(1, (int) ($this->porPagina ?? 15));
+
         $queryPagina = (clone $queryBase)
             ->select([
                 'inscricoes.id',
@@ -2800,13 +3001,13 @@ class RegistrationManager extends Component
                 'inscricoes.pontuacao_total',
                 'inscricoes.posicao_ranking_geral',
             ])
-            ->selectRaw("(COALESCE(NULLIF(inscricoes.dados_dinamicos->>'laudo_pcd', ''), '') <> '') as tem_laudo_pcd")
-            ->with([
-                'curso:id,nome',
-                'unidade:id,nome',
-                'ciclo:id,status_documentacao_id',
-                'statusInscricao:id,nome,cor',
-            ]);
+            ->selectRaw("
+                CASE
+                    WHEN LOWER(TRIM(COALESCE(inscricoes.possui_deficiencia::text, ''))) IN ('sim', 's', '1', 'true')
+                    THEN (COALESCE(NULLIF(inscricoes.dados_dinamicos->>'laudo_pcd', ''), '') <> '')
+                    ELSE false
+                END AS tem_laudo_pcd
+            ");
 
         if ($this->ordenacaoCampo) {
             if (in_array($this->ordenacaoCampo, ['posicao_ranking_geral', 'posicao_ranking_unidade', 'posicao_ranking_curso', 'posicao_ranking'], true)) {
@@ -2818,35 +3019,42 @@ class RegistrationManager extends Component
             $queryPagina->orderBy('inscricoes.id', 'desc');
         }
 
-        $inscricoes = $queryPagina->paginate($this->porPagina);
-        $totalGeral = $inscricoes->total();
+        $itensPagina = $queryPagina->forPage($page, $perPage)->get();
 
-        // 3. Ciclo de referência carregado uma única vez
-        $cicloIdReferencia = $this->filtroCiclo ?: $this->obterCicloPadrao()?->id;
-        $cicloAtualModel   = !empty($cicloIdReferencia)
-            ? Ciclo::with('statusPipeline:id,nome,cor')->find($cicloIdReferencia)
-            : null;
-        $cicloBloqueado = $cicloAtualModel ? (bool) $cicloAtualModel->bloqueado : false;
+        // Garante consistência caso entrem inscrições públicas entre o cache do total e a leitura da página
+        $minimoReal = (($page - 1) * $perPage) + $itensPagina->count();
+        if ($itensPagina->isNotEmpty() && $totalGeral < $minimoReal) {
+            $totalGeral = $minimoReal;
+        }
 
-        $totalVagasQuery = OfertaVaga::query();
-        if (!empty($cicloIdReferencia)) $totalVagasQuery->where('ciclo_id', $cicloIdReferencia);
-        if (!empty($this->filtroUnidade)) $totalVagasQuery->where('unidade_id', $this->filtroUnidade);
-        if (!empty($this->filtroTurno))   $totalVagasQuery->where('turno_id', $this->filtroTurno);
-        if (!empty($this->filtroCurso))   $totalVagasQuery->where('curso_id', $this->filtroCurso);
-        $totalVagas = (int) ($totalVagasQuery->sum('vagas') ?? 0);
+        $inscricoes = new LengthAwarePaginator(
+            $itensPagina,
+            $totalGeral,
+            $perPage,
+            $page,
+            [
+                'path'     => Paginator::resolveCurrentPath(),
+                'pageName' => 'page',
+            ]
+        );
 
-        $statusesDb = ($cicloAtualModel && $cicloAtualModel->statusPipeline->isNotEmpty())
-            ? $cicloAtualModel->statusPipeline
-            : Cache::remember('period_status_disponiveis_cor', 300, fn() => StatusInscricao::orderBy('nome')->get(['id', 'nome', 'cor']));
+        // 3. Montagem das métricas do cabeçalho usando pipeline em cache
+        $statusesLista = ($cicloAtualModel && $cicloAtualModel->statusPipeline->isNotEmpty())
+            ? $cicloAtualModel->statusPipeline->map(fn($st) => [
+                'id'   => $st->id,
+                'nome' => $st->nome,
+                'cor'  => $st->cor ?? '#9CA3AF',
+            ])->all()
+            : array_values($catalogos['status_map']);
 
         $statusesArray = [];
-        foreach ($statusesDb as $st) {
-            $total   = (int) ($statusCountsById[$st->id] ?? 0);
+        foreach ($statusesLista as $st) {
+            $total   = (int) ($statusCountsById[$st['id']] ?? 0);
             $percent = $totalVagas > 0 ? round(($total / $totalVagas) * 100, 1) : 0;
             $statusesArray[] = [
-                'id'      => $st->id,
-                'nome'    => $st->nome,
-                'cor'     => $st->cor ?? '#9CA3AF',
+                'id'      => $st['id'],
+                'nome'    => $st['nome'],
+                'cor'     => $st['cor'],
                 'total'   => $total,
                 'percent' => $percent,
             ];
@@ -2860,28 +3068,18 @@ class RegistrationManager extends Component
             'statuses'            => $statusesArray,
         ];
 
-        $dropdowns = Cache::remember('filtros_registration_arr', 3600, function () {
-            return [
-                'status'   => StatusInscricao::orderBy('nome')->pluck('nome', 'id')->toArray(),
-                'ciclos'   => Ciclo::orderBy('id', 'desc')->pluck('nome', 'id')->toArray(),
-                'unidades' => \App\Modules\Unidade\Domain\Models\Unidade::whereIn('status', ['Ativa', '1', true])->pluck('nome', 'id')->toArray(),
-                'turnos'   => \App\Modules\Turno\Domain\Models\Turno::orderBy('nome')->pluck('nome', 'id')->toArray(),
-                'cursos'   => \App\Models\Curso::whereIn('status', ['Ativo', '1', true])->pluck('nome', 'id')->toArray(),
-            ];
-        });
-
         $statusDbView = ($cicloAtualModel && $cicloAtualModel->statusPipeline->isNotEmpty())
             ? $cicloAtualModel->statusPipeline->pluck('nome', 'id')->toArray()
-            : $dropdowns['status'];
+            : $catalogos['status'];
 
-        // 4. Carregamento em lote da página atual (elimina N+1)
-        $itensPagina      = collect($inscricoes->items());
+        // 4. Carregamento em lote e agregado no PostgreSQL apenas para os IDs da página atual
         $idsPagina        = $itensPagina->pluck('id')->all();
         $idsPaginaStrings = array_map('strval', $idsPagina);
 
         $studentIdsPagina = $itensPagina->pluck('student_id')->filter()->unique()->values()->all();
         $matriculadosMap  = !empty($studentIdsPagina)
-            ? \App\Modules\Student\Domain\Models\Student::whereIn('id', $studentIdsPagina)
+            ? DB::table((new \App\Modules\Student\Domain\Models\Student())->getTable())
+                ->whereIn('id', $studentIdsPagina)
                 ->pluck('matriculado', 'id')
                 ->map(fn($v) => (bool) $v)
                 ->toArray()
@@ -2891,7 +3089,7 @@ class RegistrationManager extends Component
         if (!empty($idsPagina)) {
             $contatosRows = DB::table('inscricao_contatos')
                 ->whereIn('inscricao_id', $idsPagina)
-                ->selectRaw('inscricao_id, canal, COUNT(*) as total, BOOL_OR(COALESCE(houve_resposta, false)) as teve_resposta')
+                ->selectRaw('inscricao_id, canal, COUNT(*) AS total, BOOL_OR(COALESCE(houve_resposta, false)) AS teve_resposta')
                 ->groupBy('inscricao_id', 'canal')
                 ->get();
 
@@ -2906,41 +3104,31 @@ class RegistrationManager extends Component
         $statusFinalizacaoMap = [];
         if (!empty($idsPagina)) {
             $temColunaCanal = Cache::remember('schema_com_logs_has_canal', 3600, fn() => Schema::hasColumn('comunicacao_logs', 'canal'));
-            $colsLog        = ['inscricao_id', 'template_nome', 'assunto', 'data_envio', 'created_at'];
-            if ($temColunaCanal) {
-                $colsLog[] = 'canal';
-            }
+            $exprIsWpp      = $temColunaCanal
+                ? "(LOWER(COALESCE(canal, '')) = 'whatsapp' OR LOWER(COALESCE(template_nome, '')) LIKE '%whatsapp%' OR LOWER(COALESCE(assunto, '')) LIKE 'whatsapp:%')"
+                : "(LOWER(COALESCE(template_nome, '')) LIKE '%whatsapp%' OR LOWER(COALESCE(assunto, '')) LIKE 'whatsapp:%')";
 
             $logsFin = DB::table('comunicacao_logs')
                 ->whereIn('inscricao_id', $idsPagina)
                 ->where('gatilho', 'inscricao.finalizada')
                 ->where('status', '!=', 'erro')
-                ->orderByDesc('id')
-                ->get($colsLog);
+                ->selectRaw("
+                    inscricao_id,
+                    BOOL_OR({$exprIsWpp}) AS tem_wpp,
+                    BOOL_OR(NOT {$exprIsWpp}) AS tem_email,
+                    MAX(COALESCE(data_envio, created_at)) AS ultima_data
+                ")
+                ->groupBy('inscricao_id')
+                ->get();
 
-            $agrupadosFin = [];
             foreach ($logsFin as $lf) {
-                $isWpp = ($temColunaCanal && ($lf->canal ?? '') === 'whatsapp')
-                    || str_contains(strtolower((string) ($lf->template_nome ?? '')), 'whatsapp')
-                    || str_starts_with(strtolower((string) ($lf->assunto ?? '')), 'whatsapp:');
-
-                $canalKey = $isWpp ? 'whatsapp' : 'email';
-                $agrupadosFin[$lf->inscricao_id]['canais'][$canalKey] = true;
-
-                if (empty($agrupadosFin[$lf->inscricao_id]['data'])) {
-                    $dtRaw                                   = $lf->data_envio ?? $lf->created_at;
-                    $agrupadosFin[$lf->inscricao_id]['data'] = $dtRaw
-                        ? \Carbon\Carbon::parse($dtRaw)->format('d/m/Y H:i')
-                        : '-';
-                }
-            }
-
-            foreach ($agrupadosFin as $iId => $infoFin) {
-                $temE = !empty($infoFin['canais']['email']);
-                $temW = !empty($infoFin['canais']['whatsapp']);
-                $statusFinalizacaoMap[$iId] = [
+                $temE = (bool) $lf->tem_email;
+                $temW = (bool) $lf->tem_wpp;
+                $statusFinalizacaoMap[$lf->inscricao_id] = [
                     'tipo' => ($temE && $temW) ? 'ambos' : ($temW ? 'whatsapp' : ($temE ? 'email' : null)),
-                    'data' => $infoFin['data'] ?? '-',
+                    'data' => $lf->ultima_data
+                        ? \Carbon\Carbon::parse($lf->ultima_data)->format('d/m/Y H:i')
+                        : '-',
                 ];
             }
         }
@@ -2952,13 +3140,17 @@ class RegistrationManager extends Component
             'matriculadosMap'      => $matriculadosMap,
             'contatosResumoMap'    => $contatosResumoMap,
             'statusFinalizacaoMap' => $statusFinalizacaoMap,
+            'statusMap'            => $catalogos['status_map'],
+            'cursosTodosMap'       => $catalogos['cursos_todos'],
+            'unidadesTodasMap'     => $catalogos['unidades_todas'],
+            'ciclosDocMap'         => $catalogos['ciclos_doc_map'],
             'metricas'             => $metricas,
             'cicloBloqueado'       => $cicloBloqueado,
             'statusInscricoesDb'   => $statusDbView,
-            'ciclosDb'             => $dropdowns['ciclos'],
-            'unidadesDb'           => $dropdowns['unidades'],
-            'turnosDb'             => $dropdowns['turnos'],
-            'cursosDb'             => $dropdowns['cursos'],
+            'ciclosDb'             => $catalogos['ciclos'],
+            'unidadesDb'           => $catalogos['unidades'],
+            'turnosDb'             => $catalogos['turnos'],
+            'cursosDb'             => $catalogos['cursos'],
         ]);
     }
 }

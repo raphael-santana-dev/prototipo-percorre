@@ -374,14 +374,18 @@
                         $temTel      = $qtdTel > 0;
                         $respTel     = $cMap['telefone']['teve_resposta'] ?? false;
 
-                        $statusFin   = $statusFinalizacaoMap[$inscricao->id] ?? ['tipo' => null, 'data' => null];
-                        $corHex      = $inscricao->statusInscricao->cor ?? '#9CA3AF';
+                        $statusFin        = $statusFinalizacaoMap[$inscricao->id] ?? ['tipo' => null, 'data' => null];
+                        $statusInfo       = $statusMap[$inscricao->status_inscricao_id] ?? null;
+                        $corHex           = $statusInfo['cor'] ?? '#9CA3AF';
+                        $statusNome       = $statusInfo['nome'] ?? 'Pendente';
+                        $cursoNome        = $inscricao->curso_id ? ($cursosTodosMap[$inscricao->curso_id] ?? 'Não selecionado') : 'Não selecionado';
+                        $unidadeNome      = $inscricao->unidade_id ? ($unidadesTodasMap[$inscricao->unidade_id] ?? '-') : '-';
+                        $statusDocCiclo   = $inscricao->ciclo_id ? ($ciclosDocMap[$inscricao->ciclo_id] ?? null) : null;
                         $isMatriculadoRow = $inscricao->student_id ? (bool) ($matriculadosMap[$inscricao->student_id] ?? false) : false;
 
                         $podeEnviarDocsLinha = !$inscricao->legado
-                            && $inscricao->ciclo
-                            && !empty($inscricao->ciclo->status_documentacao_id)
-                            && (int) $inscricao->status_inscricao_id === (int) $inscricao->ciclo->status_documentacao_id;
+                            && !empty($statusDocCiclo)
+                            && (int) $inscricao->status_inscricao_id === (int) $statusDocCiclo;
                     @endphp
                     <tr wire:key="linha-inscricao-{{ $inscricao->id }}" class="bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800/50 transition-colors">
 
@@ -523,8 +527,8 @@
                         </td>
 
                         <td class="px-4 py-1.5 whitespace-nowrap">
-                            <div class="font-medium text-gray-700 text-[13px] dark:text-gray-300 truncate max-w-[150px]">{{ $inscricao->curso->nome ?? 'Não selecionado' }}</div>
-                            <div class="text-[11px] text-gray-400 truncate max-w-[150px]">{{ $inscricao->unidade->nome ?? '-' }}</div>
+                            <div class="font-medium text-gray-700 text-[13px] dark:text-gray-300 truncate max-w-[150px]">{{ $cursoNome }}</div>
+                            <div class="text-[11px] text-gray-400 truncate max-w-[150px]">{{ $unidadeNome }}</div>
                         </td>
 
                         <td class="px-4 py-1.5 text-[13px] text-gray-600 dark:text-gray-400 whitespace-nowrap">
@@ -556,7 +560,7 @@
                         <td class="px-4 py-1.5 whitespace-nowrap">
                             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider rounded border" style="background-color: {{ $corHex }}10; color: {{ $corHex }}; border-color: {{ $corHex }}30;">
                                 <span class="w-1.5 h-1.5 rounded-full" style="background-color: {{ $corHex }};"></span>
-                                {{ $inscricao->statusInscricao->nome ?? 'Pendente' }}
+                                {{ $statusNome }}
                             </span>
                         </td>
 
@@ -1231,10 +1235,7 @@
     {{-- MODAL SOLICITAR ALTERAÇÃO (CICLO BLOQUEADO) --}}
     @if($modalSolicitarAlteracaoAberto)
         @php
-            $inscricoesModal = \App\Models\Inscricao::select(['id', 'nome', 'cpf', 'curso_id', 'unidade_id'])
-                ->with(['curso:id,nome', 'unidade:id,nome'])
-                ->whereIn('id', $inscricoesParaSolicitar)
-                ->get();
+            $inscricoesModal = $this->inscricoesSolicitacaoModal;
         @endphp
         <div class="fixed inset-0 z-[120] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-4">
             <div class="card !w-full !max-w-2xl !p-0 shadow-2xl overflow-hidden bg-white dark:bg-gray-800 flex flex-col max-h-[90vh]">
