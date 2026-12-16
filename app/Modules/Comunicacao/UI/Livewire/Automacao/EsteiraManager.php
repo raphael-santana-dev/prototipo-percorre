@@ -20,6 +20,17 @@ class EsteiraManager extends Component
     public string $filtro_status = '';
     public string $filtro_publico = '';
 
+    // Modal de Reinício da Esteira
+    public bool $modalReiniciarAberto = false;
+    public ?int $esteiraReiniciarId = null;
+    public string $esteiraReiniciarNome = '';
+    public bool $reiniciarIgnorarAntiSpam = true;
+    public bool $reiniciarIgnorarGatilhoPrimeiraEtapa = true;
+    public bool $reiniciarIncluirRetroativos = true;
+    public bool $reiniciarDispararAgora = true;
+    public int $reiniciarTotalDisparosAtuais = 0;
+    public int $reiniciarTotalElegiveis = 0;
+
     public function mount()
     {
         $this->autorizarTela('comunicacao.esteira_disparo.listar', 'esteiras de disparo');
@@ -29,7 +40,6 @@ class EsteiraManager extends Component
             ['label' => 'Automações', 'url' => route('automacoes.index')],
             ['label' => 'Esteiras de Disparo', 'url' => route('esteiras.index')],
         ];
-        $this->permiteGrid = false;
     }
 
     public function updating($nomePropriedade)
@@ -68,6 +78,79 @@ class EsteiraManager extends Component
         $this->dispatch('sucesso', msg: "Processamento manual executado! {$enviados} disparo(s) enviado(s) para a fila.");
     }
 
+    private function autorizarReinicioEsteira(): bool
+    {
+        $u     = auth()->user();
+        $isDev = $u?->hasRole('dev') ?? false;
+
+        $permitido = (feature('comunicacao.esteira_disparo.editar') && ($isDev || ($u && $u->can('comunicacao.esteira_disparo.editar'))))
+            || (feature('comunicacao.esteira_disparo.reenviar') && ($isDev || ($u && $u->can('comunicacao.esteira_disparo.reenviar'))));
+
+        if (!$permitido) {
+            $this->dispatch('erro', msg: 'Você não possui permissão para reiniciar e reenviar esta esteira.');
+            return false;
+        }
+
+        return true;
+    }
+
+    public function abrirModalReiniciar(int $id): void
+    {
+        if (!$this->autorizarReinicioEsteira()) {
+            return;
+        }
+
+        $esteira   = EsteiraComunicacao::with(['etapas.template', 'ciclo', 'formulario'])->findOrFail($id);
+        $condicoes = is_array($esteira->condicoes) ? $esteira->condicoes : [];
+
+        $this->esteiraReiniciarId                   = $esteira->id;
+        $this->esteiraReiniciarNome                 = (string) $esteira->nome;
+        $this->reiniciarIgnorarAntiSpam             = true;
+        $this->reiniciarIgnorarGatilhoPrimeiraEtapa = true;
+        $this->reiniciarIncluirRetroativos          = (bool) ($condicoes['incluir_retroativos'] ?? true);
+        $this->reiniciarDispararAgora               = true;
+        $this->reiniciarTotalDisparosAtuais         = EsteiraDisparo::where('esteira_id', $esteira->id)->count();
+        $this->reiniciarTotalElegiveis              = EsteiraComunicacaoService::contarPublicoElegivel($esteira);
+        $this->modalReiniciarAberto                 = true;
+    }
+
+    public function fecharModalReiniciar(): void
+    {
+        $this->modalReiniciarAberto = false;
+        $this->esteiraReiniciarId   = null;
+        $this->esteiraReiniciarNome = '';
+    }
+
+    public function confirmarReinicioEsteira(): void
+    {
+        if (!$this->autorizarReinicioEsteira() || !$this->esteiraReiniciarId) {
+            return;
+        }
+
+        $resultado = EsteiraComunicacaoService::reiniciarEsteira(
+            esteiraId: $this->esteiraReiniciarId,
+            ignorarAntiSpam: $this->reiniciarIgnorarAntiSpam,
+            ignorarGatilhoPrimeiraEtapa: $this->reiniciarIgnorarGatilhoPrimeiraEtapa,
+            incluirRetroativos: $this->reiniciarIncluirRetroativos,
+            dispararAgora: $this->reiniciarDispararAgora
+        );
+
+        $nomeEsteira = $this->esteiraReiniciarNome;
+        $this->fecharModalReiniciar();
+
+        $partes = ["{$resultado['disparos_removidos']} registro(s) limpo(s)"];
+        if ($resultado['jobs_removidos'] > 0) {
+            $partes[] = "{$resultado['jobs_removidos']} job(s) pendente(s) cancelado(s)";
+        }
+
+        if ($this->reiniciarDispararAgora) {
+            $partes[] = "{$resultado['novos_disparos']} novo(s) disparo(s) colocado(s) na fila";
+            $this->dispatch('sucesso', msg: "Esteira '{$nomeEsteira}' reiniciada! " . implode(' • ', $partes) . '.');
+        } else {
+            $this->dispatch('sucesso', msg: "Esteira '{$nomeEsteira}' reiniciada e pausada na 1ª etapa! " . implode(' • ', $partes) . '.');
+        }
+    }
+
     public function excluir(int $id): void
     {
         if (!$this->autorizarAcao('comunicacao.esteira_disparo.excluir', 'excluir esteira de disparo')) {
@@ -87,7 +170,7 @@ class EsteiraManager extends Component
             ['key' => 'progresso_etapa', 'label' => 'Etapa Atual / Situação', 'sortable' => false, 'class' => 'text-center'],
             ['key' => 'disparos', 'label' => 'Disparos Realizados', 'sortable' => false, 'class' => 'text-center'],
             ['key' => 'status', 'label' => 'Status', 'sortable' => true, 'class' => 'text-center w-28'],
-            ['key' => 'acoes', 'label' => 'Ações', 'sortable' => false, 'class' => 'text-right w-32'],
+            ['key' => 'acoes', 'label' => 'Ações', 'sortable' => false, 'class' => 'text-right w-36'],
         ];
     }
 

@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class EsteiraComunicacaoService
 {
@@ -136,7 +137,6 @@ class EsteiraComunicacaoService
      */
     public static function processarEsteirasAtivas(): int
     {
-        $agora = now();
         $totalEnviados = 0;
 
         $esteiras = EsteiraComunicacao::with(['etapas.template', 'ciclo', 'formulario'])
@@ -144,118 +144,122 @@ class EsteiraComunicacaoService
             ->get();
 
         foreach ($esteiras as $esteira) {
-            // Se configurado para horário comercial (08h às 20h), aguarda a janela
-            if ($esteira->apenas_horario_comercial && ($agora->hour < 8 || $agora->hour >= 20)) {
+            $totalEnviados += self::processarEsteira($esteira);
+        }
+
+        return $totalEnviados;
+    }
+
+    /**
+     * Processa uma esteira específica em ordem de etapas.
+     * Permite ignorar o gatilho/prazo da 1ª etapa, a trava anti-spam e o horário comercial
+     * quando acionado manualmente pelo reinício da esteira.
+     */
+    public static function processarEsteira(
+        EsteiraComunicacao $esteira,
+        bool $ignorarGatilhoPrimeiraEtapa = false,
+        bool $ignorarAntiSpam = false,
+        bool $ignorarHorarioComercial = false
+    ): int {
+        $agora         = now();
+        $totalEnviados = 0;
+
+        if (!$ignorarHorarioComercial && $esteira->apenas_horario_comercial && ($agora->hour < 8 || $agora->hour >= 20)) {
+            return 0;
+        }
+
+        $etapas = $esteira->etapas->sortBy('ordem')->values();
+        if ($etapas->isEmpty()) {
+            return 0;
+        }
+
+        $universo = self::obterUniversoBase($esteira);
+        if ($universo->isEmpty()) {
+            return 0;
+        }
+
+        $condEsteira          = is_array($esteira->condicoes) ? $esteira->condicoes : [];
+        $forcarReenvioEfetivo = $ignorarAntiSpam || (bool) ($condEsteira['ignorar_antispam'] ?? false);
+        $etapaAnterior        = null;
+
+        foreach ($etapas as $idx => $etapa) {
+            $ehPrimeiraEtapa   = ($idx === 0);
+            $pularGatilhoEtapa = $ehPrimeiraEtapa && $ignorarGatilhoPrimeiraEtapa;
+
+            if (!$etapa->template) {
+                $etapaAnterior = $etapa;
                 continue;
             }
 
-            $etapas = $esteira->etapas->sortBy('ordem')->values();
-            if ($etapas->isEmpty()) {
+            if (!$pularGatilhoEtapa && $etapa->tipo_agendamento === 'data_fixa' && (!$etapa->data_disparo || $agora->lt($etapa->data_disparo))) {
+                $etapaAnterior = $etapa;
                 continue;
             }
 
-            // Obtém os candidatos/usuários que pertencem ao universo da esteira
-            $universo = self::obterUniversoBase($esteira);
-            if ($universo->isEmpty()) {
-                continue;
-            }
+            $canalEtapa = $etapa->canal_disparo ?: ($etapa->template->canal ?? 'email');
 
-            $etapaAnterior = null;
-
-            foreach ($etapas as $etapa) {
-                if (!$etapa->template) {
-                    $etapaAnterior = $etapa;
+            foreach ($universo as $item) {
+                if (($item['entidade_tipo'] ?? '') === 'inscricao' && (bool) ($item['inscricao']?->legado ?? false)) {
                     continue;
                 }
 
-                // Se a etapa é de data fixa sem data definida ou ainda no futuro, aguarda
-                if ($etapa->tipo_agendamento === 'data_fixa' && (!$etapa->data_disparo || $agora->lt($etapa->data_disparo))) {
-                    $etapaAnterior = $etapa;
+                if (!self::contatoCompativelComCanalEtapa($item, $canalEtapa)) {
                     continue;
                 }
 
-                $canalEtapa = $etapa->canal_disparo ?: ($etapa->template->canal ?? 'email');
+                $chaveDestinatario = self::resolverChaveDestinatario($item);
+                if ($chaveDestinatario === '') {
+                    continue;
+                }
 
-                foreach ($universo as $item) {
-                    // Nunca dispara comunicação de esteira para inscrições marcadas como legado
-                    if (($item['entidade_tipo'] ?? '') === 'inscricao' && (bool) ($item['inscricao']?->legado ?? false)) {
+                $entidadeId = $item['entidade_id'] ?? 0;
+
+                // 1. Verifica se esta etapa já foi processada para este destinatário
+                $jaProcessado = EsteiraDisparo::where('esteira_id', $esteira->id)
+                    ->where('etapa_id', $etapa->id)
+                    ->where('destinatario_email', $chaveDestinatario)
+                    ->where('entidade_id', $entidadeId)
+                    ->exists();
+
+                if ($jaProcessado) {
+                    continue;
+                }
+
+                // 1.1. Avalia regras de agendamento (pode ser ignorado na 1ª etapa ao reiniciar)
+                if ($pularGatilhoEtapa) {
+                    if ($etapa->tipo_agendamento === 'inscricao_incompleta' && (int) ($item['etapa_atual'] ?? 1) >= 99) {
                         continue;
                     }
+                } elseif (!self::avaliarAgendamentoEtapa($esteira, $etapa, $item, $agora)) {
+                    continue;
+                }
 
-                    // Valida o destino conforme o canal real da etapa (libera contatos sem e-mail para WhatsApp)
-                    if (!self::contatoCompativelComCanalEtapa($item, $canalEtapa)) {
-                        continue;
-                    }
-
-                    $chaveDestinatario = self::resolverChaveDestinatario($item);
-                    if ($chaveDestinatario === '') {
-                        continue;
-                    }
-
-                    $entidadeId = $item['entidade_id'] ?? 0;
-
-                    // 1. Verifica se esta etapa já foi processada para este destinatário
-                    $jaProcessado = EsteiraDisparo::where('esteira_id', $esteira->id)
-                        ->where('etapa_id', $etapa->id)
+                // 2. Se for Etapa > 1, verifica dependência de tempo e engajamento da Etapa Anterior
+                if (!$ehPrimeiraEtapa && $etapaAnterior) {
+                    $disparoAnterior = EsteiraDisparo::where('esteira_id', $esteira->id)
+                        ->where('etapa_id', $etapaAnterior->id)
                         ->where('destinatario_email', $chaveDestinatario)
                         ->where('entidade_id', $entidadeId)
-                        ->exists();
+                        ->where('status', 'enviado')
+                        ->first();
 
-                    if ($jaProcessado) {
+                    if (!$disparoAnterior || !$disparoAnterior->enviado_em) {
                         continue;
                     }
 
-                    // 1.1. Avalia regras de agendamento baseadas em inscrição, ciclo, matrícula ou fases
-                    if (!self::avaliarAgendamentoEtapa($esteira, $etapa, $item, $agora)) {
-                        continue;
-                    }
+                    if ($etapa->tipo_agendamento === 'apos_etapa_anterior') {
+                        $atraso       = max(1, (int) $etapa->atraso_valor);
+                        $dataPrevista = ($etapa->atraso_unidade === 'horas')
+                            ? $disparoAnterior->enviado_em->copy()->addHours($atraso)
+                            : $disparoAnterior->enviado_em->copy()->addDays($atraso);
 
-                    // 2. Se for Etapa > 1, verifica dependência de tempo e engajamento da Etapa Anterior
-                    if ($etapa->ordem > 1 && $etapaAnterior) {
-                        $disparoAnterior = EsteiraDisparo::where('esteira_id', $esteira->id)
-                            ->where('etapa_id', $etapaAnterior->id)
-                            ->where('destinatario_email', $chaveDestinatario)
-                            ->where('entidade_id', $entidadeId)
-                            ->where('status', 'enviado')
-                            ->first();
-
-                        // Só avança para a Etapa N se já tiver recebido a Etapa N-1
-                        if (!$disparoAnterior || !$disparoAnterior->enviado_em) {
-                            continue;
-                        }
-
-                        // Verifica o atraso relativo ("X dias/horas após o disparo da etapa anterior")
-                        if ($etapa->tipo_agendamento === 'apos_etapa_anterior') {
-                            $atraso = max(1, (int) $etapa->atraso_valor);
-                            $dataPrevista = ($etapa->atraso_unidade === 'horas')
-                                ? $disparoAnterior->enviado_em->copy()->addHours($atraso)
-                                : $disparoAnterior->enviado_em->copy()->addDays($atraso);
-
-                            if ($agora->lt($dataPrevista)) {
-                                continue; // Ainda não deu o prazo de X dias/horas para este usuário específico
-                            }
-                        }
-
-                        // Verifica Filtro de Engajamento da Etapa Anterior (Abertura / Leitura WhatsApp / Clique / Link Específico)
-                        $avaliacaoEng = self::avaliarEngajamentoAnterior($etapa, $etapaAnterior, $disparoAnterior);
-                        if (!$avaliacaoEng['atende']) {
-                            EsteiraDisparo::create([
-                                'esteira_id'         => $esteira->id,
-                                'etapa_id'           => $etapa->id,
-                                'destinatario_email' => $chaveDestinatario,
-                                'destinatario_nome'  => $item['nome'] ?? null,
-                                'entidade_tipo'      => $item['entidade_tipo'],
-                                'entidade_id'        => $entidadeId,
-                                'status'             => 'ignorado_engajamento',
-                                'motivo_status'      => $avaliacaoEng['motivo'],
-                                'enviado_em'         => $agora,
-                            ]);
+                        if ($agora->lt($dataPrevista)) {
                             continue;
                         }
                     }
 
-                    // 3. Verifica Condição de Saída (Conversão alcançada)
-                    if (self::atingiuCondicaoSaida($esteira, $item)) {
+                    $avaliacaoEng = self::avaliarEngajamentoAnterior($etapa, $etapaAnterior, $disparoAnterior);
+                    if (!$avaliacaoEng['atende']) {
                         EsteiraDisparo::create([
                             'esteira_id'         => $esteira->id,
                             'etapa_id'           => $etapa->id,
@@ -263,43 +267,123 @@ class EsteiraComunicacaoService
                             'destinatario_nome'  => $item['nome'] ?? null,
                             'entidade_tipo'      => $item['entidade_tipo'],
                             'entidade_id'        => $entidadeId,
-                            'status'             => 'ignorado_saida',
-                            'motivo_status'      => 'Destinatário atingiu a meta/condição de saída da esteira.',
+                            'status'             => 'ignorado_engajamento',
+                            'motivo_status'      => $avaliacaoEng['motivo'],
                             'enviado_em'         => $agora,
                         ]);
                         continue;
                     }
-
-                    // 4. Verifica se atende às condições da Esteira e da Etapa atual
-                    if ($etapa->ordem === 1 || $esteira->revalidar_condicoes_no_envio) {
-                        if (!self::atendeCondicoes($esteira, $etapa, $item)) {
-                            if ($etapa->ordem > 1) {
-                                EsteiraDisparo::create([
-                                    'esteira_id'         => $esteira->id,
-                                    'etapa_id'           => $etapa->id,
-                                    'destinatario_email' => $chaveDestinatario,
-                                    'destinatario_nome'  => $item['nome'] ?? null,
-                                    'entidade_tipo'      => $item['entidade_tipo'],
-                                    'entidade_id'        => $entidadeId,
-                                    'status'             => 'ignorado_condicao',
-                                    'motivo_status'      => 'Destinatário não se encontra mais nas condições exigidas pela etapa.',
-                                    'enviado_em'         => $agora,
-                                ]);
-                            }
-                            continue;
-                        }
-                    }
-
-                    // 5. Executa o Disparo da Etapa
-                    self::executarDisparoEtapa($esteira, $etapa, $item, $chaveDestinatario, $entidadeId);
-                    $totalEnviados++;
                 }
 
-                $etapaAnterior = $etapa;
+                // 3. Verifica Condição de Saída (Conversão alcançada)
+                if (self::atingiuCondicaoSaida($esteira, $item)) {
+                    EsteiraDisparo::create([
+                        'esteira_id'         => $esteira->id,
+                        'etapa_id'           => $etapa->id,
+                        'destinatario_email' => $chaveDestinatario,
+                        'destinatario_nome'  => $item['nome'] ?? null,
+                        'entidade_tipo'      => $item['entidade_tipo'],
+                        'entidade_id'        => $entidadeId,
+                        'status'             => 'ignorado_saida',
+                        'motivo_status'      => 'Destinatário atingiu a meta/condição de saída da esteira.',
+                        'enviado_em'         => $agora,
+                    ]);
+                    continue;
+                }
+
+                // 4. Verifica se atende às condições da Esteira e da Etapa atual
+                if ($ehPrimeiraEtapa || $esteira->revalidar_condicoes_no_envio) {
+                    if (!self::atendeCondicoes($esteira, $etapa, $item)) {
+                        if (!$ehPrimeiraEtapa) {
+                            EsteiraDisparo::create([
+                                'esteira_id'         => $esteira->id,
+                                'etapa_id'           => $etapa->id,
+                                'destinatario_email' => $chaveDestinatario,
+                                'destinatario_nome'  => $item['nome'] ?? null,
+                                'entidade_tipo'      => $item['entidade_tipo'],
+                                'entidade_id'        => $entidadeId,
+                                'status'             => 'ignorado_condicao',
+                                'motivo_status'      => 'Destinatário não se encontra mais nas condições exigidas pela etapa.',
+                                'enviado_em'         => $agora,
+                            ]);
+                        }
+                        continue;
+                    }
+                }
+
+                // 5. Executa o Disparo da Etapa
+                self::executarDisparoEtapa($esteira, $etapa, $item, $chaveDestinatario, $entidadeId, $forcarReenvioEfetivo);
+                $totalEnviados++;
             }
+
+            $etapaAnterior = $etapa;
         }
 
         return $totalEnviados;
+    }
+
+    /**
+     * Reinicia uma esteira para a 1ª etapa: limpa jobs pendentes dessa esteira na fila,
+     * remove o histórico em esteira_disparos, aplica as opções de anti-spam/retroatividade
+     * e opcionalmente já dispara a 1ª etapa imediatamente.
+     */
+    public static function reiniciarEsteira(
+        int $esteiraId,
+        bool $ignorarAntiSpam = true,
+        bool $ignorarGatilhoPrimeiraEtapa = false,
+        bool $incluirRetroativos = false,
+        bool $dispararAgora = true
+    ): array {
+        $esteira = EsteiraComunicacao::with(['etapas.template', 'ciclo', 'formulario'])->findOrFail($esteiraId);
+
+        $jobsRemovidos     = 0;
+        $disparosRemovidos = 0;
+
+        DB::transaction(function () use (
+            $esteira,
+            $ignorarAntiSpam,
+            $ignorarGatilhoPrimeiraEtapa,
+            $incluirRetroativos,
+            $dispararAgora,
+            &$jobsRemovidos,
+            &$disparosRemovidos
+        ) {
+            if (Schema::hasTable('jobs')) {
+                $jobsRemovidos = DB::table('jobs')
+                    ->where('payload', 'like', "%esteira.{$esteira->id}.etapa.%")
+                    ->delete();
+            }
+
+            $disparosRemovidos = EsteiraDisparo::where('esteira_id', $esteira->id)->delete();
+
+            $condicoes                        = is_array($esteira->condicoes) ? $esteira->condicoes : [];
+            $condicoes['ignorar_antispam']    = $ignorarAntiSpam;
+            $condicoes['incluir_retroativos'] = $ignorarGatilhoPrimeiraEtapa ? true : $incluirRetroativos;
+            $condicoes['reiniciada_em']       = now()->toDateTimeString();
+            $condicoes['reiniciada_por']      = auth()->user()?->name ?? 'Sistema';
+
+            $esteira->condicoes = $condicoes;
+            $esteira->status    = $dispararAgora;
+            $esteira->save();
+        });
+
+        $novosDisparos = 0;
+        if ($dispararAgora) {
+            $esteira->refresh()->load(['etapas.template', 'ciclo', 'formulario']);
+            $novosDisparos = self::processarEsteira(
+                $esteira,
+                ignorarGatilhoPrimeiraEtapa: $ignorarGatilhoPrimeiraEtapa,
+                ignorarAntiSpam: $ignorarAntiSpam,
+                ignorarHorarioComercial: true
+            );
+        }
+
+        return [
+            'disparos_removidos' => $disparosRemovidos,
+            'jobs_removidos'     => $jobsRemovidos,
+            'novos_disparos'     => $novosDisparos,
+            'esteira_ativa'      => (bool) $esteira->status,
+        ];
     }
 
     /**
@@ -1243,11 +1327,14 @@ class EsteiraComunicacaoService
         EsteiraEtapa $etapa,
         array $item,
         string $chaveDestinatario,
-        int $entidadeId
+        int $entidadeId,
+        bool $forcarReenvio = false
     ): void {
-        $inscricao     = $item['inscricao'] ?? null;
-        $emailValido   = self::normalizarEmail($item['email'] ?? null);
-        $telefoneLimpo = self::normalizarTelefone($item['telefone'] ?? ($inscricao?->celular ?? null));
+        $inscricao         = $item['inscricao'] ?? null;
+        $emailValido       = self::normalizarEmail($item['email'] ?? null);
+        $telefoneLimpo     = self::normalizarTelefone($item['telefone'] ?? ($inscricao?->celular ?? null));
+        $condEsteira       = is_array($esteira->condicoes) ? $esteira->condicoes : [];
+        $deveForcarReenvio = $forcarReenvio || (bool) ($condEsteira['ignorar_antispam'] ?? false);
 
         // Mescla as respostas do formulário/inscrição com as variáveis de contexto da Esteira
         $contextoEnvio = array_merge($item['dados_dinamicos'] ?? [], [
@@ -1259,6 +1346,10 @@ class EsteiraComunicacaoService
             'url_formulario'     => $item['url_formulario'] ?? '',
             'variaveis_mapeadas' => $etapa->condicoes_etapa['variaveis_map'] ?? [],
         ]);
+
+        if ($deveForcarReenvio) {
+            $contextoEnvio['forcar_reenvio'] = true;
+        }
 
         if ($telefoneLimpo !== '') {
             $contextoEnvio['celular']  = $telefoneLimpo;
@@ -1314,7 +1405,8 @@ class EsteiraComunicacaoService
             $inscricao,
             $contextoEnvio,
             $eventoGatilho,
-            $canalEtapa
+            $canalEtapa,
+            $deveForcarReenvio
         );
     }
 

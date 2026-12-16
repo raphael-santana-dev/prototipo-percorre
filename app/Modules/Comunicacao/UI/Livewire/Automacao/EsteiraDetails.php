@@ -23,6 +23,15 @@ class EsteiraDetails extends Component
     public string $filtro_data_inicio = '';
     public string $filtro_data_fim = '';
 
+    // Modal de Reinício da Esteira
+    public bool $modalReiniciarAberto = false;
+    public bool $reiniciarIgnorarAntiSpam = true;
+    public bool $reiniciarIgnorarGatilhoPrimeiraEtapa = true;
+    public bool $reiniciarIncluirRetroativos = true;
+    public bool $reiniciarDispararAgora = true;
+    public int $reiniciarTotalDisparosAtuais = 0;
+    public int $reiniciarTotalElegiveis = 0;
+
     public function mount($id)
     {
         $this->autorizarTela('comunicacao.esteira_disparo.detalhar', 'detalhes da esteira de disparo');
@@ -67,6 +76,75 @@ class EsteiraDetails extends Component
 
         $enviados = EsteiraComunicacaoService::processarEsteirasAtivas();
         $this->dispatch('sucesso', msg: "Verificação executada! {$enviados} novo(s) disparo(s) processado(s).");
+    }
+
+    private function autorizarReinicioEsteira(): bool
+    {
+        $u     = auth()->user();
+        $isDev = $u?->hasRole('dev') ?? false;
+
+        $permitido = (feature('comunicacao.esteira_disparo.editar') && ($isDev || ($u && $u->can('comunicacao.esteira_disparo.editar'))))
+            || (feature('comunicacao.esteira_disparo.reenviar') && ($isDev || ($u && $u->can('comunicacao.esteira_disparo.reenviar'))));
+
+        if (!$permitido) {
+            $this->dispatch('erro', msg: 'Você não possui permissão para reiniciar e reenviar esta esteira.');
+            return false;
+        }
+
+        return true;
+    }
+
+    public function abrirModalReiniciar(): void
+    {
+        if (!$this->autorizarReinicioEsteira()) {
+            return;
+        }
+
+        $condicoes = is_array($this->esteira->condicoes) ? $this->esteira->condicoes : [];
+
+        $this->reiniciarIgnorarAntiSpam             = true;
+        $this->reiniciarIgnorarGatilhoPrimeiraEtapa = true;
+        $this->reiniciarIncluirRetroativos          = (bool) ($condicoes['incluir_retroativos'] ?? true);
+        $this->reiniciarDispararAgora               = true;
+        $this->reiniciarTotalDisparosAtuais         = EsteiraDisparo::where('esteira_id', $this->esteira->id)->count();
+        $this->reiniciarTotalElegiveis              = EsteiraComunicacaoService::contarPublicoElegivel($this->esteira);
+        $this->modalReiniciarAberto                 = true;
+    }
+
+    public function fecharModalReiniciar(): void
+    {
+        $this->modalReiniciarAberto = false;
+    }
+
+    public function confirmarReinicioEsteira(): void
+    {
+        if (!$this->autorizarReinicioEsteira()) {
+            return;
+        }
+
+        $resultado = EsteiraComunicacaoService::reiniciarEsteira(
+            esteiraId: $this->esteira->id,
+            ignorarAntiSpam: $this->reiniciarIgnorarAntiSpam,
+            ignorarGatilhoPrimeiraEtapa: $this->reiniciarIgnorarGatilhoPrimeiraEtapa,
+            incluirRetroativos: $this->reiniciarIncluirRetroativos,
+            dispararAgora: $this->reiniciarDispararAgora
+        );
+
+        $this->esteira->refresh()->load(['etapas.template', 'ciclo', 'formulario']);
+        $this->modalReiniciarAberto = false;
+        $this->resetPage();
+
+        $partes = ["{$resultado['disparos_removidos']} registro(s) limpo(s)"];
+        if ($resultado['jobs_removidos'] > 0) {
+            $partes[] = "{$resultado['jobs_removidos']} job(s) pendente(s) cancelado(s)";
+        }
+
+        if ($this->reiniciarDispararAgora) {
+            $partes[] = "{$resultado['novos_disparos']} novo(s) disparo(s) colocado(s) na fila";
+            $this->dispatch('sucesso', msg: 'Esteira reiniciada! ' . implode(' • ', $partes) . '.');
+        } else {
+            $this->dispatch('sucesso', msg: 'Esteira reiniciada e pausada na 1ª etapa! ' . implode(' • ', $partes) . '.');
+        }
     }
 
     public function reenviarEtapa(int $disparoId): void
@@ -135,7 +213,6 @@ class EsteiraDetails extends Component
 
         $disparo = EsteiraDisparo::with(['etapa.template'])->findOrFail($disparoId);
 
-        // Localiza o registro correspondente em Comunicados para detalhar leituras e cliques
         $log = $disparo->comunicado_id
             ? Comunicado::with('eventos')->find($disparo->comunicado_id)
             : Comunicado::with('eventos')
