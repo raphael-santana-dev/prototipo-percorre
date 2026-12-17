@@ -83,9 +83,7 @@
             :headers="$this->headers" 
             :registros="$registros"
             :ordenacaoCampo="$ordenacaoCampo"
-            :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="$permiteGrid"
-            :modoExibicao="$modoExibicao">
+            :ordenacaoDirecao="$ordenacaoDirecao">
             
             @forelse($registros as $task)
                 @php $visual = $task->status_visual; @endphp

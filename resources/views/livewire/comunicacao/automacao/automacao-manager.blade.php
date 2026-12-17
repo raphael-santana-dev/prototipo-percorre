@@ -5,29 +5,21 @@
 @endphp
 
 <div class="w-full relative">
-    
-    <x-page-header 
-        title="Automações e Gatilhos" 
-        subtitle="Disparos acionados por eventos do sistema"
+
+    <x-comunicacao-nav active="automacoes" />
+
+    <x-page-header
+        title="Automações e Gatilhos"
+        subtitle="Disparos imediatos de 1 etapa acionados por eventos do sistema"
         icon="ph ph-lightning"
         badge=""
         :breadcrumbs="$breadcrumbs"
         :metricas="$metricas ?? null">
 
         <x-slot name="actions">
-            @if($pode('comunicacao.templates.listar'))
-                <a href="{{ route('templates.index') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    Templates
-                </a>
-            @endif
-            @if($pode('comunicacao.esteira_disparo.listar'))
-                <a href="{{ route('esteiras.index') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    Esteiras de Disparo
-                </a>
-            @endif
             @if($pode('comunicacao.esteira_disparo.criar'))
                 <a href="{{ route('esteiras.create') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    <i class="ph ph-plus"></i> Nova Esteira
+                    <i class="ph ph-git-merge"></i> Nova Esteira
                 </a>
             @endif
             @if($pode('comunicacao.automacao.criar'))
@@ -36,16 +28,13 @@
                 </a>
             @endif
         </x-slot>
-
     </x-page-header>
 
-    <x-table 
-        :headers="$this->headers" 
+    <x-table
+        :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         <x-slot name="search">
             <div class="relative w-full sm:w-72 shrink-0">
@@ -56,6 +45,16 @@
 
         <x-slot name="filters">
             <div class="flex flex-wrap items-center gap-2">
+                <div class="flex items-center h-9 px-2.5 rounded-lg border border-gray-200 bg-white dark:bg-gray-800 dark:border-gray-700">
+                    <span class="text-[11px] text-gray-400 mr-1.5">Canal:</span>
+                    <select wire:model.live="filtro_canal" class="border-none bg-transparent text-xs font-medium text-gray-700 dark:text-gray-200 focus:ring-0 py-0 pl-1 pr-6 cursor-pointer">
+                        <option value="">Todos</option>
+                        <option value="email">E-mail</option>
+                        <option value="whatsapp">WhatsApp</option>
+                        <option value="ambos">Ambos</option>
+                    </select>
+                </div>
+
                 <div class="flex items-center h-9 px-2.5 rounded-lg border border-gray-200 bg-white dark:bg-gray-800 dark:border-gray-700">
                     <span class="text-[11px] text-gray-400 mr-1.5">Status:</span>
                     <select wire:model.live="filtro_status" class="border-none bg-transparent text-xs font-medium text-gray-700 dark:text-gray-200 focus:ring-0 py-0 pl-1 pr-6 cursor-pointer">
@@ -74,20 +73,20 @@
                     </select>
                 </div>
 
-                @if($filtro_busca !== '' || $filtro_status !== '' || $filtro_acao !== '')
-                    <button wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 hover:text-gray-900 bg-gray-100 dark:bg-gray-800 rounded-lg transition">
+                @if($filtro_busca !== '' || $filtro_status !== '' || $filtro_acao !== '' || $filtro_canal !== '')
+                    <button type="button" wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 hover:text-gray-900 bg-gray-100 dark:bg-gray-800 rounded-lg transition">
                         Limpar
                     </button>
                 @endif
             </div>
         </x-slot>
-        
+
         @forelse($registros as $regra)
             <tr wire:key="auto-row-{{ $regra->id }}" class="hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors">
                 <td class="px-4 py-3 whitespace-nowrap text-xs font-mono text-gray-400">
                     #{{ str_pad($regra->id, 3, '0', STR_PAD_LEFT) }}
                 </td>
-                
+
                 <td class="px-4 py-3 whitespace-nowrap">
                     <div class="text-sm font-semibold text-gray-900 dark:text-white">{{ $regra->nome }}</div>
                     <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
@@ -99,10 +98,15 @@
                     </div>
                 </td>
 
-                <td class="px-4 py-3 whitespace-nowrap">
+                <td class="px-4 py-3">
                     <code class="px-2 py-1 text-xs font-mono rounded bg-gray-100 text-gray-700 border border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700">
                         {{ $regra->evento_gatilho }}
                     </code>
+                    @if(isset($gatilhosLabels[$regra->evento_gatilho]))
+                        <div class="text-[11px] text-gray-400 mt-0.5 truncate max-w-xs" title="{{ $gatilhosLabels[$regra->evento_gatilho] }}">
+                            {{ $gatilhosLabels[$regra->evento_gatilho] }}
+                        </div>
+                    @endif
                 </td>
 
                 <td class="px-4 py-3">
@@ -118,14 +122,12 @@
                                 <span class="text-xs font-medium text-gray-700 dark:text-gray-200 truncate max-w-xs">{{ $regra->template->nome }}</span>
                             @endif
 
-                            <span class="px-1.5 py-0.5 text-[10px] font-medium uppercase rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+                            <span class="px-1.5 py-0.5 text-[10px] font-medium uppercase rounded border {{ $canalTpl === 'whatsapp' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : ($canalTpl === 'ambos' ? 'bg-purpura-50 text-purpura-700 border-purpura-200' : 'bg-blue-50 text-blue-700 border-blue-200') }}">
                                 {{ $canalTpl === 'whatsapp' ? 'WPP' : ($canalTpl === 'ambos' ? 'Ambos' : 'E-mail') }}
                             </span>
                         </div>
                     @else
-                        <span class="text-xs text-red-600 font-medium">
-                            Template excluído
-                        </span>
+                        <span class="text-xs text-red-600 font-medium">Template excluído</span>
                     @endif
                 </td>
 
@@ -157,7 +159,7 @@
                             </a>
                         @endif
                         @if($pode('comunicacao.automacao.excluir'))
-                            <button wire:click="excluir({{ $regra->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir Regra" onclick="confirm('Excluir esta regra de automação permanentemente?') || event.stopImmediatePropagation()">
+                            <button type="button" wire:click="excluir({{ $regra->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir Regra" onclick="confirm('Excluir esta regra de automação permanentemente?') || event.stopImmediatePropagation()">
                                 <i class="text-base ph ph-trash"></i>
                             </button>
                         @endif

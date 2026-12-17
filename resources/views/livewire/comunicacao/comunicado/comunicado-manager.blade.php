@@ -4,7 +4,6 @@
     $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
 
     $perms = [
-        'monitor'   => $pode('comunicacao.monitor_emails.listar'),
         'cadastrar' => $pode('comunicacao.comunicados.cadastrar'),
         'detalhar'  => $pode('comunicacao.comunicados.detalhar'),
         'cancelar'  => $pode('comunicacao.comunicados.cancelar'),
@@ -13,6 +12,8 @@
 @endphp
 
 <div class="w-full relative font-sans">
+
+    <x-comunicacao-nav active="comunicados" />
 
     <x-page-header
         title="Histórico de Comunicados"
@@ -23,11 +24,6 @@
         :metricas="$metricas ?? null">
 
         <x-slot name="actions">
-            @if($perms['monitor'])
-                <a href="{{ route('monitor.emails') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    Monitor de Envios
-                </a>
-            @endif
             @if($perms['cadastrar'])
                 <a href="{{ route('comunicados.create') }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                     <i class="ph ph-plus"></i> Novo Disparo

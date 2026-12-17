@@ -79,9 +79,7 @@
             :headers="$this->headers" 
             :registros="$registros"
             :ordenacaoCampo="$ordenacaoCampo"
-            :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="$permiteGrid"
-            :modoExibicao="$modoExibicao">
+            :ordenacaoDirecao="$ordenacaoDirecao">
             
             @forelse($registros as $log)
                 @php $visual = $log->status_visual; @endphp

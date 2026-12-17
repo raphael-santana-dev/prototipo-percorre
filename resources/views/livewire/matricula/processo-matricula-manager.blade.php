@@ -85,9 +85,7 @@
             :headers="$this->headers"
             :registros="$registros"
             :ordenacaoCampo="$ordenacaoCampo"
-            :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="$permiteGrid"
-            :modoExibicao="$modoExibicao">
+            :ordenacaoDirecao="$ordenacaoDirecao">
 
             @forelse($registros as $inscricao)
                 <tr class="bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700 transition-colors">
@@ -168,7 +166,7 @@
             :registros="$revisoes"
             :ordenacaoCampo="$ordenacaoCampoRevisao"
             :ordenacaoDirecao="$ordenacaoDirecaoRevisao"
-            :permiteGrid="false"
+            
             modoExibicao="lista">
             
             @forelse($revisoes as $doc)

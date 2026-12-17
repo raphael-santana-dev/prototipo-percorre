@@ -76,6 +76,8 @@
         }
      }">
 
+    <x-comunicacao-nav active="comunicados" />
+
     <x-page-header
         title="Novo Disparo de Comunicado"
         subtitle="Escolha o canal (E-mail, WhatsApp ou Ambos), selecione o template e defina a audiência"

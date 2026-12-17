@@ -162,8 +162,6 @@ class RegistrationDetails extends Component
         $this->ordenacaoCampo   = 'total_preenchimentos';
         $this->ordenacaoDirecao = 'desc';
         $this->porPagina        = 10;
-        $this->permiteGrid      = false;
-        $this->modoExibicao     = 'lista';
     }
 
     /**

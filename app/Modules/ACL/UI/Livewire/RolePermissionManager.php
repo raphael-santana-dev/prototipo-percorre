@@ -44,7 +44,7 @@ class RolePermissionManager extends Component
             ['label' => 'Permissões: ' . strtoupper($this->roleName), 'url' => '#'],
         ];
 
-        $this->permiteGrid = false;
+        
     }
 
     public function getHeadersProperty()
