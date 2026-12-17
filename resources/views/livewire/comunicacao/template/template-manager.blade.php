@@ -4,22 +4,19 @@
     $pode = fn(string $chave) => feature($chave) && ($isDev || ($u && $u->can($chave)));
 @endphp
 
-<div class="p-6 max-w-7xl mx-auto font-sans space-y-5">
-    
-    <x-page-header 
-        title="Templates de Comunicação" 
+<div class="w-full relative font-sans space-y-5">
+
+    <x-comunicacao-nav active="templates" />
+
+    <x-page-header
+        title="Templates de Comunicação"
         subtitle="Modelos de mensagens para E-mail e WhatsApp (Suri)"
-        icon="ph ph-envelope-simple"
+        icon="ph ph-file-text"
         badge=""
-        :breadcrumbs="$breadcrumbs">
+        :breadcrumbs="$breadcrumbs"
+        :metricas="$metricas ?? null">
 
         <x-slot name="actions">
-            @if($pode('comunicacao.laboratorio_suri.acessar'))
-                <a href="{{ route('suri.dashboard') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    Laboratório Suri
-                </a>
-            @endif
-
             @if($pode('comunicacao.templates.criar'))
                 <a href="{{ route('templates.create') }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
                     <i class="ph ph-plus"></i> Novo Template
@@ -28,8 +25,8 @@
         </x-slot>
 
         <x-slot name="filters">
-            <div class="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="inline-flex items-center gap-1 bg-gray-100 dark:bg-gray-800 p-1 rounded-lg border border-gray-200 dark:border-gray-700">
+            <div class="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div class="inline-flex items-center gap-1 bg-gray-100 dark:bg-gray-800 p-1 rounded-lg border border-gray-200 dark:border-gray-700 self-start">
                     <button type="button"
                             wire:click="alternarAba('locais')"
                             class="px-3.5 py-1.5 rounded-md text-xs font-medium transition {{ $abaAtiva === 'locais' ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-600 dark:text-gray-400' }}">
@@ -45,19 +42,43 @@
                 </div>
 
                 @if($abaAtiva === 'locais')
-                    <div class="flex gap-2">
-                        <div class="relative w-64">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="relative w-full sm:w-60">
                             <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
                             <input wire:model.live.debounce.300ms="filtro_busca" type="text" placeholder="Buscar nome, assunto ou ID..." class="w-full pl-8 pr-3 h-9 rounded-lg border-gray-200 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-xs focus:ring-1 focus:ring-purpura-500">
                         </div>
-                        @if($filtro_busca !== '')
-                            <button wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 bg-gray-100 dark:bg-gray-800 rounded-lg hover:text-gray-900">
+
+                        @if($temCanal)
+                            <div class="flex items-center h-9 px-2.5 rounded-lg border border-gray-200 bg-white dark:bg-gray-800 dark:border-gray-700">
+                                <span class="text-[11px] text-gray-400 mr-1.5">Canal:</span>
+                                <select wire:model.live="filtro_canal" class="border-none bg-transparent text-xs font-medium text-gray-700 dark:text-gray-200 focus:ring-0 py-0 pl-1 pr-6 cursor-pointer">
+                                    <option value="">Todos</option>
+                                    <option value="email">E-mail</option>
+                                    <option value="whatsapp">WhatsApp</option>
+                                    <option value="ambos">Ambos</option>
+                                </select>
+                            </div>
+                        @endif
+
+                        @if($temStatus)
+                            <div class="flex items-center h-9 px-2.5 rounded-lg border border-gray-200 bg-white dark:bg-gray-800 dark:border-gray-700">
+                                <span class="text-[11px] text-gray-400 mr-1.5">Status:</span>
+                                <select wire:model.live="filtro_status" class="border-none bg-transparent text-xs font-medium text-gray-700 dark:text-gray-200 focus:ring-0 py-0 pl-1 pr-6 cursor-pointer">
+                                    <option value="">Todos</option>
+                                    <option value="1">Ativos</option>
+                                    <option value="0">Inativos</option>
+                                </select>
+                            </div>
+                        @endif
+
+                        @if($filtro_busca !== '' || $filtro_canal !== '' || $filtro_status !== '')
+                            <button type="button" wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 bg-gray-100 dark:bg-gray-800 rounded-lg hover:text-gray-900 transition">
                                 Limpar
                             </button>
                         @endif
                     </div>
                 @else
-                    <div class="flex gap-2">
+                    <div class="flex flex-wrap gap-2">
                         <input wire:model.live.debounce.250ms="buscaSuriRemoto" type="text" placeholder="Filtrar templates da Suri..." class="h-9 rounded-lg border-gray-200 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-xs w-60">
                         <button type="button" wire:click="carregarTemplatesDaSuri" wire:loading.attr="disabled" class="btn btn--secondary btn--small bg-white dark:bg-gray-800">
                             <i class="ph ph-arrows-clockwise" wire:loading.class="animate-spin" wire:target="carregarTemplatesDaSuri"></i>
@@ -71,21 +92,17 @@
     </x-page-header>
 
     @if($abaAtiva === 'locais')
-        {{-- ABA 1: TEMPLATES LOCAIS DO SISTEMA --}}
-        <x-table 
-            :headers="$this->headers" 
+        <x-table
+            :headers="$this->headers"
             :registros="$registros"
             :ordenacaoCampo="$ordenacaoCampo"
-            :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="$permiteGrid"
-            :modoExibicao="$modoExibicao">
-            
+            :ordenacaoDirecao="$ordenacaoDirecao">
+
             @forelse($registros as $template)
                 @php
-                    $qtdAutomacoes = $template->automacoes_count ?? $template->automacoes()->count();
-                    $qtdEsteiras   = $template->esteira_etapas_count ?? $template->esteiraEtapas()->count();
-                    $totalUsos     = $qtdAutomacoes + $qtdEsteiras;
-                    $isAtivo       = (bool) ($template->status ?? true);
+                    $totalUsos = (int) ($template->automacoes_count ?? 0) + (int) ($template->esteira_etapas_count ?? 0);
+                    $isAtivo   = (bool) ($template->status ?? true);
+                    $canalTpl  = $template->canal ?? 'email';
                 @endphp
                 <tr wire:key="tpl-row-{{ $template->id }}" class="hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors {{ !$isAtivo ? 'opacity-60 bg-gray-50/40 dark:bg-gray-900/20' : '' }}">
                     <td class="px-4 py-3 whitespace-nowrap text-xs font-mono text-gray-400">
@@ -95,8 +112,7 @@
                         <div class="text-sm font-semibold text-gray-900 dark:text-white">{{ $template->nome }}</div>
                     </td>
                     <td class="px-4 py-3 whitespace-nowrap text-center">
-                        @php $canalTpl = $template->canal ?? 'email'; @endphp
-                        <span class="px-2 py-0.5 rounded text-[11px] font-medium uppercase border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
+                        <span class="px-2 py-0.5 rounded text-[11px] font-medium uppercase border {{ $canalTpl === 'whatsapp' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : ($canalTpl === 'ambos' ? 'bg-purpura-50 text-purpura-700 border-purpura-200' : 'bg-blue-50 text-blue-700 border-blue-200') }}">
                             {{ $canalTpl === 'whatsapp' ? 'WhatsApp' : ($canalTpl === 'ambos' ? 'Ambos' : 'E-mail') }}
                         </span>
                     </td>
@@ -109,14 +125,13 @@
                         @endif
                     </td>
 
-                    {{-- NOVA COLUNA: EM QUAIS AUTOMAÇÕES / ESTEIRAS ESTÁ SENDO USADO --}}
                     <td class="px-4 py-3 whitespace-nowrap text-center">
                         @if($totalUsos > 0)
                             @if($pode('comunicacao.templates.visuallizar'))
                                 <button type="button"
                                         wire:click="verUsoAutomacoes({{ $template->id }})"
                                         class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-purpura-50 text-purpura-700 border border-purpura-200 hover:bg-purpura-100 dark:bg-purpura-900/30 dark:text-purpura-300 dark:border-purpura-800 transition cursor-pointer"
-                                        title="Clique para visualizar em quais automações e esteiras este template está vinculado">
+                                        title="Visualizar em quais automações e esteiras este template está vinculado">
                                     <i class="ph ph-git-branch"></i>
                                     <span>{{ $totalUsos }} {{ $totalUsos === 1 ? 'vínculo' : 'vínculos' }}</span>
                                 </button>
@@ -131,7 +146,6 @@
                         @endif
                     </td>
 
-                    {{-- NOVA COLUNA: STATUS INTERNO (ATIVO / INATIVO) --}}
                     <td class="px-4 py-3 whitespace-nowrap text-center">
                         @if($pode('comunicacao.templates.status'))
                             <div class="inline-flex items-center gap-2">
@@ -149,7 +163,7 @@
 
                     <td class="px-4 py-3 text-right whitespace-nowrap">
                         <div class="flex items-center justify-end gap-1">
-                            @if(!$template->suri_template_id && in_array($template->canal ?? 'email', ['whatsapp', 'ambos']) && $pode('comunicacao.templates.editar'))
+                            @if(!$template->suri_template_id && in_array($canalTpl, ['whatsapp', 'ambos'], true) && $pode('comunicacao.templates.editar'))
                                 <button type="button"
                                         wire:click="sincronizarSuri({{ $template->id }})"
                                         wire:loading.attr="disabled"
@@ -194,21 +208,12 @@
 
     @else
         {{-- ABA 2: TEMPLATES RETORNADOS DA SURI --}}
-        @php
-            $mapaLocaisPorSuriId = \App\Modules\Comunicacao\Domain\Models\EmailTemplate::whereNotNull('suri_template_id')
-                ->get()
-                ->keyBy('suri_template_id');
-        @endphp
         <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
             <div class="px-5 py-3.5 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                <div>
-                    <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-700 dark:text-gray-200">
-                        Templates Retornados da Suri (<code class="font-mono text-[11px]">GET /api/templates</code>)
-                    </h3>
-                </div>
-                <span class="text-xs text-gray-500">
-                    {{ count($templatesSuriFiltrados) }} template(s)
-                </span>
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-700 dark:text-gray-200">
+                    Templates Retornados da Suri (<code class="font-mono text-[11px]">GET /api/templates</code>)
+                </h3>
+                <span class="text-xs text-gray-500">{{ count($templatesSuriFiltrados) }} template(s)</span>
             </div>
 
             @if($erroApiSuri)
@@ -233,21 +238,17 @@
                     <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                         @forelse($templatesSuriFiltrados as $tplSuri)
                             @php
-                                $suriId    = (string) ($tplSuri['id'] ?? $tplSuri['templateId'] ?? '');
-                                $suriTitle = (string) ($tplSuri['title'] ?? $tplSuri['name'] ?? 'Sem título');
-                                $suriBody  = (string) ($tplSuri['body'] ?? $tplSuri['text'] ?? '');
-                                $suriCat   = (string) ($tplSuri['category'] ?? 'MARKETING');
-                                $suriLang  = (string) ($tplSuri['language'] ?? 'pt_BR');
-                                $suriSt    = (string) ($tplSuri['status'] ?? $tplSuri['approvalStatus'] ?? 'N/A');
+                                $suriId            = (string) ($tplSuri['id'] ?? $tplSuri['templateId'] ?? '');
+                                $suriTitle         = (string) ($tplSuri['title'] ?? $tplSuri['name'] ?? 'Sem título');
+                                $suriBody          = (string) ($tplSuri['body'] ?? $tplSuri['text'] ?? '');
+                                $suriCat           = (string) ($tplSuri['category'] ?? 'MARKETING');
+                                $suriLang          = (string) ($tplSuri['language'] ?? 'pt_BR');
+                                $suriSt            = (string) ($tplSuri['status'] ?? $tplSuri['approvalStatus'] ?? 'N/A');
                                 $tplLocalVinculado = $mapaLocaisPorSuriId->get($suriId);
                             @endphp
                             <tr class="hover:bg-gray-50/70 dark:hover:bg-gray-800/40">
-                                <td class="px-4 py-3 font-mono text-gray-600 dark:text-gray-300">
-                                    {{ $suriId }}
-                                </td>
-                                <td class="px-4 py-3 font-semibold text-gray-900 dark:text-white">
-                                    {{ $suriTitle }}
-                                </td>
+                                <td class="px-4 py-3 font-mono text-gray-600 dark:text-gray-300">{{ $suriId }}</td>
+                                <td class="px-4 py-3 font-semibold text-gray-900 dark:text-white">{{ $suriTitle }}</td>
                                 <td class="px-4 py-3">
                                     <span class="px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 text-[10px] font-medium">{{ $suriCat }}</span>
                                     <span class="text-[10px] font-mono text-gray-400 ml-1">{{ $suriLang }}</span>
@@ -329,7 +330,7 @@
         </x-modal>
     @endif
 
-    {{-- INDICADOR VISUAL DE INTEGRAÇÃO SURI NO CANTO INFERIOR DIREITO --}}
+    {{-- INDICADOR VISUAL DE INTEGRAÇÃO SURI --}}
     <template x-teleport="body">
         <div class="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none font-sans">
             <div wire:loading.flex

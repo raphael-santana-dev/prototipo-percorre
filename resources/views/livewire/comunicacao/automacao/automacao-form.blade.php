@@ -5,12 +5,14 @@
 @endphp
 
 <div class="w-full relative">
-    
-    <x-page-header 
-        title="{{ $automacaoId ? 'Editar Regra de Automação' : 'Nova Regra de Automação' }}" 
-        subtitle="Defina o gatilho, a ação e o modelo de mensagem que será disparado"
+
+    <x-comunicacao-nav active="automacoes" />
+
+    <x-page-header
+        title="{{ $automacaoId ? 'Editar Regra de Automação' : 'Nova Regra de Automação' }}"
+        subtitle="Defina o gatilho, a ação e o modelo de mensagem disparado automaticamente (para sequências em várias etapas, use Esteiras)"
         icon="ph ph-lightning"
-        badge=""
+        badge="{{ $status ? 'Ativa' : 'Pausada' }}"
         :breadcrumbs="$breadcrumbs">
         <x-slot name="actions">
             <a href="{{ route('automacoes.index') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
@@ -20,10 +22,10 @@
     </x-page-header>
 
     <form wire:submit.prevent="salvar" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start mt-4">
-        
+
         <!-- COLUNA ESQUERDA: FORMULÁRIO UNIFICADO -->
         <div class="lg:col-span-7 xl:col-span-8 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-200 dark:divide-gray-700">
-            
+
             <!-- SEÇÃO 1: IDENTIFICAÇÃO E STATUS -->
             <div class="p-6 space-y-4">
                 <div class="flex items-center justify-between">
@@ -49,7 +51,7 @@
                 </div>
             </div>
 
-            <!-- SEÇÃO 2: EVENTO GATILHO E FILTRO AVANÇADO DE RESPOSTAS -->
+            <!-- SEÇÃO 2: EVENTO GATILHO E FILTRO AVANÇADO -->
             <div class="p-6 space-y-4">
                 <div>
                     <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Evento Gatilho</h3>
@@ -62,8 +64,12 @@
                     </label>
                     <select wire:model.live="evento_gatilho" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white px-3.5 py-2 text-sm focus:ring-1 focus:ring-purpura-500 focus:border-purpura-500">
                         <option value="">Selecione um evento...</option>
-                        @foreach($eventosDisponiveis as $chave => $label)
-                            <option value="{{ $chave }}">{{ $label }} ({{ $chave }})</option>
+                        @foreach($this->eventosAgrupados as $grupoEv => $listaEv)
+                            <optgroup label="{{ $grupoEv }}">
+                                @foreach($listaEv as $chave => $label)
+                                    <option value="{{ $chave }}">{{ $label }} ({{ $chave }})</option>
+                                @endforeach
+                            </optgroup>
                         @endforeach
                     </select>
                     @error('evento_gatilho') <span class="text-xs text-red-600 mt-1 block">{{ $message }}</span> @enderror
@@ -93,19 +99,15 @@
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h4 class="text-xs font-bold text-gray-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                                <i class="ph-bold ph-funnel text-purpura-600"></i> Filtro Avançado por Respostas do Formulário (Opcional)
+                                <i class="ph-bold ph-funnel text-purpura-600"></i> Filtro Avançado por Respostas (Opcional)
                             </h4>
                             <p class="text-[11px] text-gray-500 dark:text-gray-400">
-                                Restrinja este disparo apenas para usuários que responderam X no campo A (E) ou escolheram Y, Z nos campos B ou C (OU).
+                                Restrinja este disparo com condições combinadas (E / OU) sobre campos fixos ou respostas do formulário.
                             </p>
                         </div>
                         <div class="flex items-center gap-1.5">
-                            <button type="button" wire:click="adicionarRegraDinamica('AND')" class="btn btn--secondary btn--small !h-8">
-                                + Condição (E)
-                            </button>
-                            <button type="button" wire:click="adicionarRegraDinamica('OR')" class="btn btn--secondary btn--small !h-8">
-                                + Condição (OU)
-                            </button>
+                            <button type="button" wire:click="adicionarRegraDinamica('AND')" class="btn btn--secondary btn--small !h-8">+ Condição (E)</button>
+                            <button type="button" wire:click="adicionarRegraDinamica('OR')" class="btn btn--secondary btn--small !h-8">+ Condição (OU)</button>
                         </div>
                     </div>
 
@@ -115,9 +117,7 @@
                                 <div wire:key="auto-regra-din-{{ $rIdx }}" class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-white dark:bg-gray-800 p-2.5 rounded-lg border border-gray-200 dark:border-gray-700">
                                     <div class="md:col-span-2">
                                         @if($rIdx === 0)
-                                            <span class="inline-flex items-center justify-center w-full py-1.5 px-2 rounded bg-gray-100 dark:bg-gray-900 text-gray-600 dark:text-gray-300 text-xs font-semibold">
-                                                Quando
-                                            </span>
+                                            <span class="inline-flex items-center justify-center w-full py-1.5 px-2 rounded bg-gray-100 dark:bg-gray-900 text-gray-600 dark:text-gray-300 text-xs font-semibold">Quando</span>
                                         @else
                                             <select wire:model.live="regras_dinamicas.{{ $rIdx }}.conector" class="w-full text-xs font-semibold rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white py-1.5">
                                                 <option value="AND">E (AND)</option>
@@ -128,7 +128,7 @@
 
                                     <div class="md:col-span-4">
                                         <select wire:model.live="regras_dinamicas.{{ $rIdx }}.campo" class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white py-1.5">
-                                            <option value="">Selecione o campo do formulário...</option>
+                                            <option value="">Selecione o campo...</option>
                                             @foreach($this->camposFiltroDisponiveis as $cKey => $cLabel)
                                                 <option value="{{ $cKey }}">{{ $cLabel }}</option>
                                             @endforeach
@@ -137,10 +137,10 @@
 
                                     <div class="md:col-span-3">
                                         <select wire:model.live="regras_dinamicas.{{ $rIdx }}.operador" class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white py-1.5">
-                                            <option value="=">Respondeu exatamente (=)</option>
-                                            <option value="in">Escolheu uma das opções (sep. vírgula)</option>
+                                            <option value="=">Igual a (=)</option>
+                                            <option value="in">Uma das opções (vírgula)</option>
                                             <option value="!=">Diferente de (!=)</option>
-                                            <option value="not_in">Não escolheu (sep. vírgula)</option>
+                                            <option value="not_in">Não escolheu (vírgula)</option>
                                             <option value="contains">Contém o texto</option>
                                             <option value="not_empty">Está preenchido</option>
                                             <option value="empty">Está em branco</option>
@@ -151,7 +151,7 @@
                                         @if(!in_array($regra['operador'] ?? '=', ['empty', 'not_empty'], true))
                                             <input type="text"
                                                    wire:model.live.debounce.300ms="regras_dinamicas.{{ $rIdx }}.valor"
-                                                   placeholder="{{ in_array($regra['operador'] ?? '=', ['in', 'not_in']) ? 'Ex: Opção Y, Opção Z' : 'Valor esperado...' }}"
+                                                   placeholder="{{ in_array($regra['operador'] ?? '=', ['in', 'not_in']) ? 'Ex: Opção Y, Opção Z' : 'Valor...' }}"
                                                    class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white py-1.5">
                                         @endif
                                     </div>
@@ -176,7 +176,6 @@
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <!-- Tipo de Ação -->
                     <div>
                         <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
                             Ação a executar <span class="text-red-500">*</span>
@@ -200,32 +199,23 @@
                         </div>
                     </div>
 
-                    <!-- Canal de Disparo -->
                     <div>
                         <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
                             Canal de envio <span class="text-red-500">*</span>
                         </label>
                         <div class="space-y-2">
-                            <button type="button" wire:click="$set('canal_disparo', 'email')" class="w-full p-2.5 rounded-lg border text-left transition flex items-center justify-between {{ $canal_disparo === 'email' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50/50' }}">
-                                <span class="text-xs font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-                                    <i class="ph ph-envelope-simple text-gray-500"></i> Apenas E-mail
-                                </span>
-                                @if($canal_disparo === 'email') <i class="ph-bold ph-check text-xs text-gray-900 dark:text-white"></i> @endif
-                            </button>
-
-                            <button type="button" wire:click="$set('canal_disparo', 'whatsapp')" class="w-full p-2.5 rounded-lg border text-left transition flex items-center justify-between {{ $canal_disparo === 'whatsapp' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50/50' }}">
-                                <span class="text-xs font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-                                    <i class="ph ph-whatsapp-logo text-gray-500"></i> Apenas WhatsApp (Suri)
-                                </span>
-                                @if($canal_disparo === 'whatsapp') <i class="ph-bold ph-check text-xs text-gray-900 dark:text-white"></i> @endif
-                            </button>
-
-                            <button type="button" wire:click="$set('canal_disparo', 'ambos')" class="w-full p-2.5 rounded-lg border text-left transition flex items-center justify-between {{ $canal_disparo === 'ambos' ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50/50' }}">
-                                <span class="text-xs font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-                                    <i class="ph ph-intersect text-gray-500"></i> E-mail + WhatsApp
-                                </span>
-                                @if($canal_disparo === 'ambos') <i class="ph-bold ph-check text-xs text-gray-900 dark:text-white"></i> @endif
-                            </button>
+                            @foreach([
+                                'email'    => ['label' => 'Apenas E-mail',           'icon' => 'ph-envelope-simple'],
+                                'whatsapp' => ['label' => 'Apenas WhatsApp (Suri)',  'icon' => 'ph-whatsapp-logo'],
+                                'ambos'    => ['label' => 'E-mail + WhatsApp',       'icon' => 'ph-intersect'],
+                            ] as $cKey => $cMeta)
+                                <button type="button" wire:click="$set('canal_disparo', '{{ $cKey }}')" class="w-full p-2.5 rounded-lg border text-left transition flex items-center justify-between {{ $canal_disparo === $cKey ? 'border-gray-900 bg-gray-50 dark:border-gray-300 dark:bg-gray-900' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50/50' }}">
+                                    <span class="text-xs font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+                                        <i class="ph {{ $cMeta['icon'] }} text-gray-500"></i> {{ $cMeta['label'] }}
+                                    </span>
+                                    @if($canal_disparo === $cKey) <i class="ph-bold ph-check text-xs text-gray-900 dark:text-white"></i> @endif
+                                </button>
+                            @endforeach
                         </div>
                     </div>
                 </div>
@@ -298,8 +288,9 @@
                 <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-gray-100 dark:border-gray-700">
                     <a href="{{ route('automacoes.index') }}" class="btn btn--secondary btn--medium">Cancelar</a>
                     @if($automacaoId ? $pode('comunicacao.automacao.editar') : $pode('comunicacao.automacao.criar'))
-                        <button type="submit" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
-                            {{ $automacaoId ? 'Salvar Alterações' : 'Salvar Automação' }}
+                        <button type="submit" wire:loading.attr="disabled" wire:target="salvar" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none disabled:opacity-60">
+                            <span wire:loading.remove wire:target="salvar">{{ $automacaoId ? 'Salvar Alterações' : 'Salvar Automação' }}</span>
+                            <span wire:loading wire:target="salvar">Salvando...</span>
                         </button>
                     @endif
                 </div>
@@ -310,9 +301,7 @@
         <div class="lg:col-span-5 xl:col-span-4 sticky top-6">
             <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
                 <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                    <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">
-                        Pré-visualização
-                    </span>
+                    <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Pré-visualização</span>
                     @if($this->templateSelecionado && $pode('comunicacao.templates.editar'))
                         <a href="{{ route('templates.edit', $this->templateSelecionado->id) }}" target="_blank" class="text-xs text-purpura-600 hover:underline">
                             Editar template ↗
@@ -322,8 +311,8 @@
 
                 @if($this->templateSelecionado)
                     @php
-                        $tpl = $this->templateSelecionado;
-                        $canalPreview = $tpl->canal ?? 'email';
+                        $tpl           = $this->templateSelecionado;
+                        $canalPreview  = $tpl->canal ?? 'email';
                         $botoesPreview = is_array($tpl->botoes) ? $tpl->botoes : [];
                     @endphp
                     <div class="p-4 space-y-3">

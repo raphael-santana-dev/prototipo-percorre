@@ -27,9 +27,7 @@
         :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
 
         @forelse ($registros as $turno)
             <tr class="transition-colors hover:bg-gray-50/70 dark:hover:bg-gray-800/40" wire:key="turno-row-{{ $turno->id }}">

@@ -178,7 +178,7 @@
                 :registros="$registros"
                 :ordenacaoCampo="$ordenacaoCampo"
                 :ordenacaoDirecao="$ordenacaoDirecao"
-                :permiteGrid="false">
+                >
 
                 {{-- CAMPO DE BUSCA INLINE NA TABELA --}}
                 <x-slot name="search">

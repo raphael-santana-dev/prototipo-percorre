@@ -32,10 +32,6 @@ class EmpresaManager extends Component
             ['label' => 'Secretaria'],
             ['label' => 'Empresas Parceiras', 'url' => route('empresas.index')],
         ];
-        
-        $this->permiteGrid = false;
-        
-        $this->modoExibicao = 'lista'; 
     }
 
     public function updatingFiltroBusca()

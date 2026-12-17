@@ -6,18 +6,17 @@ use Livewire\Component;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\On;
-use App\Modules\Comunicacao\Domain\Models\Comunicado;
-use App\Modules\Comunicacao\Domain\Models\ComunicacaoLog;
-use App\Modules\Comunicacao\Domain\Models\ComunicacaoLogEvento;
 use App\Modules\Comunicacao\Domain\Models\Automacao;
+use App\Modules\Comunicacao\Domain\Models\ComunicacaoLogEvento;
+use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Comunicacao\Domain\Models\EsteiraComunicacao;
-use App\Modules\Comunicacao\Domain\Models\EsteiraDisparo;
+use App\Modules\Comunicacao\Services\CatalogoGatilhosService;
+use App\Modules\Comunicacao\Services\ComunicacaoSchemaService;
 use App\Modules\Comunicacao\Services\EsteiraComunicacaoService;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use App\Traits\ValidaAcesso;
 
@@ -34,26 +33,24 @@ class ComunicacaoDashboard extends Component
 
     public bool $carregando = true;
 
-    // Resumo de KPIs do Topo
     public array $kpis = [
-        'total_disparos'          => 0,
-        'emails_enviados'         => 0,
-        'emails_abertos_unicos'   => 0,
-        'emails_aberturas_total'  => 0,
-        'taxa_abertura'           => 0,
-        'emails_com_links'        => 0,
-        'emails_clicados_unicos'  => 0,
-        'links_cliques_total'     => 0,
-        'taxa_cliques_sobre_links'=> 0,
-        'whatsapp_enviados'       => 0,
-        'whatsapp_entregues_lidos'=> 0,
-        'whatsapp_lidos'          => 0,
-        'taxa_whatsapp_entrega'   => 0,
-        'esteiras_ativas'         => 0,
-        'automacoes_ativas'       => 0,
+        'total_disparos'           => 0,
+        'emails_enviados'          => 0,
+        'emails_abertos_unicos'    => 0,
+        'emails_aberturas_total'   => 0,
+        'taxa_abertura'            => 0,
+        'emails_com_links'         => 0,
+        'emails_clicados_unicos'   => 0,
+        'links_cliques_total'      => 0,
+        'taxa_cliques_sobre_links' => 0,
+        'whatsapp_enviados'        => 0,
+        'whatsapp_entregues_lidos' => 0,
+        'whatsapp_lidos'           => 0,
+        'taxa_whatsapp_entrega'    => 0,
+        'esteiras_ativas'          => 0,
+        'automacoes_ativas'        => 0,
     ];
 
-    // Configurações dos Gráficos (Compatíveis com <livewire:chart-widget>)
     public array $graficoDisparosDia = [];
     public array $graficoFunilEmail = [];
     public array $graficoRelacaoLinks = [];
@@ -61,19 +58,15 @@ class ComunicacaoDashboard extends Component
     public array $graficoTopTemplates = [];
     public array $graficoEsteiras = [];
 
-    // Drill-down ao clicar em um gráfico
     public array $graficoDetalhado = [];
     public string $tituloDetalhado = '';
 
-    // Listas Auxiliares
     public array $esteirasEmAndamento = [];
     public array $topLinksClicados = [];
 
     public function mount(): void
     {
         $this->autorizarTela('comunicacao.dashboard.visualizar', 'dashboard de comunicação');
-
-        // Inicialmente na semana (últimos 7 dias incluindo hoje)
         $this->aplicarPeriodoRapido('semana', false);
         $this->inicializarEstruturaGraficos();
     }
@@ -116,18 +109,18 @@ class ComunicacaoDashboard extends Component
     public function aplicarPeriodoRapido(string $periodo, bool $recarregar = true): void
     {
         $this->periodoRapido = $periodo;
-        $hoje = now();
+        $hoje                = now();
 
         match ($periodo) {
-            'hoje'      => [
+            'hoje' => [
                 $this->dataInicio = $hoje->format('Y-m-d'),
                 $this->dataFim    = $hoje->format('Y-m-d'),
             ],
-            'semana'    => [
+            'semana' => [
                 $this->dataInicio = $hoje->copy()->subDays(6)->format('Y-m-d'),
                 $this->dataFim    = $hoje->format('Y-m-d'),
             ],
-            'mes'       => [
+            'mes' => [
                 $this->dataInicio = $hoje->copy()->subDays(29)->format('Y-m-d'),
                 $this->dataFim    = $hoje->format('Y-m-d'),
             ],
@@ -135,7 +128,7 @@ class ComunicacaoDashboard extends Component
                 $this->dataInicio = $hoje->copy()->subDays(89)->format('Y-m-d'),
                 $this->dataFim    = $hoje->format('Y-m-d'),
             ],
-            default     => null,
+            default => null,
         };
 
         if ($recarregar) {
@@ -145,7 +138,7 @@ class ComunicacaoDashboard extends Component
 
     private function getCacheKey(): string
     {
-        return "dashboard_comunicacao_{$this->dataInicio}_{$this->dataFim}_{$this->filtroCanal}";
+        return "dashboard_comunicacao_v2_{$this->dataInicio}_{$this->dataFim}_{$this->filtroCanal}";
     }
 
     public function atualizarManualmente(): void
@@ -154,7 +147,7 @@ class ComunicacaoDashboard extends Component
             return;
         }
 
-        $this->carregando = true;
+        $this->carregando       = true;
         $this->graficoDetalhado = [];
         Cache::forget($this->getCacheKey());
         $this->carregarDados();
@@ -173,9 +166,7 @@ class ComunicacaoDashboard extends Component
             [$inicio, $fim] = [$fim->copy()->startOfDay(), $inicio->copy()->endOfDay()];
         }
 
-        $dados = Cache::remember($this->getCacheKey(), 300, function () use ($inicio, $fim) {
-            return $this->processarMetricasComunicacao($inicio, $fim);
-        });
+        $dados = Cache::remember($this->getCacheKey(), 300, fn() => $this->processarMetricasComunicacao($inicio, $fim));
 
         $this->kpis                = $dados['kpis'];
         $this->graficoDisparosDia  = $dados['graficoDisparosDia'];
@@ -190,16 +181,63 @@ class ComunicacaoDashboard extends Component
         $this->carregando = false;
     }
 
+    private function expressaoCanalLogSql(): string
+    {
+        $temCanal = ComunicacaoSchemaService::temColuna('comunicacao_logs', 'canal');
+
+        if ($temCanal) {
+            return "COALESCE(NULLIF(LOWER(l.canal), ''), CASE WHEN LOWER(COALESCE(l.template_nome, '')) LIKE '%whatsapp%' OR LOWER(COALESCE(l.assunto, '')) LIKE 'whatsapp:%' THEN 'whatsapp' ELSE 'email' END)";
+        }
+
+        return "CASE WHEN LOWER(COALESCE(l.template_nome, '')) LIKE '%whatsapp%' OR LOWER(COALESCE(l.assunto, '')) LIKE 'whatsapp:%' THEN 'whatsapp' ELSE 'email' END";
+    }
+
+    /**
+     * Identifica em cache os IDs de templates que possuem botões ou links clicáveis no corpo.
+     *
+     * @return array<int, int>
+     */
+    private function obterTemplateIdsComLinks(): array
+    {
+        return Cache::remember('com_dash_tpl_ids_com_links_v1', 300, function () {
+            $ids = [];
+
+            foreach (EmailTemplate::select(['id', 'botoes', 'corpo'])->get() as $tpl) {
+                $botoes = is_array($tpl->botoes)
+                    ? $tpl->botoes
+                    : (json_decode((string) ($tpl->botoes ?? '[]'), true) ?: []);
+
+                if (!empty($botoes)) {
+                    $ids[] = (int) $tpl->id;
+                    continue;
+                }
+
+                $corpoTpl = (string) ($tpl->corpo ?? '');
+                if (
+                    str_contains($corpoTpl, '{{link_') ||
+                    preg_match('/<a\s+[^>]*href=["\'](?!#|mailto:|tel:)[^"\']+["\']/i', $corpoTpl)
+                ) {
+                    $ids[] = (int) $tpl->id;
+                }
+            }
+
+            return $ids;
+        });
+    }
+
     private function processarMetricasComunicacao(Carbon $inicio, Carbon $fim): array
     {
-        $temColunaCanalLog = Schema::hasColumn('comunicacao_logs', 'canal');
+        $temEntregueEm     = ComunicacaoSchemaService::temColuna('comunicacao_logs', 'entregue_em');
+        $temTemplateIdLog  = ComunicacaoSchemaService::temColuna('comunicacao_logs', 'template_id');
+        $canalExpr         = $this->expressaoCanalLogSql();
+        $tplIdsComLinks    = $this->obterTemplateIdsComLinks();
+        $tplIdExpr         = $temTemplateIdLog ? 'COALESCE(l.template_id, c.template_id)' : 'c.template_id';
 
-        // 1. Prepara a série temporal de dias do intervalo
+        // 1. Inicializa o mapa diário do intervalo
         $periodoDias = CarbonPeriod::create($inicio->copy()->startOfDay(), '1 day', $fim->copy()->startOfDay());
-        $mapaDias = [];
+        $mapaDias    = [];
         foreach ($periodoDias as $dt) {
-            $chaveDia = $dt->format('Y-m-d');
-            $mapaDias[$chaveDia] = [
+            $mapaDias[$dt->format('Y-m-d')] = [
                 'label'    => $dt->format('d/m'),
                 'email'    => 0,
                 'whatsapp' => 0,
@@ -208,177 +246,184 @@ class ComunicacaoDashboard extends Component
             ];
         }
 
-        // 2. Consulta Comunicados no intervalo (com Template e Logs vinculados)
-        $comunicados = Comunicado::with(['template', 'logs'])
-            ->whereBetween('created_at', [$inicio, $fim])
-            ->get();
-
-        $emailsEnviados        = 0;
-        $emailsAbertosUnicos   = 0;
-        $emailsAberturasTotal  = 0;
-        $emailsComLinks        = 0;
-        $emailsClicadosUnicos  = 0;
-        $linksCliquesTotal     = 0;
+        $emailsEnviados         = 0;
+        $emailsAbertosUnicos    = 0;
+        $emailsAberturasTotal   = 0;
+        $emailsComLinks         = 0;
+        $emailsClicadosUnicos   = 0;
+        $linksCliquesTotal      = 0;
         $whatsappEnviados       = 0;
         $whatsappEntreguesLidos = 0;
         $whatsappLidos          = 0;
         $errosTotal             = 0;
+        $contagemPorTemplate    = [];
 
-        $contagemPorTemplate = [];
+        // 2. Agregação 100% SQL em comunicacao_logs agrupada por dia (zero HTML em PHP)
+        if (ComunicacaoSchemaService::temTabela('comunicacao_logs')) {
+            $emailCond      = "({$canalExpr}) = 'email'";
+            $wppCond        = "({$canalExpr}) = 'whatsapp'";
+            $wppLidoCond    = "{$wppCond} AND (l.status = 'lido' OR COALESCE(l.aberturas_count, 0) > 0 OR l.aberto_em IS NOT NULL)";
+            $wppEntregCond  = "({$wppLidoCond}) OR ({$wppCond} AND (l.status = 'entregue'" . ($temEntregueEm ? ' OR l.entregue_em IS NOT NULL' : '') . '))';
+            $emAbertoCond   = "{$emailCond} AND (COALESCE(l.aberturas_count, 0) > 0 OR l.aberto_em IS NOT NULL)";
+            $emClicadoCond  = "{$emailCond} AND (COALESCE(l.cliques_count, 0) > 0 OR l.clicado_em IS NOT NULL)";
+            $tplLinkSql     = !empty($tplIdsComLinks) ? "OR {$tplIdExpr} IN (" . implode(',', $tplIdsComLinks) . ')' : '';
+            $emComLinkCond  = "{$emailCond} AND (COALESCE(l.cliques_count, 0) > 0 OR l.clicado_em IS NOT NULL {$tplLinkSql} OR POSITION('/email/t/c/' IN COALESCE(l.corpo, '')) > 0)";
+            $aberturasVal   = 'GREATEST(COALESCE(l.aberturas_count, 0), CASE WHEN l.aberto_em IS NOT NULL THEN 1 ELSE 0 END)';
+            $cliquesVal     = 'GREATEST(COALESCE(l.cliques_count, 0), CASE WHEN l.clicado_em IS NOT NULL THEN 1 ELSE 0 END)';
 
-        foreach ($comunicados as $com) {
-            $diaKey = $com->created_at->format('Y-m-d');
-            $tpl    = $com->template;
-            $logs   = $com->logs;
+            $queryLogsDia = DB::table('comunicacao_logs as l')
+                ->leftJoin('comunicados as c', 'c.id', '=', 'l.comunicado_id')
+                ->whereBetween('l.created_at', [$inicio, $fim]);
 
-            // Se o Comunicado possui logs detalhados em comunicacao_logs, analisa por canal
-            if ($logs->isNotEmpty()) {
-                foreach ($logs as $log) {
-                    $isWpp = ($temColunaCanalLog && $log->canal === 'whatsapp')
-                        || str_contains(strtolower((string) $log->template_nome), 'whatsapp')
-                        || str_starts_with(strtolower((string) $log->assunto), 'whatsapp:');
+            if ($this->filtroCanal === 'email') {
+                $queryLogsDia->whereRaw($emailCond);
+            } elseif ($this->filtroCanal === 'whatsapp') {
+                $queryLogsDia->whereRaw($wppCond);
+            }
 
-                    if ($this->filtroCanal === 'email' && $isWpp) continue;
-                    if ($this->filtroCanal === 'whatsapp' && !$isWpp) continue;
+            $rowsDias = $queryLogsDia
+                ->selectRaw("
+                    TO_CHAR(l.created_at, 'YYYY-MM-DD') AS dia,
+                    COUNT(*) FILTER (WHERE {$emailCond}) AS emails_enviados,
+                    COUNT(*) FILTER (WHERE {$emAbertoCond}) AS emails_abertos_unicos,
+                    COALESCE(SUM({$aberturasVal}) FILTER (WHERE {$emAbertoCond}), 0) AS emails_aberturas_total,
+                    COUNT(*) FILTER (WHERE {$emComLinkCond}) AS emails_com_links,
+                    COUNT(*) FILTER (WHERE {$emClicadoCond}) AS emails_clicados_unicos,
+                    COALESCE(SUM({$cliquesVal}) FILTER (WHERE {$emClicadoCond}), 0) AS links_cliques_total,
+                    COUNT(*) FILTER (WHERE {$wppCond}) AS whatsapp_enviados,
+                    COUNT(*) FILTER (WHERE {$wppEntregCond}) AS whatsapp_entregues_lidos,
+                    COUNT(*) FILTER (WHERE {$wppLidoCond}) AS whatsapp_lidos,
+                    COUNT(*) FILTER (WHERE l.status = 'erro') AS erros_total
+                ")
+                ->groupByRaw("TO_CHAR(l.created_at, 'YYYY-MM-DD')")
+                ->get();
 
-                    if ($log->status === 'erro') {
-                        $errosTotal++;
-                    }
+            foreach ($rowsDias as $r) {
+                $emailsEnviados         += (int) $r->emails_enviados;
+                $emailsAbertosUnicos    += (int) $r->emails_abertos_unicos;
+                $emailsAberturasTotal   += (int) $r->emails_aberturas_total;
+                $emailsComLinks         += (int) $r->emails_com_links;
+                $emailsClicadosUnicos   += (int) $r->emails_clicados_unicos;
+                $linksCliquesTotal      += (int) $r->links_cliques_total;
+                $whatsappEnviados       += (int) $r->whatsapp_enviados;
+                $whatsappEntreguesLidos += (int) $r->whatsapp_entregues_lidos;
+                $whatsappLidos          += (int) $r->whatsapp_lidos;
+                $errosTotal             += (int) $r->erros_total;
 
-                    $nomeTpl = $tpl->nome ?? ($log->template_nome ?: 'Template #' . $com->template_id);
-                    $contagemPorTemplate[$nomeTpl] = ($contagemPorTemplate[$nomeTpl] ?? 0) + 1;
-
-                    if ($isWpp) {
-                        $whatsappEnviados++;
-                        $wppLido = $log->status === 'lido'
-                            || (int) $log->aberturas_count > 0
-                            || $log->aberto_em !== null;
-                        $wppEntregueOuLido = $wppLido
-                            || $log->status === 'entregue'
-                            || !empty($log->entregue_em);
-
-                        if ($wppEntregueOuLido) {
-                            $whatsappEntreguesLidos++;
-                        }
-                        if ($wppLido) {
-                            $whatsappLidos++;
-                        }
-                        if (isset($mapaDias[$diaKey])) {
-                            $mapaDias[$diaKey]['whatsapp']++;
-                        }
-                    } else {
-                        $emailsEnviados++;
-                        if (isset($mapaDias[$diaKey])) {
-                            $mapaDias[$diaKey]['email']++;
-                        }
-
-                        // Verifica aberturas (consolida entre Comunicado e ComunicacaoLog)
-                        $qtdAberturas = max((int) $com->aberturas_count, (int) $log->aberturas_count);
-                        if ($qtdAberturas === 0 && ($com->aberto_em !== null || $log->aberto_em !== null)) {
-                            $qtdAberturas = 1;
-                        }
-
-                        // Verifica cliques
-                        $qtdCliques = max((int) $com->cliques_count, (int) $log->cliques_count);
-                        if ($qtdCliques === 0 && ($com->clicado_em !== null || $log->clicado_em !== null)) {
-                            $qtdCliques = 1;
-                        }
-
-                        // Verifica se este e-mail possui links internos ou botões no corpo/template
-                        $possuiLinksInternos = $this->verificarSePossuiLinkInterno($log->corpo, $tpl, $qtdCliques);
-
-                        if ($possuiLinksInternos) {
-                            $emailsComLinks++;
-                        }
-
-                        if ($qtdAberturas > 0) {
-                            $emailsAbertosUnicos++;
-                            $emailsAberturasTotal += $qtdAberturas;
-                            if (isset($mapaDias[$diaKey])) {
-                                $mapaDias[$diaKey]['abertos']++;
-                            }
-                        }
-
-                        if ($qtdCliques > 0) {
-                            $emailsClicadosUnicos++;
-                            $linksCliquesTotal += $qtdCliques;
-                            if (isset($mapaDias[$diaKey])) {
-                                $mapaDias[$diaKey]['cliques'] += $qtdCliques;
-                            }
-                        }
-                    }
+                if (isset($mapaDias[$r->dia])) {
+                    $mapaDias[$r->dia]['email']    += (int) $r->emails_enviados;
+                    $mapaDias[$r->dia]['whatsapp'] += (int) $r->whatsapp_enviados;
+                    $mapaDias[$r->dia]['abertos']  += (int) $r->emails_abertos_unicos;
+                    $mapaDias[$r->dia]['cliques']  += (int) $r->links_cliques_total;
                 }
-            } else {
-                // Caso o registro exista apenas na tabela `comunicados` (como no exemplo do dump)
-                $canalTpl = $tpl->canal ?? 'email';
-                $isWpp = ($canalTpl === 'whatsapp');
+            }
 
-                if ($this->filtroCanal === 'email' && $isWpp) continue;
-                if ($this->filtroCanal === 'whatsapp' && !$isWpp) continue;
+            // 2.1. Top Templates via GROUP BY SQL
+            $nomeTplExpr = "COALESCE(NULLIF(t.nome, ''), NULLIF(l.template_nome, ''), 'Template #' || COALESCE(({$tplIdExpr})::text, 'Avulso'))";
 
-                if ($com->status === 'erro') {
-                    $errosTotal++;
+            $queryTopTpl = DB::table('comunicacao_logs as l')
+                ->leftJoin('comunicados as c', 'c.id', '=', 'l.comunicado_id')
+                ->leftJoin('email_templates as t', 't.id', '=', DB::raw($tplIdExpr))
+                ->whereBetween('l.created_at', [$inicio, $fim]);
+
+            if ($this->filtroCanal === 'email') {
+                $queryTopTpl->whereRaw($emailCond);
+            } elseif ($this->filtroCanal === 'whatsapp') {
+                $queryTopTpl->whereRaw($wppCond);
+            }
+
+            $rowsTopTpl = $queryTopTpl
+                ->selectRaw("{$nomeTplExpr} AS nome_tpl, COUNT(*) AS total")
+                ->groupByRaw($nomeTplExpr)
+                ->orderByDesc('total')
+                ->limit(10)
+                ->get();
+
+            foreach ($rowsTopTpl as $rt) {
+                $contagemPorTemplate[$rt->nome_tpl] = ($contagemPorTemplate[$rt->nome_tpl] ?? 0) + (int) $rt->total;
+            }
+        }
+
+        // 3. Fallback SQL para comunicados legados sem registros filhos em comunicacao_logs
+        if (ComunicacaoSchemaService::temTabela('comunicados')) {
+            $canalComExpr = "CASE WHEN LOWER(COALESCE(t.canal, 'email')) = 'whatsapp' THEN 'whatsapp' ELSE 'email' END";
+            $emComCond    = "({$canalComExpr}) = 'email'";
+            $wppComCond   = "({$canalComExpr}) = 'whatsapp'";
+            $linkComSql   = !empty($tplIdsComLinks) ? "OR c.template_id IN (" . implode(',', $tplIdsComLinks) . ')' : '';
+
+            $queryOrfaos = DB::table('comunicados as c')
+                ->leftJoin('email_templates as t', 't.id', '=', 'c.template_id')
+                ->whereBetween('c.created_at', [$inicio, $fim])
+                ->whereNotExists(function ($sub) {
+                    $sub->select(DB::raw(1))
+                        ->from('comunicacao_logs as l')
+                        ->whereColumn('l.comunicado_id', 'c.id');
+                });
+
+            if ($this->filtroCanal === 'email') {
+                $queryOrfaos->whereRaw($emComCond);
+            } elseif ($this->filtroCanal === 'whatsapp') {
+                $queryOrfaos->whereRaw($wppComCond);
+            }
+
+            $orfaosDia = (clone $queryOrfaos)
+                ->selectRaw("
+                    TO_CHAR(c.created_at, 'YYYY-MM-DD') AS dia,
+                    COUNT(*) FILTER (WHERE {$emComCond}) AS emails_enviados,
+                    COUNT(*) FILTER (WHERE {$emComCond} AND (COALESCE(c.aberturas_count, 0) > 0 OR c.aberto_em IS NOT NULL)) AS emails_abertos_unicos,
+                    COALESCE(SUM(GREATEST(COALESCE(c.aberturas_count, 0), CASE WHEN c.aberto_em IS NOT NULL THEN 1 ELSE 0 END)) FILTER (WHERE {$emComCond} AND (COALESCE(c.aberturas_count, 0) > 0 OR c.aberto_em IS NOT NULL)), 0) AS emails_aberturas_total,
+                    COUNT(*) FILTER (WHERE {$emComCond} AND (COALESCE(c.cliques_count, 0) > 0 OR c.clicado_em IS NOT NULL {$linkComSql})) AS emails_com_links,
+                    COUNT(*) FILTER (WHERE {$emComCond} AND (COALESCE(c.cliques_count, 0) > 0 OR c.clicado_em IS NOT NULL)) AS emails_clicados_unicos,
+                    COALESCE(SUM(GREATEST(COALESCE(c.cliques_count, 0), CASE WHEN c.clicado_em IS NOT NULL THEN 1 ELSE 0 END)) FILTER (WHERE {$emComCond} AND (COALESCE(c.cliques_count, 0) > 0 OR c.clicado_em IS NOT NULL)), 0) AS links_cliques_total,
+                    COUNT(*) FILTER (WHERE {$wppComCond}) AS whatsapp_enviados,
+                    COUNT(*) FILTER (WHERE {$wppComCond} AND (COALESCE(c.aberturas_count, 0) > 0 OR c.aberto_em IS NOT NULL)) AS whatsapp_lidos,
+                    COUNT(*) FILTER (WHERE c.status = 'erro') AS erros_total
+                ")
+                ->groupByRaw("TO_CHAR(c.created_at, 'YYYY-MM-DD')")
+                ->get();
+
+            foreach ($orfaosDia as $r) {
+                $emailsEnviados         += (int) $r->emails_enviados;
+                $emailsAbertosUnicos    += (int) $r->emails_abertos_unicos;
+                $emailsAberturasTotal   += (int) $r->emails_aberturas_total;
+                $emailsComLinks         += (int) $r->emails_com_links;
+                $emailsClicadosUnicos   += (int) $r->emails_clicados_unicos;
+                $linksCliquesTotal      += (int) $r->links_cliques_total;
+                $whatsappEnviados       += (int) $r->whatsapp_enviados;
+                $whatsappEntreguesLidos += (int) $r->whatsapp_lidos;
+                $whatsappLidos          += (int) $r->whatsapp_lidos;
+                $errosTotal             += (int) $r->erros_total;
+
+                if (isset($mapaDias[$r->dia])) {
+                    $mapaDias[$r->dia]['email']    += (int) $r->emails_enviados;
+                    $mapaDias[$r->dia]['whatsapp'] += (int) $r->whatsapp_enviados;
+                    $mapaDias[$r->dia]['abertos']  += (int) $r->emails_abertos_unicos;
+                    $mapaDias[$r->dia]['cliques']  += (int) $r->links_cliques_total;
                 }
+            }
 
-                $nomeTpl = $tpl->nome ?? ('Template #' . ($com->template_id ?: 'Avulso'));
-                $contagemPorTemplate[$nomeTpl] = ($contagemPorTemplate[$nomeTpl] ?? 0) + 1;
+            if ($orfaosDia->isNotEmpty()) {
+                $nomeOrfExpr = "COALESCE(NULLIF(t.nome, ''), 'Template #' || COALESCE(c.template_id::text, 'Avulso'))";
+                $orfaosTpl   = (clone $queryOrfaos)
+                    ->selectRaw("{$nomeOrfExpr} AS nome_tpl, COUNT(*) AS total")
+                    ->groupByRaw($nomeOrfExpr)
+                    ->orderByDesc('total')
+                    ->limit(8)
+                    ->get();
 
-                if ($isWpp) {
-                    $whatsappEnviados++;
-                    if ((int) $com->aberturas_count > 0 || $com->aberto_em !== null) {
-                        $whatsappEntreguesLidos++;
-                        $whatsappLidos++;
-                    }
-                    if (isset($mapaDias[$diaKey])) {
-                        $mapaDias[$diaKey]['whatsapp']++;
-                    }
-                } else {
-                    $emailsEnviados++;
-                    if (isset($mapaDias[$diaKey])) {
-                        $mapaDias[$diaKey]['email']++;
-                    }
-
-                    $qtdAberturas = (int) $com->aberturas_count;
-                    if ($qtdAberturas === 0 && $com->aberto_em !== null) {
-                        $qtdAberturas = 1;
-                    }
-
-                    $qtdCliques = (int) $com->cliques_count;
-                    if ($qtdCliques === 0 && $com->clicado_em !== null) {
-                        $qtdCliques = 1;
-                    }
-
-                    $possuiLinksInternos = $this->verificarSePossuiLinkInterno($tpl?->corpo, $tpl, $qtdCliques);
-                    if ($possuiLinksInternos) {
-                        $emailsComLinks++;
-                    }
-
-                    if ($qtdAberturas > 0) {
-                        $emailsAbertosUnicos++;
-                        $emailsAberturasTotal += $qtdAberturas;
-                        if (isset($mapaDias[$diaKey])) {
-                            $mapaDias[$diaKey]['abertos']++;
-                        }
-                    }
-
-                    if ($qtdCliques > 0) {
-                        $emailsClicadosUnicos++;
-                        $linksCliquesTotal += $qtdCliques;
-                        if (isset($mapaDias[$diaKey])) {
-                            $mapaDias[$diaKey]['cliques'] += $qtdCliques;
-                        }
-                    }
+                foreach ($orfaosTpl as $rt) {
+                    $contagemPorTemplate[$rt->nome_tpl] = ($contagemPorTemplate[$rt->nome_tpl] ?? 0) + (int) $rt->total;
                 }
             }
         }
 
-        $totalDisparos = $emailsEnviados + $whatsappEnviados;
-        $taxaAbertura  = $emailsEnviados > 0 ? round(($emailsAbertosUnicos / $emailsEnviados) * 100, 1) : 0;
+        $totalDisparos         = $emailsEnviados + $whatsappEnviados;
+        $taxaAbertura          = $emailsEnviados > 0 ? round(($emailsAbertosUnicos / $emailsEnviados) * 100, 1) : 0;
         $taxaCliquesSobreLinks = $emailsComLinks > 0 ? round(($emailsClicadosUnicos / $emailsComLinks) * 100, 1) : 0;
 
-        // 3. Top Links Internos Clicados no Período (tabela comunicacao_log_eventos)
+        // 4. Top Links Internos Clicados no Período
         $topLinksClicados = [];
-        if (Schema::hasTable('comunicacao_log_eventos')) {
+        if (ComunicacaoSchemaService::temTabela('comunicacao_log_eventos')) {
             $topLinksClicados = ComunicacaoLogEvento::where('tipo', 'clique')
                 ->whereBetween('created_at', [$inicio, $fim])
                 ->select(
@@ -393,28 +438,51 @@ class ComunicacaoDashboard extends Component
                 ->toArray();
         }
 
-        // 4. Esteiras de Automação em Andamento e Desempenho
+        // 5. Esteiras de Automação em Lote (ZERO N+1)
         $esteirasAtivasList = [];
         $labelsEsteiras     = [];
         $serieEsteiraEnv    = [];
         $serieEsteiraPoup   = [];
 
-        if (Schema::hasTable('comunicacao_esteiras')) {
-            $esteirasModels = EsteiraComunicacao::with(['etapas.template', 'ciclo', 'formulario'])
+        if (ComunicacaoSchemaService::temTabela('comunicacao_esteiras')) {
+            $esteirasModels = EsteiraComunicacao::with([
+                    'etapas:id,esteira_id,ordem,nome,canal_disparo,template_id,tipo_agendamento,data_disparo',
+                    'etapas.template:id,canal',
+                    'ciclo:id,nome',
+                    'formulario:id,titulo',
+                ])
                 ->orderByDesc('status')
                 ->orderByDesc('id')
                 ->get();
 
+            $progressoEmLote = EsteiraComunicacaoService::obterResumoProgressoEmLote($esteirasModels);
+            $gatilhosLabels  = CatalogoGatilhosService::listarFlat();
+
+            // 1 única query agrupada para todos os disparos de todas as esteiras e etapas
+            $contagensEsteiras = DB::table('comunicacao_esteira_disparos')
+                ->selectRaw("
+                    esteira_id,
+                    etapa_id,
+                    COUNT(*) FILTER (WHERE status = 'enviado') AS enviados,
+                    COUNT(*) FILTER (WHERE status <> 'enviado') AS poupados
+                ")
+                ->groupBy('esteira_id', 'etapa_id')
+                ->get();
+
+            $totaisEsteira = [];
+            $totaisEtapa   = [];
+            foreach ($contagensEsteiras as $row) {
+                $eId  = (int) $row->esteira_id;
+                $etId = (int) $row->etapa_id;
+                $totaisEsteira[$eId]['enviados'] = ($totaisEsteira[$eId]['enviados'] ?? 0) + (int) $row->enviados;
+                $totaisEsteira[$eId]['poupados'] = ($totaisEsteira[$eId]['poupados'] ?? 0) + (int) $row->poupados;
+                $totaisEtapa[$eId][$etId]        = (int) $row->enviados;
+            }
+
             foreach ($esteirasModels as $est) {
-                $progresso = EsteiraComunicacaoService::obterResumoProgressoEsteira($est);
-
-                $enviadosEst = EsteiraDisparo::where('esteira_id', $est->id)
-                    ->where('status', 'enviado')
-                    ->count();
-
-                $poupadosEst = EsteiraDisparo::where('esteira_id', $est->id)
-                    ->where('status', '!=', 'enviado')
-                    ->count();
+                $eId         = (int) $est->id;
+                $enviadosEst = $totaisEsteira[$eId]['enviados'] ?? 0;
+                $poupadosEst = $totaisEsteira[$eId]['poupados'] ?? 0;
 
                 $labelsEsteiras[]   = Str::limit($est->nome, 28);
                 $serieEsteiraEnv[]  = $enviadosEst;
@@ -422,29 +490,30 @@ class ComunicacaoDashboard extends Component
 
                 $etapasResumo = [];
                 foreach ($est->etapas as $et) {
-                    $qtdEtapa = EsteiraDisparo::where('esteira_id', $est->id)
-                        ->where('etapa_id', $et->id)
-                        ->where('status', 'enviado')
-                        ->count();
-
                     $etapasResumo[] = [
                         'ordem'    => $et->ordem,
                         'nome'     => $et->nome,
                         'canal'    => strtoupper($et->canal_disparo ?? ($et->template->canal ?? 'email')),
-                        'enviados' => $qtdEtapa,
+                        'enviados' => $totaisEtapa[$eId][(int) $et->id] ?? 0,
                     ];
                 }
 
                 $esteirasAtivasList[] = [
-                    'id'          => $est->id,
-                    'nome'        => $est->nome,
-                    'status'      => (bool) $est->status,
-                    'publico'     => $est->publico_alvo,
-                    'contexto'    => $est->ciclo->nome ?? ($est->formulario->titulo ?? ucfirst($est->publico_alvo)),
-                    'progresso'   => $progresso,
-                    'enviados'    => $enviadosEst,
-                    'poupados'    => $poupadosEst,
-                    'etapas'      => $etapasResumo,
+                    'id'             => $est->id,
+                    'nome'           => $est->nome,
+                    'status'         => (bool) $est->status,
+                    'evento_gatilho' => $est->isPorEvento() ? $est->evento_gatilho : null,
+                    'gatilho_label'  => $est->isPorEvento() ? ($gatilhosLabels[$est->evento_gatilho] ?? $est->evento_gatilho) : null,
+                    'publico'        => $est->publico_alvo,
+                    'contexto'       => $est->ciclo->nome ?? ($est->formulario->titulo ?? ucfirst((string) $est->publico_alvo)),
+                    'progresso'      => $progressoEmLote[$eId] ?? [
+                        'label'   => 'Aguardando',
+                        'detalhe' => '-',
+                        'cor'     => 'bg-gray-100 text-gray-600 border-gray-200',
+                    ],
+                    'enviados'       => $enviadosEst,
+                    'poupados'       => $poupadosEst,
+                    'etapas'         => $etapasResumo,
                 ];
             }
         }
@@ -471,7 +540,7 @@ class ComunicacaoDashboard extends Component
                 'whatsapp_lidos'           => $whatsappLidos,
                 'taxa_whatsapp_entrega'    => $whatsappEnviados > 0 ? round(($whatsappEntreguesLidos / $whatsappEnviados) * 100, 1) : 0,
                 'esteiras_ativas'          => collect($esteirasAtivasList)->where('status', true)->count(),
-                'automacoes_ativas'        => Schema::hasTable('automacoes') ? Automacao::where('status', true)->count() : 0,
+                'automacoes_ativas'        => ComunicacaoSchemaService::temTabela('automacoes') ? Automacao::where('status', true)->count() : 0,
             ],
 
             'graficoDisparosDia' => [
@@ -567,44 +636,6 @@ class ComunicacaoDashboard extends Component
         ];
     }
 
-    /**
-     * Verifica se o e-mail possui links internos/botões clicáveis (<a href="...">, botões do template ou variáveis de link).
-     */
-    private function verificarSePossuiLinkInterno(?string $corpoHtml, $template = null, int $cliquesRegistrados = 0): bool
-    {
-        if ($cliquesRegistrados > 0) {
-            return true;
-        }
-
-        if ($template) {
-            $botoes = is_array($template->botoes)
-                ? $template->botoes
-                : (json_decode($template->botoes ?? '[]', true) ?: []);
-            if (!empty($botoes)) {
-                return true;
-            }
-
-            $corpoTpl = (string) ($template->corpo ?? '');
-            if (
-                str_contains($corpoTpl, '{{link_') ||
-                preg_match('/<a\s+[^>]*href=["\'](?!#|mailto:|tel:)[^"\']+["\']/i', $corpoTpl)
-            ) {
-                return true;
-            }
-        }
-
-        if (!empty($corpoHtml)) {
-            if (
-                str_contains($corpoHtml, '/email/t/c/') ||
-                preg_match('/<a\s+[^>]*href=["\'](?!#|mailto:|tel:)[^"\']+["\']/i', $corpoHtml)
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     #[On('chart-click')]
     public function processarCliqueGrafico($chartId, $label): void
     {
@@ -612,31 +643,56 @@ class ComunicacaoDashboard extends Component
             return;
         }
 
-        if ($chartId === 'grafico-top-templates' && $label !== 'Sem disparos no período') {
-            $inicio = Carbon::parse($this->dataInicio)->startOfDay();
-            $fim    = Carbon::parse($this->dataFim)->endOfDay();
-
-            $comunicadosTpl = Comunicado::with('template')
-                ->whereBetween('created_at', [$inicio, $fim])
-                ->whereHas('template', fn($q) => $q->where('nome', $label))
-                ->get();
-
-            $enviados = $comunicadosTpl->count();
-            $abertos  = $comunicadosTpl->filter(fn($c) => (int) $c->aberturas_count > 0 || $c->aberto_em !== null)->count();
-            $clicados = $comunicadosTpl->filter(fn($c) => (int) $c->cliques_count > 0 || $c->clicado_em !== null)->count();
-            $somaCliques = (int) $comunicadosTpl->sum('cliques_count');
-
-            $this->tituloDetalhado = "Detalhamento de Engajamento do Template: '{$label}'";
-            $this->graficoDetalhado = [
-                'title'  => "Métricas do Template: {$label}",
-                'type'   => 'bar',
-                'height' => 320,
-                'labels' => ['Total Disparado', 'Abertos (Únicos)', 'Com Cliques (Únicos)', 'Total de Cliques'],
-                'series' => [
-                    ['name' => $label, 'data' => [$enviados, $abertos, $clicados, $somaCliques]],
-                ],
-            ];
+        if ($chartId !== 'grafico-top-templates' || $label === 'Sem disparos no período') {
+            return;
         }
+
+        $inicio           = Carbon::parse($this->dataInicio ?: now()->subDays(6))->startOfDay();
+        $fim              = Carbon::parse($this->dataFim ?: now())->endOfDay();
+        $temTemplateIdLog = ComunicacaoSchemaService::temColuna('comunicacao_logs', 'template_id');
+        $tplIdExpr        = $temTemplateIdLog ? 'COALESCE(l.template_id, c.template_id)' : 'c.template_id';
+        $nomeTplExpr      = "COALESCE(NULLIF(t.nome, ''), NULLIF(l.template_nome, ''), 'Template #' || COALESCE(({$tplIdExpr})::text, 'Avulso'))";
+        $canalExpr        = $this->expressaoCanalLogSql();
+
+        $query = DB::table('comunicacao_logs as l')
+            ->leftJoin('comunicados as c', 'c.id', '=', 'l.comunicado_id')
+            ->leftJoin('email_templates as t', 't.id', '=', DB::raw($tplIdExpr))
+            ->whereBetween('l.created_at', [$inicio, $fim])
+            ->whereRaw("{$nomeTplExpr} = ?", [(string) $label]);
+
+        if ($this->filtroCanal === 'email') {
+            $query->whereRaw("({$canalExpr}) = 'email'");
+        } elseif ($this->filtroCanal === 'whatsapp') {
+            $query->whereRaw("({$canalExpr}) = 'whatsapp'");
+        }
+
+        $agg = $query->selectRaw("
+            COUNT(*) AS enviados,
+            COUNT(*) FILTER (WHERE COALESCE(l.aberturas_count, 0) > 0 OR l.aberto_em IS NOT NULL OR l.status = 'lido') AS abertos,
+            COUNT(*) FILTER (WHERE COALESCE(l.cliques_count, 0) > 0 OR l.clicado_em IS NOT NULL) AS clicados,
+            COALESCE(SUM(COALESCE(l.cliques_count, 0)), 0) AS soma_cliques,
+            COUNT(*) FILTER (WHERE l.status = 'erro') AS erros
+        ")->first();
+
+        $this->tituloDetalhado  = "Detalhamento de Engajamento do Template: '{$label}'";
+        $this->graficoDetalhado = [
+            'title'  => "Métricas do Template: {$label}",
+            'type'   => 'bar',
+            'height' => 320,
+            'labels' => ['Total Disparado', 'Abertos / Lidos', 'Com Cliques', 'Total de Cliques', 'Falhas'],
+            'series' => [
+                [
+                    'name' => (string) $label,
+                    'data' => [
+                        (int) ($agg->enviados ?? 0),
+                        (int) ($agg->abertos ?? 0),
+                        (int) ($agg->clicados ?? 0),
+                        (int) ($agg->soma_cliques ?? 0),
+                        (int) ($agg->erros ?? 0),
+                    ],
+                ],
+            ],
+        ];
     }
 
     public function render()

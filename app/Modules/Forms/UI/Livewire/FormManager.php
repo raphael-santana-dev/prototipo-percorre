@@ -50,7 +50,7 @@ class FormManager extends Component
     {
         $this->autorizarTela('instituicao.formularios.listar', 'gerenciamento de formulários');
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
+        
     }
 
     public function toggleStatus($id): void
