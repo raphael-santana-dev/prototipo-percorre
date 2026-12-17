@@ -1,4 +1,4 @@
-name: Build e Publicação Docker - Testes (GHCR)
+name: Build e Deploy Docker - Testes (GHCR)
 
 on:
   push:
@@ -63,3 +63,42 @@ jobs:
             ghcr.io/${{ env.REPO_LOWER }}-web:teste
             ghcr.io/${{ env.REPO_LOWER }}-web:latest
             ghcr.io/${{ env.REPO_LOWER }}-web:teste-${{ github.sha }}
+
+  deploy-teste:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Atualizar containers na VPS de Testes via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_PATH: ${{ secrets.TESTE_APP_PATH }}
+        with:
+          host: ${{ secrets.TESTE_SSH_HOST }}
+          username: ${{ secrets.TESTE_SSH_USER }}
+          key: ${{ secrets.TESTE_SSH_KEY }}
+          port: 22
+          envs: GHCR_USER,GHCR_TOKEN,APP_PATH
+          script_stop: true
+          script: |
+            set -euo pipefail
+
+            cd "$APP_PATH"
+
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+            docker compose -f compose.prod.yaml pull
+            docker compose -f compose.prod.yaml up -d --remove-orphans
+
+            docker compose -f compose.prod.yaml exec -T app php artisan migrate --force
+            docker compose -f compose.prod.yaml exec -T app php artisan optimize:clear
+            docker compose -f compose.prod.yaml exec -T app php artisan config:cache
+            docker compose -f compose.prod.yaml exec -T app php artisan schedule:clear-cache || true
+            docker compose -f compose.prod.yaml exec -T app php artisan queue:restart || true
+            docker compose -f compose.prod.yaml restart app
+
+            docker image prune -f
+            docker logout ghcr.io
+            docker compose -f compose.prod.yaml ps
