@@ -1,11 +1,14 @@
-name: Build e Publicação Docker (GHCR)
+name: Build e Publicação Docker - Testes (GHCR)
 
 on:
   push:
     branches:
-      - main
-      # Se sua branch principal for 'master', troque 'main' por 'master' acima
+      - main-teste
   workflow_dispatch:
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -40,9 +43,12 @@ jobs:
           file: docker/production/Dockerfile
           target: app
           push: true
+          cache-from: type=gha,scope=teste-app
+          cache-to: type=gha,scope=teste-app,mode=max
           tags: |
+            ghcr.io/${{ env.REPO_LOWER }}-app:teste
             ghcr.io/${{ env.REPO_LOWER }}-app:latest
-            ghcr.io/${{ env.REPO_LOWER }}-app:${{ github.sha }}
+            ghcr.io/${{ env.REPO_LOWER }}-app:teste-${{ github.sha }}
 
       - name: Build e Push da imagem WEB (Nginx + Vite Build)
         uses: docker/build-push-action@v6
@@ -51,6 +57,9 @@ jobs:
           file: docker/production/Dockerfile
           target: web
           push: true
+          cache-from: type=gha,scope=teste-web
+          cache-to: type=gha,scope=teste-web,mode=max
           tags: |
+            ghcr.io/${{ env.REPO_LOWER }}-web:teste
             ghcr.io/${{ env.REPO_LOWER }}-web:latest
-            ghcr.io/${{ env.REPO_LOWER }}-web:${{ github.sha }}
+            ghcr.io/${{ env.REPO_LOWER }}-web:teste-${{ github.sha }}
