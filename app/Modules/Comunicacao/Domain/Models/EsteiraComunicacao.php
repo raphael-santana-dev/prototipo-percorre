@@ -15,6 +15,8 @@ class EsteiraComunicacao extends Model
         'descricao',
         'status',
         'publico_alvo',
+        'evento_gatilho',
+        'parametro_dias',
         'ciclo_id',
         'formulario_id',
         'condicoes',
@@ -26,11 +28,27 @@ class EsteiraComunicacao extends Model
 
     protected $casts = [
         'status'                       => 'boolean',
+        'parametro_dias'               => 'integer',
         'condicoes'                    => 'array',
         'condicao_saida'               => 'array',
         'revalidar_condicoes_no_envio' => 'boolean',
         'apenas_horario_comercial'     => 'boolean',
     ];
+
+    public function isPorEvento(): bool
+    {
+        return !empty($this->evento_gatilho);
+    }
+
+    public function scopeAtivas($query)
+    {
+        return $query->where('status', true);
+    }
+
+    public function scopePorEvento($query, string $eventoGatilho)
+    {
+        return $query->where('evento_gatilho', $eventoGatilho);
+    }
 
     public function etapas()
     {

@@ -3,12 +3,15 @@
 namespace App\Modules\Comunicacao\UI\Livewire\Automacao;
 
 use Livewire\Component;
+use Livewire\Attributes\Renderless;
 use Livewire\WithPagination;
 use App\Modules\Comunicacao\Domain\Models\EsteiraComunicacao;
 use App\Modules\Comunicacao\Domain\Models\EsteiraDisparo;
 use App\Modules\Comunicacao\Domain\Models\Comunicado;
+use App\Modules\Comunicacao\Services\CatalogoGatilhosService;
 use App\Modules\Comunicacao\Services\EsteiraComunicacaoService;
 use App\Traits\ValidaAcesso;
+use Illuminate\Support\Facades\DB;
 
 class EsteiraDetails extends Component
 {
@@ -32,11 +35,11 @@ class EsteiraDetails extends Component
     public int $reiniciarTotalDisparosAtuais = 0;
     public int $reiniciarTotalElegiveis = 0;
 
-    public function mount($id)
+    public function mount($id): void
     {
         $this->autorizarTela('comunicacao.esteira_disparo.detalhar', 'detalhes da esteira de disparo');
 
-        $this->esteira = EsteiraComunicacao::with(['etapas.template', 'ciclo', 'formulario'])->findOrFail($id);
+        $this->esteira = EsteiraComunicacao::with(['etapas.template:id,nome,canal', 'ciclo:id,nome', 'formulario:id,titulo'])->findOrFail($id);
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
             ['label' => 'Esteiras de Disparo', 'url' => route('esteiras.index')],
@@ -44,20 +47,20 @@ class EsteiraDetails extends Component
         ];
     }
 
-    public function updating($nomePropriedade)
+    public function updating($nomePropriedade): void
     {
-        if (in_array($nomePropriedade, ['filtro_busca', 'filtro_etapa', 'filtro_status', 'filtro_data_inicio', 'filtro_data_fim'])) {
+        if (in_array($nomePropriedade, ['filtro_busca', 'filtro_etapa', 'filtro_status', 'filtro_data_inicio', 'filtro_data_fim'], true)) {
             $this->resetPage();
         }
     }
 
-    public function limparFiltros()
+    public function limparFiltros(): void
     {
         $this->reset(['filtro_busca', 'filtro_etapa', 'filtro_status', 'filtro_data_inicio', 'filtro_data_fim']);
         $this->resetPage();
     }
 
-    public function alternarStatusEsteira()
+    public function alternarStatusEsteira(): void
     {
         if (!$this->autorizarAcao('comunicacao.esteira_disparo.pausar', 'pausar ou ativar esteira')) {
             return;
@@ -68,13 +71,14 @@ class EsteiraDetails extends Component
         $this->dispatch('sucesso', msg: $this->esteira->status ? 'Esteira ativada!' : 'Esteira pausada!');
     }
 
-    public function processarEsteiraAgora()
+    public function processarEsteiraAgora(): void
     {
         if (!$this->autorizarAcao('comunicacao.esteira_disparo.adiantar_processamento', 'processar fila da esteira agora')) {
             return;
         }
 
-        $enviados = EsteiraComunicacaoService::processarEsteirasAtivas();
+        $this->esteira->refresh()->load(['etapas.template', 'ciclo', 'formulario']);
+        $enviados = EsteiraComunicacaoService::processarEsteira($this->esteira);
         $this->dispatch('sucesso', msg: "Verificação executada! {$enviados} novo(s) disparo(s) processado(s).");
     }
 
@@ -103,7 +107,7 @@ class EsteiraDetails extends Component
         $condicoes = is_array($this->esteira->condicoes) ? $this->esteira->condicoes : [];
 
         $this->reiniciarIgnorarAntiSpam             = true;
-        $this->reiniciarIgnorarGatilhoPrimeiraEtapa = true;
+        $this->reiniciarIgnorarGatilhoPrimeiraEtapa = !$this->esteira->isPorEvento();
         $this->reiniciarIncluirRetroativos          = (bool) ($condicoes['incluir_retroativos'] ?? true);
         $this->reiniciarDispararAgora               = true;
         $this->reiniciarTotalDisparosAtuais         = EsteiraDisparo::where('esteira_id', $this->esteira->id)->count();
@@ -130,7 +134,7 @@ class EsteiraDetails extends Component
             dispararAgora: $this->reiniciarDispararAgora
         );
 
-        $this->esteira->refresh()->load(['etapas.template', 'ciclo', 'formulario']);
+        $this->esteira->refresh()->load(['etapas.template:id,nome,canal', 'ciclo:id,nome', 'formulario:id,titulo']);
         $this->modalReiniciarAberto = false;
         $this->resetPage();
 
@@ -156,7 +160,7 @@ class EsteiraDetails extends Component
         $ok = EsteiraComunicacaoService::reenviarDisparoIndividual($disparoId);
 
         if ($ok) {
-            $this->dispatch('sucesso', msg: 'E-mail da etapa colocado na fila de envio imediato para este destinatário!');
+            $this->dispatch('sucesso', msg: 'Disparo da etapa colocado na fila de envio imediato para este destinatário!');
         } else {
             $this->dispatch('erro', msg: 'Não foi possível reenviar: verifique se o template da etapa ainda existe.');
         }
@@ -194,8 +198,7 @@ class EsteiraDetails extends Component
             return;
         }
 
-        $disparo = EsteiraDisparo::findOrFail($disparoId);
-
+        $disparo   = EsteiraDisparo::findOrFail($disparoId);
         $removidos = EsteiraComunicacaoService::reativarDestinatarioNaEsteira(
             $this->esteira->id,
             $disparo->destinatario_email,
@@ -205,13 +208,14 @@ class EsteiraDetails extends Component
         $this->dispatch('sucesso', msg: "Destinatário reativado na esteira! {$removidos} bloqueio(s) manual(is) removido(s).");
     }
 
-    public function showQuickView(int $disparoId)
+    #[Renderless]
+    public function showQuickView(int $disparoId): void
     {
         if (!$this->autorizarAcao('comunicacao.esteira_disparo.visualizar', 'visualizar detalhes do disparo')) {
             return;
         }
 
-        $disparo = EsteiraDisparo::with(['etapa.template'])->findOrFail($disparoId);
+        $disparo = EsteiraDisparo::with(['etapa.template:id,nome'])->findOrFail($disparoId);
 
         $log = $disparo->comunicado_id
             ? Comunicado::with('eventos')->find($disparo->comunicado_id)
@@ -224,11 +228,11 @@ class EsteiraDetails extends Component
         $eventosHtml = '<div class="space-y-2 mt-1">';
         if ($log && $log->eventos && $log->eventos->count() > 0) {
             foreach ($log->eventos as $ev) {
-                $badge = $ev->tipo === 'clique'
+                $badge   = $ev->tipo === 'clique'
                     ? '<span class="px-2 py-0.5 text-[10px] font-bold bg-purpura-100 text-purpura-700 rounded">CLIQUE</span>'
                     : '<span class="px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-700 rounded">ABERTURA</span>';
                 $detalhe = $ev->tipo === 'clique'
-                    ? "<div class='text-xs mt-1'><b>Botão:</b> " . e($ev->texto_link) . "<br><b>URL:</b> <a href='" . e($ev->url_destino) . "' target='_blank' class='text-purpura-600 underline'>" . e($ev->url_destino) . "</a></div>"
+                    ? "<div class='text-xs mt-1'><b>Botão:</b> " . e($ev->texto_link) . "<br><b>URL:</b> <a href='" . e($ev->url_destino) . "' target='_blank' class='text-purpura-600 underline'>" . e($ev->url_destino) . '</a></div>'
                     : '';
                 $eventosHtml .= "<div class='p-2.5 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 text-xs'>
                     <div class='flex justify-between items-center'>{$badge} <span class='font-mono text-[10px] text-gray-500'>{$ev->created_at->format('d/m/Y H:i:s')}</span></div>
@@ -246,41 +250,47 @@ class EsteiraDetails extends Component
             'subtitle' => 'Etapa #' . ($disparo->etapa->ordem ?? '-') . ' • ' . ($disparo->enviado_em ? $disparo->enviado_em->format('d/m/Y \à\s H:i:s') : '-'),
             'icon'     => 'ph-paper-plane-tilt',
             'data'     => [
-                'Destinatário' => '<div class="text-xs"><b>Nome:</b> ' . e($disparo->destinatario_nome ?: '-') . '<br><b>E-mail:</b> ' . e($disparo->destinatario_email) . '</div>',
-                'Etapa e Template' => '<div class="text-xs"><b>Etapa:</b> ' . e($disparo->etapa->nome ?? '-') . '<br><b>Template:</b> ' . e($disparo->etapa->template->nome ?? '-') . '<br><b>Observação:</b> ' . e($disparo->motivo_status ?? '-') . '</div>',
-                'Resumo de Leituras e Cliques' => $log
+                'Destinatário'                         => '<div class="text-xs"><b>Nome:</b> ' . e($disparo->destinatario_nome ?: '-') . '<br><b>Contato:</b> ' . e($disparo->destinatario_email) . '</div>',
+                'Etapa e Template'                     => '<div class="text-xs"><b>Etapa:</b> ' . e($disparo->etapa->nome ?? '-') . '<br><b>Template:</b> ' . e($disparo->etapa->template->nome ?? '-') . '<br><b>Observação:</b> ' . e($disparo->motivo_status ?? '-') . '</div>',
+                'Resumo de Leituras e Cliques'         => $log
                     ? '<div class="text-xs space-y-1"><b>Aberturas:</b> ' . $log->aberturas_count . 'x (1ª leitura: ' . ($log->aberto_em ? $log->aberto_em->format('d/m/Y H:i') : '-') . ')<br><b>Cliques em Links:</b> ' . $log->cliques_count . 'x</div>'
                     : '<span class="text-xs text-gray-400">Sem rastreamento aplicável.</span>',
                 'Linha do Tempo (Aberturas e Cliques)' => $eventosHtml,
-            ]
+            ],
         ]);
     }
 
     public function render()
     {
-        $query = EsteiraDisparo::with(['etapa.template'])
-            ->where('esteira_id', $this->esteira->id);
+        $query = EsteiraDisparo::with(['etapa.template:id,nome'])
+            ->where('esteira_id', $this->esteira->id)
+            ->when($this->filtro_busca !== '', function ($q) {
+                $termo = '%' . trim($this->filtro_busca) . '%';
+                $q->where(fn($sub) => $sub->where('destinatario_email', 'ilike', $termo)->orWhere('destinatario_nome', 'ilike', $termo));
+            })
+            ->when($this->filtro_etapa !== '', fn($q) => $q->where('etapa_id', (int) $this->filtro_etapa))
+            ->when($this->filtro_status !== '', fn($q) => $q->where('status', $this->filtro_status))
+            ->when($this->filtro_data_inicio !== '', fn($q) => $q->whereDate('enviado_em', '>=', $this->filtro_data_inicio))
+            ->when($this->filtro_data_fim !== '', fn($q) => $q->whereDate('enviado_em', '<=', $this->filtro_data_fim));
 
-        $query->when($this->filtro_busca, function ($q) {
-            $q->where(function ($sub) {
-                $sub->where('destinatario_email', 'ilike', '%' . $this->filtro_busca . '%')
-                    ->orWhere('destinatario_nome', 'ilike', '%' . $this->filtro_busca . '%');
-            });
-        })
-        ->when($this->filtro_etapa !== '', fn($q) => $q->where('etapa_id', (int) $this->filtro_etapa))
-        ->when($this->filtro_status !== '', fn($q) => $q->where('status', $this->filtro_status))
-        ->when($this->filtro_data_inicio, fn($q) => $q->whereDate('enviado_em', '>=', $this->filtro_data_inicio))
-        ->when($this->filtro_data_fim, fn($q) => $q->whereDate('enviado_em', '<=', $this->filtro_data_fim));
+        // 1 única query agregada para contadores da esteira
+        $contagens = DB::table('comunicacao_esteira_disparos')
+            ->where('esteira_id', $this->esteira->id)
+            ->selectRaw("
+                COUNT(*) FILTER (WHERE status = 'enviado') AS enviados,
+                COUNT(*) FILTER (WHERE status <> 'enviado') AS ignorados
+            ")
+            ->first();
 
-        $totalEnviados  = EsteiraDisparo::where('esteira_id', $this->esteira->id)->where('status', 'enviado')->count();
-        $totalIgnorados = EsteiraDisparo::where('esteira_id', $this->esteira->id)->where('status', '!=', 'enviado')->count();
+        $totalEnviados  = (int) ($contagens->enviados ?? 0);
+        $totalIgnorados = (int) ($contagens->ignorados ?? 0);
         $elegiveisAgora = EsteiraComunicacaoService::contarPublicoElegivel($this->esteira);
 
-        $historico = $query->orderBy('enviado_em', 'desc')->orderBy('id', 'desc')->paginate(15);
+        $historico = $query->orderByDesc('enviado_em')->orderByDesc('id')->paginate(15);
 
         $metricas = [
             [
-                'label'      => 'E-mails Enviados',
+                'label'      => 'Disparos Enviados',
                 'value'      => $totalEnviados,
                 'value_size' => 'text-xl',
                 'color_text' => 'text-blue-600 dark:text-blue-400',
@@ -306,8 +316,11 @@ class EsteiraDetails extends Component
         ];
 
         return view('livewire.comunicacao.automacao.esteira-details', [
-            'historico' => $historico,
-            'metricas'  => $metricas,
+            'historico'    => $historico,
+            'metricas'     => $metricas,
+            'gatilhoLabel' => $this->esteira->isPorEvento()
+                ? CatalogoGatilhosService::obterLabel($this->esteira->evento_gatilho)
+                : null,
         ])->layout('components.layouts.app', ['title' => 'Detalhes da Esteira']);
     }
 }

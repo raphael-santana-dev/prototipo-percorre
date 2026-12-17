@@ -3,7 +3,7 @@
 namespace App\Modules\Comunicacao\Domain\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Schema;
+use App\Modules\Comunicacao\Services\ComunicacaoSchemaService;
 
 class EmailTemplate extends Model
 {
@@ -28,9 +28,10 @@ class EmailTemplate extends Model
 
     public function scopeAtivos($query)
     {
-        if (Schema::hasColumn('email_templates', 'status')) {
+        if (ComunicacaoSchemaService::temColuna('email_templates', 'status')) {
             return $query->where('status', true);
         }
+
         return $query;
     }
 

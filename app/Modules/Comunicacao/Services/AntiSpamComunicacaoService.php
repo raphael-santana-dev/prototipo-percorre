@@ -5,21 +5,13 @@ namespace App\Modules\Comunicacao\Services;
 use App\Models\Inscricao;
 use App\Modules\Comunicacao\Domain\Models\Automacao;
 use App\Modules\Comunicacao\Domain\Models\ComunicacaoLog;
-use Illuminate\Support\Facades\Schema;
+use App\Modules\Comunicacao\Domain\Models\EsteiraComunicacao;
 
 class AntiSpamComunicacaoService
 {
     /**
      * Verifica se um candidato já recebeu comunicações (E-mail e/ou WhatsApp Suri)
      * para um determinado template e/ou gatilho.
-     *
-     * Retorna:
-     * [
-     *   'ja_recebeu_email'    => bool,
-     *   'ja_recebeu_whatsapp' => bool,
-     *   'canais_enviados'     => ['email', 'whatsapp'],
-     *   'ultimo_envio_em'     => ?string,
-     * ]
      */
     public static function diagnosticarEnviosCandidato(
         ?int $inscricaoId,
@@ -27,7 +19,7 @@ class AntiSpamComunicacaoService
         ?int $templateId = null,
         ?string $gatilho = null
     ): array {
-        $temColunaCanal = Schema::hasColumn('comunicacao_logs', 'canal');
+        $temColunaCanal = ComunicacaoSchemaService::temColuna('comunicacao_logs', 'canal');
 
         $query = ComunicacaoLog::query()
             ->whereIn('status', ['enviado', 'entregue', 'lido', 'pendente']);
@@ -53,17 +45,18 @@ class AntiSpamComunicacaoService
             $query->where('gatilho', $gatilho);
         }
 
-        $logs = $query->orderBy('id', 'desc')->get();
+        $cols = ['id', 'template_nome', 'assunto', 'data_envio', 'created_at'];
+        if ($temColunaCanal) {
+            $cols[] = 'canal';
+        }
+
+        $logs = $query->orderByDesc('id')->get($cols);
 
         $jaEmail = false;
         $jaWpp   = false;
 
         foreach ($logs as $log) {
-            $isWpp = ($temColunaCanal && $log->canal === 'whatsapp')
-                || str_contains(strtolower((string) $log->template_nome), 'whatsapp')
-                || str_starts_with(strtolower((string) $log->assunto), 'whatsapp:');
-
-            if ($isWpp) {
+            if (CanalDisparoService::isLogWhatsapp($log)) {
                 $jaWpp = true;
             } else {
                 $jaEmail = true;
@@ -71,8 +64,12 @@ class AntiSpamComunicacaoService
         }
 
         $canais = [];
-        if ($jaEmail) $canais[] = 'E-mail';
-        if ($jaWpp)   $canais[] = 'WhatsApp';
+        if ($jaEmail) {
+            $canais[] = 'E-mail';
+        }
+        if ($jaWpp) {
+            $canais[] = 'WhatsApp';
+        }
 
         $ultimo = $logs->first();
 
@@ -85,35 +82,127 @@ class AntiSpamComunicacaoService
     }
 
     /**
-     * Verifica uma coleção de inscrições contra todas as automações ativas de um gatilho
-     * (E-mail, WhatsApp ou Ambos) e retorna a lista de conflitos para o Modal Anti-Spam.
+     * Verifica uma coleção de inscrições em LOTE (1 única query em comunicacao_logs)
+     * contra todas as automações e esteiras por evento ativas de um gatilho.
      */
     public static function verificarConflitosPorGatilho($inscricoes, string $eventoGatilho): array
     {
-        $automacoes = Automacao::with('template')
-            ->where('evento_gatilho', $eventoGatilho)
-            ->where('status', true)
-            ->get();
-
-        if ($automacoes->isEmpty()) {
+        $listaInscricoes = collect($inscricoes);
+        if ($listaInscricoes->isEmpty()) {
             return [];
         }
 
+        // 1. Coleta regras ativas (Automações simples + 1ª etapa de Esteiras por evento)
+        $regras = [];
+
+        $automacoes = Automacao::with('template:id,nome,canal')
+            ->where('evento_gatilho', $eventoGatilho)
+            ->where('status', true)
+            ->get(['id', 'template_id', 'canal_disparo', 'evento_gatilho']);
+
+        foreach ($automacoes as $auto) {
+            if (!$auto->template) {
+                continue;
+            }
+            $regras[] = [
+                'template_id'   => (int) $auto->template_id,
+                'template_nome' => (string) $auto->template->nome,
+                'canal'         => (string) ($auto->canal_disparo ?: ($auto->template->canal ?? 'email')),
+                'gatilho'       => $eventoGatilho,
+            ];
+        }
+
+        if (ComunicacaoSchemaService::temColuna('comunicacao_esteiras', 'evento_gatilho')) {
+            $esteiras = EsteiraComunicacao::with(['etapas' => fn($q) => $q->orderBy('ordem')->with('template:id,nome,canal')])
+                ->where('evento_gatilho', $eventoGatilho)
+                ->where('status', true)
+                ->get();
+
+            foreach ($esteiras as $est) {
+                $cond = is_array($est->condicoes) ? $est->condicoes : [];
+                if (!empty($cond['ignorar_antispam'])) {
+                    continue;
+                }
+
+                $primeira = $est->etapas->first();
+                if (!$primeira || !$primeira->template) {
+                    continue;
+                }
+
+                $regras[] = [
+                    'template_id'   => (int) $primeira->template_id,
+                    'template_nome' => (string) $primeira->template->nome,
+                    'canal'         => (string) ($primeira->canal_disparo ?: ($primeira->template->canal ?? 'email')),
+                    'gatilho'       => "esteira.{$est->id}.etapa.{$primeira->ordem}",
+                ];
+            }
+        }
+
+        if (empty($regras)) {
+            return [];
+        }
+
+        // 2. Busca todos os logs correspondentes em 1 única query
+        $inscIds     = $listaInscricoes->pluck('id')->filter()->map(fn($v) => (int) $v)->unique()->values()->all();
+        $templateIds = array_values(array_unique(array_column($regras, 'template_id')));
+        $gatilhos    = array_values(array_unique(array_column($regras, 'gatilho')));
+
+        if (empty($inscIds)) {
+            return [];
+        }
+
+        $temColunaCanal = ComunicacaoSchemaService::temColuna('comunicacao_logs', 'canal');
+        $cols           = ['id', 'inscricao_id', 'template_id', 'gatilho', 'template_nome', 'assunto', 'data_envio', 'created_at'];
+        if ($temColunaCanal) {
+            $cols[] = 'canal';
+        }
+
+        $logs = ComunicacaoLog::query()
+            ->whereIn('status', ['enviado', 'entregue', 'lido', 'pendente'])
+            ->whereIn('inscricao_id', $inscIds)
+            ->whereIn('template_id', $templateIds)
+            ->whereIn('gatilho', $gatilhos)
+            ->orderByDesc('id')
+            ->get($cols);
+
+        if ($logs->isEmpty()) {
+            return [];
+        }
+
+        // Indexa logs por inscricao_id|template_id|gatilho
+        $mapaLogs = [];
+        foreach ($logs as $log) {
+            $chave  = "{$log->inscricao_id}|{$log->template_id}|{$log->gatilho}";
+            $isWpp  = CanalDisparoService::isLogWhatsapp($log);
+            $dtFmt  = ($log->data_envio ?? $log->created_at)?->format('d/m/Y H:i');
+
+            if (!isset($mapaLogs[$chave])) {
+                $mapaLogs[$chave] = ['email' => false, 'whatsapp' => false, 'ultima_data' => $dtFmt];
+            }
+
+            if ($isWpp) {
+                $mapaLogs[$chave]['whatsapp'] = true;
+            } else {
+                $mapaLogs[$chave]['email'] = true;
+            }
+        }
+
+        // 3. Monta os conflitos em memória
         $conflitos = [];
-
-        foreach ($inscricoes as $insc) {
-            $canaisConflito = [];
+        foreach ($listaInscricoes as $insc) {
+            $canaisConflito    = [];
             $templatesConflito = [];
-            $ultimaData = null;
+            $ultimaData        = null;
 
-            foreach ($automacoes as $auto) {
-                if (!$auto->template) continue;
+            foreach ($regras as $regra) {
+                $chave = "{$insc->id}|{$regra['template_id']}|{$regra['gatilho']}";
+                $info  = $mapaLogs[$chave] ?? null;
+                if (!$info) {
+                    continue;
+                }
 
-                $canalRegra = $auto->canal_disparo ?: ($auto->template->canal ?? 'email');
-                $diag = self::diagnosticarEnviosCandidato($insc->id, $insc->email, $auto->template_id, $eventoGatilho);
-
-                $conflitoEmail = in_array($canalRegra, ['email', 'ambos'], true) && $diag['ja_recebeu_email'];
-                $conflitoWpp   = in_array($canalRegra, ['whatsapp', 'ambos'], true) && $diag['ja_recebeu_whatsapp'];
+                $conflitoEmail = in_array($regra['canal'], ['email', 'ambos'], true) && $info['email'];
+                $conflitoWpp   = in_array($regra['canal'], ['whatsapp', 'ambos'], true) && $info['whatsapp'];
 
                 if ($conflitoEmail) {
                     $canaisConflito[] = 'E-mail';
@@ -121,25 +210,23 @@ class AntiSpamComunicacaoService
                 if ($conflitoWpp) {
                     $canaisConflito[] = 'WhatsApp';
                 }
-
                 if ($conflitoEmail || $conflitoWpp) {
-                    $templatesConflito[] = $auto->template->nome;
-                    $ultimaData = $diag['ultimo_envio_em'] ?: $ultimaData;
+                    $templatesConflito[] = $regra['template_nome'];
+                    $ultimaData          = $info['ultima_data'] ?: $ultimaData;
                 }
             }
 
             $canaisConflito = array_values(array_unique($canaisConflito));
-
             if (!empty($canaisConflito)) {
                 $conflitos[] = [
-                    'id'          => $insc->id,
-                    'nome'        => $insc->nome,
-                    'email'       => $insc->email,
-                    'celular'     => $insc->celular,
-                    'canais'      => $canaisConflito,
-                    'canais_str'  => implode(' + ', $canaisConflito),
-                    'templates'   => implode(', ', array_unique($templatesConflito)),
-                    'ultimo_envio'=> $ultimaData,
+                    'id'           => $insc->id,
+                    'nome'         => $insc->nome,
+                    'email'        => $insc->email,
+                    'celular'      => $insc->celular,
+                    'canais'       => $canaisConflito,
+                    'canais_str'   => implode(' + ', $canaisConflito),
+                    'templates'    => implode(', ', array_unique($templatesConflito)),
+                    'ultimo_envio' => $ultimaData,
                 ];
             }
         }
@@ -148,7 +235,7 @@ class AntiSpamComunicacaoService
     }
 
     /**
-     * Retorna o resumo de disparo do gatilho 'inscricao.finalizada' para exibir na coluna da listagem.
+     * Retorna o resumo de disparo do gatilho 'inscricao.finalizada'.
      */
     public static function obterStatusDisparoFinalizacao(Inscricao $inscricao): array
     {
