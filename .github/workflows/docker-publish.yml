@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: docker-publish-${{ github.ref }}
+  group: docker-publish-teste-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -47,7 +47,6 @@ jobs:
           cache-to: type=gha,scope=teste-app,mode=max
           tags: |
             ghcr.io/${{ env.REPO_LOWER }}-app:teste
-            ghcr.io/${{ env.REPO_LOWER }}-app:latest
             ghcr.io/${{ env.REPO_LOWER }}-app:teste-${{ github.sha }}
 
       - name: Build e Push da imagem WEB (Nginx + Vite Build)
@@ -61,7 +60,6 @@ jobs:
           cache-to: type=gha,scope=teste-web,mode=max
           tags: |
             ghcr.io/${{ env.REPO_LOWER }}-web:teste
-            ghcr.io/${{ env.REPO_LOWER }}-web:latest
             ghcr.io/${{ env.REPO_LOWER }}-web:teste-${{ github.sha }}
 
   deploy-teste:

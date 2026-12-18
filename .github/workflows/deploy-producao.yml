@@ -1,0 +1,110 @@
+name: Build e Deploy Docker - Produção (GHCR)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      apenas_build:
+        description: 'Apenas gerar e publicar imagens no GHCR (sem deploy SSH)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-producao-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push-prod:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Normalizar nome do repositório para minúsculo
+        run: |
+          echo "REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login no GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build e Push da imagem APP - Produção (PHP-FPM + Laravel)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/production/Dockerfile
+          target: app
+          push: true
+          cache-from: type=gha,scope=prod-app
+          cache-to: type=gha,scope=prod-app,mode=max
+          tags: |
+            ghcr.io/${{ env.REPO_LOWER }}-app:prod
+            ghcr.io/${{ env.REPO_LOWER }}-app:latest
+            ghcr.io/${{ env.REPO_LOWER }}-app:prod-${{ github.sha }}
+
+      - name: Build e Push da imagem WEB - Produção (Nginx + Vite Build)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/production/Dockerfile
+          target: web
+          push: true
+          cache-from: type=gha,scope=prod-web
+          cache-to: type=gha,scope=prod-web,mode=max
+          tags: |
+            ghcr.io/${{ env.REPO_LOWER }}-web:prod
+            ghcr.io/${{ env.REPO_LOWER }}-web:latest
+            ghcr.io/${{ env.REPO_LOWER }}-web:prod-${{ github.sha }}
+
+  deploy-producao:
+    needs: build-and-push-prod
+    if: ${{ github.event_name == 'push' || inputs.apenas_build != true }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Atualizar containers na VPS de Produção via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_PATH: ${{ secrets.PROD_APP_PATH }}
+        with:
+          host: ${{ secrets.PROD_SSH_HOST }}
+          username: ${{ secrets.PROD_SSH_USER }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          port: 22
+          envs: GHCR_USER,GHCR_TOKEN,APP_PATH
+          script_stop: true
+          script: |
+            set -euo pipefail
+
+            cd "$APP_PATH"
+
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+            docker compose -f compose.prod.yaml pull
+            docker compose -f compose.prod.yaml up -d --remove-orphans
+
+            docker compose -f compose.prod.yaml exec -T app php artisan migrate --force
+            docker compose -f compose.prod.yaml exec -T app php artisan optimize:clear
+            docker compose -f compose.prod.yaml exec -T app php artisan config:cache
+            docker compose -f compose.prod.yaml exec -T app php artisan schedule:clear-cache || true
+            docker compose -f compose.prod.yaml exec -T app php artisan queue:restart || true
+            docker compose -f compose.prod.yaml restart app
+
+            docker image prune -f
+            docker logout ghcr.io
+            docker compose -f compose.prod.yaml ps
