@@ -4,14 +4,16 @@ namespace App\Modules\Comunicacao\UI\Livewire\Automacao;
 
 use Livewire\Component;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Renderless;
 use App\Modules\Comunicacao\Domain\Models\Automacao;
 use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
+use App\Modules\Comunicacao\Services\AvaliadorRegrasService;
+use App\Modules\Comunicacao\Services\CatalogoGatilhosService;
+use App\Modules\Comunicacao\Services\ComunicacaoSchemaService;
 use App\Modules\Comunicacao\Services\EmailParserService;
-use App\Models\StatusInscricao;
 use App\Helpers\BreadcrumbHelper;
 use App\Traits\ValidaAcesso;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Cache;
 
 class AutomacaoForm extends Component
 {
@@ -29,7 +31,6 @@ class AutomacaoForm extends Component
 
     public array $variaveisTemplateMap = [];
     public array $regras_dinamicas = [];
-    public array $eventosDisponiveis = [];
     public array $breadcrumbs = [];
 
     public function adicionarRegraDinamica(string $conector = 'AND'): void
@@ -49,72 +50,26 @@ class AutomacaoForm extends Component
     }
 
     #[Computed]
-    public function camposFiltroDisponiveis(): array
+    public function eventosAgrupados(): array
     {
-        $campos = [
-            'fixo:possui_deficiencia'   => '[Fixo] Pessoa com Deficiência (sim/nao)',
-            'fixo:natureza_deficiencia' => '[Fixo] Natureza da Deficiência',
-            'fixo:estado'               => '[Fixo] Estado (UF)',
-            'fixo:cidade'               => '[Fixo] Cidade',
-            'fixo:regiao'               => '[Fixo] Região (centro, norte, sul, leste, oeste)',
-            'fixo:unidade_id'           => '[Fixo] ID da Unidade',
-            'fixo:curso_id'             => '[Fixo] ID do Curso',
-            'fixo:turno_id'             => '[Fixo] ID do Turno',
-        ];
-
-        $camposDin = \App\Models\CampoFormulario::whereNotIn('tipo', ['config', 'html', 'divider', 'media', 'spacer', 'link'])
-            ->orderBy('etapa')
-            ->orderBy('ordem')
-            ->limit(150)
-            ->get();
-
-        foreach ($camposDin as $c) {
-            $label = trim(strip_tags((string) $c->label)) ?: $c->name;
-            $campos[$c->name] = "Pág. #{$c->etapa} — {$label} ({$c->name})";
-        }
-
-        return $campos;
+        return CatalogoGatilhosService::listarAgrupados();
     }
 
-    public function mount($id = null)
+    #[Computed]
+    public function camposFiltroDisponiveis(): array
+    {
+        return AvaliadorRegrasService::camposDisponiveisParaFiltro(incluirFixos: true);
+    }
+
+    public function mount($id = null): void
     {
         $this->autorizarTela(
             $id ? 'comunicacao.automacao.editar' : 'comunicacao.automacao.criar',
             $id ? 'edição de automação' : 'criação de automação'
         );
 
-        $this->eventosDisponiveis['inscricao.primeiro_contato'] = 'Inscrição: 1º Contato Manual (Botão na Listagem de Inscrições)';
-        $this->eventosDisponiveis['inscricao.continuidade']     = 'Inscrição: Mensagem de Continuidade / Retomada (Botão na Listagem)';
-        $this->eventosDisponiveis['inscricao.criada']           = 'Inscrição: Novo Cadastro Manual (Link de Retomada)';
-        $this->eventosDisponiveis['inscricao.finalizada']       = 'Inscrição: Formulário Concluído (Etapa Finalizada)';
-        $this->eventosDisponiveis['inscricao.abandono']         = 'Inscrição: Abandono de Formulário (Todas as fases liberadas e não finalizado)';
-        $this->eventosDisponiveis['formulario.abandono']        = 'Formulário Público: Abandono de Preenchimento (Não finalizado)';
-        $this->eventosDisponiveis['inscricao.fim_proximo']      = 'Inscrição: Quando faltar N dias para o fim do processo de inscrição';
-        
-        $statusInscricoes = StatusInscricao::orderBy('nome')->get();
-        foreach ($statusInscricoes as $st) {
-            $slug = Str::slug($st->nome, '_');
-            $this->eventosDisponiveis["inscricao.status.{$slug}"] = "Inscrição: Status alterado para '{$st->nome}'";
-        }
-
-        $this->eventosDisponiveis['inscricao.solicitacao_cadastro']    = 'Coordenação: Solicitação de Cadastro de Inscrição';
-        $this->eventosDisponiveis['inscricao.solicitacao_alteracao']   = 'Coordenação: Solicitação de Alteração em Ciclo Bloqueado';
-        $this->eventosDisponiveis['avaliacao.solicitacao_aluno']       = 'Avaliação: Aluno solicita reabertura de fase';
-        $this->eventosDisponiveis['avaliacao.solicitacao_admin']       = 'Avaliação: Professor solicita reabertura de matriz';
-        $this->eventosDisponiveis['usuario.criado']                    = 'Corporativo: Novo Cadastro de Usuário';
-        $this->eventosDisponiveis['aprendizagem.nova_avaliacao_equipe']= 'Aprendizagem: Nova Avaliação (Notificar Equipe)';
-        $this->eventosDisponiveis['aprendizagem.nova_avaliacao_aluno'] = 'Aprendizagem: Nova Avaliação (Notificar Aluno)';
-        $this->eventosDisponiveis['aprendizagem.nova_avaliacao_empresa']= 'Aprendizagem: Nova Avaliação (Notificar Empresa/Gestor)';
-        $this->eventosDisponiveis['solicitacao.alteracao_academica']   = 'Solicitações: Resposta de Alteração Acadêmica';
-        $this->eventosDisponiveis['usuario.primeiro_acesso']   = 'Criação de usuário: Primeiro Acesso (Senha Provisória)';
-
-        $this->eventosDisponiveis = array_merge(
-            $this->eventosDisponiveis,
-            $this->listarGatilhosDeFasesDisponiveis()
-        );
-
         if ($id) {
-            $automacao = Automacao::with('template')->findOrFail($id);
+            $automacao            = Automacao::with('template')->findOrFail($id);
             $this->automacaoId    = $automacao->id;
             $this->nome           = $automacao->nome;
             $this->evento_gatilho = $automacao->evento_gatilho;
@@ -124,21 +79,24 @@ class AutomacaoForm extends Component
             $this->tipo_acao      = $automacao->tipo_acao ?? 'enviar_email';
             $this->status         = (bool) $automacao->status;
 
+            if (ComunicacaoSchemaService::temColuna('automacoes', 'condicoes') && !empty($automacao->condicoes)) {
+                $condRaw = is_array($automacao->condicoes)
+                    ? $automacao->condicoes
+                    : (json_decode((string) $automacao->condicoes, true) ?: []);
+                $this->regras_dinamicas = array_values($condRaw);
+            }
+
             $this->carregarMapaVariaveisDoTemplate($this->template_id);
         }
 
-        $this->abaPreview = $this->canal_disparo === 'whatsapp' ? 'whatsapp' : 'email';
+        $this->abaPreview  = $this->canal_disparo === 'whatsapp' ? 'whatsapp' : 'email';
         $this->breadcrumbs = BreadcrumbHelper::generate();
     }
 
     #[Computed]
     public function exigeParametroDias(): bool
     {
-        return in_array($this->evento_gatilho, [
-            'inscricao.fim_proximo',
-            'inscricao.abandono',
-            'formulario.abandono',
-        ], true);
+        return CatalogoGatilhosService::exigeParametroDias($this->evento_gatilho);
     }
 
     public function updatedCanalDisparo(string $novoCanal): void
@@ -146,31 +104,38 @@ class AutomacaoForm extends Component
         $this->abaPreview = $novoCanal === 'whatsapp' ? 'whatsapp' : 'email';
 
         if ($this->template_id) {
-            $tpl = EmailTemplate::find($this->template_id);
+            $tpl = EmailTemplate::select(['id', 'canal'])->find($this->template_id);
             if ($tpl && !$this->templateCompativelComCanal($tpl, $novoCanal)) {
-                $this->template_id = '';
+                $this->template_id          = '';
                 $this->variaveisTemplateMap = [];
             }
         }
+
+        unset($this->templatesCompativeis, $this->templateSelecionado);
     }
 
     public function updatedTemplateId($id): void
     {
         $this->carregarMapaVariaveisDoTemplate($id);
+        unset($this->templateSelecionado);
     }
 
     public function carregarMapaVariaveisDoTemplate($id): void
     {
         $this->variaveisTemplateMap = [];
-        if (!$id) return;
+        if (!$id) {
+            return;
+        }
 
-        $tpl = EmailTemplate::find($id);
-        if (!$tpl) return;
+        $tpl = EmailTemplate::select(['id', 'corpo', 'configuracoes_suri'])->find($id);
+        if (!$tpl) {
+            return;
+        }
 
         $vars = EmailParserService::extrairVariaveisDoCorpo($tpl->corpo);
         $cfg  = is_array($tpl->configuracoes_suri)
             ? $tpl->configuracoes_suri
-            : (json_decode($tpl->configuracoes_suri ?? '{}', true) ?: []);
+            : (json_decode((string) ($tpl->configuracoes_suri ?? '{}'), true) ?: []);
 
         $mapaSalvo = is_array($cfg['variable_map'] ?? null) ? $cfg['variable_map'] : [];
 
@@ -198,12 +163,13 @@ class AutomacaoForm extends Component
     #[Computed]
     public function templatesCompativeis()
     {
-        return EmailTemplate::ativos()
-            ->orderBy('nome')
-            ->get()
-            ->filter(function (EmailTemplate $tpl) {
-                return $this->templateCompativelComCanal($tpl, $this->canal_disparo);
-            })->values();
+        $todos = Cache::remember('com_templates_ativos_select_v1', 120, fn() =>
+            EmailTemplate::ativos()
+                ->orderBy('nome')
+                ->get(['id', 'nome', 'canal', 'suri_template_id'])
+        );
+
+        return $todos->filter(fn(EmailTemplate $tpl) => $this->templateCompativelComCanal($tpl, $this->canal_disparo))->values();
     }
 
     #[Computed]
@@ -212,15 +178,20 @@ class AutomacaoForm extends Component
         if (empty($this->template_id)) {
             return null;
         }
-        return EmailTemplate::find($this->template_id);
+
+        return EmailTemplate::select(['id', 'nome', 'assunto', 'corpo', 'canal', 'botoes', 'suri_template_id'])
+            ->find($this->template_id);
     }
 
+    #[Renderless]
     public function abrirQuickViewTemplate(): void
     {
         $tpl = $this->templateSelecionado;
-        if (!$tpl) return;
+        if (!$tpl) {
+            return;
+        }
 
-        $canal = strtoupper($tpl->canal ?? 'email');
+        $canal    = strtoupper($tpl->canal ?? 'email');
         $suriInfo = $tpl->suri_template_id ? "<span class='font-mono text-xs text-emerald-600'>Suri ID: {$tpl->suri_template_id}</span>" : '';
 
         $this->dispatch('load-quick-view', [
@@ -229,41 +200,10 @@ class AutomacaoForm extends Component
             'icon'     => 'ph-eye',
             'maxWidth' => '2xl',
             'data'     => [
-                'Assunto / Identificação' => "<div class='flex items-center justify-between'><span class='font-bold'>".e($tpl->assunto ?: $tpl->nome)."</span>{$suriInfo}</div>",
+                'Assunto / Identificação' => "<div class='flex items-center justify-between'><span class='font-bold'>" . e($tpl->assunto ?: $tpl->nome) . "</span>{$suriInfo}</div>",
                 'Conteúdo da Mensagem'    => "<div class='p-4 bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 prose prose-sm max-w-none'>{$tpl->corpo}</div>",
             ],
         ]);
-    }
-
-    public function listarGatilhosDeFasesDisponiveis(): array
-    {
-        $gatilhos = [
-            'inscricao.fase_liberada'  => 'Inscrição: Qualquer Nova Fase Liberada (Todos os Ciclos)',
-            'formulario.fase_liberada' => 'Formulário Público: Qualquer Nova Fase Liberada',
-        ];
-
-        if (class_exists(\App\Models\FormularioFase::class)) {
-            $fases = \App\Models\FormularioFase::with(['ciclo', 'formulario'])
-                ->orderBy('id', 'desc')
-                ->get();
-
-            foreach ($fases as $fase) {
-                $contexto = $fase->ciclo
-                    ? "Ciclo: {$fase->ciclo->nome}"
-                    : ($fase->formulario ? "Formulário: {$fase->formulario->titulo}" : 'Geral');
-
-                $gatilhos["formulario.fase_liberada.{$fase->id}"] = "Fase Liberada: {$fase->nome} ({$contexto})";
-
-                $slugFase = Str::slug($fase->nome, '_');
-                if ($fase->ciclo_id) {
-                    $gatilhos["inscricao.fase.{$slugFase}"] = "Inscrição - Fase Liberada: {$fase->nome}";
-                } elseif ($fase->formulario_id) {
-                    $gatilhos["formulario.fase.{$slugFase}"] = "Formulário - Fase Liberada: {$fase->nome}";
-                }
-            }
-        }
-
-        return $gatilhos;
     }
 
     public function salvar()
@@ -296,25 +236,25 @@ class AutomacaoForm extends Component
 
         if (!($template->status ?? true)) {
             $this->addError('template_id', "O template '{$template->nome}' está desativado e não pode ser utilizado.");
-            return;
+            return null;
         }
 
         if (!$this->templateCompativelComCanal($template, $this->canal_disparo)) {
             $this->addError('template_id', "O template '{$template->nome}' é do tipo [" . strtoupper($template->canal ?? 'email') . "] e não pode ser usado para disparo [" . strtoupper($this->canal_disparo) . "].");
-            return;
+            return null;
         }
 
         if (in_array($this->canal_disparo, ['whatsapp', 'ambos'], true) && empty($template->suri_template_id)) {
-            $this->addError('template_id', "O template selecionado ainda não possui ID sincronizado na Suri (suri_template_id). Sincronize-o antes de ativar o disparo via WhatsApp.");
-            return;
+            $this->addError('template_id', 'O template selecionado ainda não possui ID sincronizado na Suri (suri_template_id). Sincronize-o antes de ativar o disparo via WhatsApp.');
+            return null;
         }
 
         $regrasFiltradas = array_values(array_filter($this->regras_dinamicas, fn($r) => !empty($r['campo'])));
 
-        if (Schema::hasColumn('email_templates', 'configuracoes_suri')) {
+        if (ComunicacaoSchemaService::temColuna('email_templates', 'configuracoes_suri')) {
             $cfgSuri = is_array($template->configuracoes_suri)
                 ? $template->configuracoes_suri
-                : (json_decode($template->configuracoes_suri ?? '{}', true) ?: []);
+                : (json_decode((string) ($template->configuracoes_suri ?? '{}'), true) ?: []);
 
             if (!empty($this->variaveisTemplateMap)) {
                 $cfgSuri['variable_map'] = $this->variaveisTemplateMap;
@@ -341,10 +281,10 @@ class AutomacaoForm extends Component
             'status'         => $statusFinal,
         ];
 
-        if (Schema::hasColumn('automacoes', 'parametro_dias')) {
+        if (ComunicacaoSchemaService::temColuna('automacoes', 'parametro_dias')) {
             $dados['parametro_dias'] = $this->exigeParametroDias ? (int) $this->parametro_dias : null;
         }
-        if (Schema::hasColumn('automacoes', 'condicoes')) {
+        if (ComunicacaoSchemaService::temColuna('automacoes', 'condicoes')) {
             $dados['condicoes'] = $regrasFiltradas;
         }
 
@@ -365,7 +305,7 @@ class AutomacaoForm extends Component
             'templates'    => $this->templatesCompativeis,
             'colunasBanco' => EmailParserService::getColunasBancoDisponiveis(),
         ])->layout('components.layouts.app', [
-            'title' => $this->automacaoId ? 'Editar Automação' : 'Nova Automação'
+            'title' => $this->automacaoId ? 'Editar Automação' : 'Nova Automação',
         ]);
     }
 }

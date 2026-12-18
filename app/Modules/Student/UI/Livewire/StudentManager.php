@@ -51,7 +51,7 @@ class StudentManager extends Component
         $this->autorizarTela('secretaria.alunos.visualizar', 'base de alunos');
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
+        
     }
 
     public function openModal()

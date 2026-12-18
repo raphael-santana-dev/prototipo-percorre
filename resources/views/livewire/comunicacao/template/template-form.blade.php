@@ -655,7 +655,7 @@
                     @elseif($abaPreview === 'json_suri')
                         <div class="bg-gray-950 text-gray-200 p-4 rounded-lg border border-gray-800 font-mono text-[11px] overflow-x-auto">
                             <div class="text-[10px] uppercase text-gray-400 mb-2 border-b border-gray-800 pb-1.5">
-                                Payload POST {{ rtrim(env('SURI_API_URL', ''), '/') }}/api/templates
+                                Payload POST {{ rtrim((string) config('services.suri.url', config('suri.url', '')), '/') }}/api/templates
                             </div>
                             <pre class="leading-relaxed">{{ json_encode($this->payloadSuriPreview, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre>
                         </div>

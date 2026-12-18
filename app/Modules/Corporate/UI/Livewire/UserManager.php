@@ -119,7 +119,7 @@ class UserManager extends Component
         );
 
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
+        
     }
 
     public function openModal()

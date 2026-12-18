@@ -3,13 +3,18 @@
 namespace App\Modules\Comunicacao\UI\Livewire\Automacao;
 
 use Livewire\Component;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Renderless;
 use Livewire\WithPagination;
 use App\Traits\ComPadraoListagem;
 use App\Traits\ValidaAcesso;
-use App\Helpers\BreadcrumbHelper;
+use App\Modules\Comunicacao\Domain\Models\EmailTemplate;
 use App\Modules\Comunicacao\Domain\Models\EsteiraComunicacao;
 use App\Modules\Comunicacao\Domain\Models\EsteiraDisparo;
+use App\Modules\Comunicacao\Services\CatalogoGatilhosService;
+use App\Modules\Comunicacao\Services\ComunicacaoSchemaService;
 use App\Modules\Comunicacao\Services\EsteiraComunicacaoService;
+use Illuminate\Support\Facades\DB;
 
 class EsteiraManager extends Component
 {
@@ -19,6 +24,7 @@ class EsteiraManager extends Component
     public string $filtro_busca = '';
     public string $filtro_status = '';
     public string $filtro_publico = '';
+    public string $filtro_modo = ''; // '', 'evento', 'agendada'
 
     // Modal de Reinício da Esteira
     public bool $modalReiniciarAberto = false;
@@ -31,27 +37,30 @@ class EsteiraManager extends Component
     public int $reiniciarTotalDisparosAtuais = 0;
     public int $reiniciarTotalElegiveis = 0;
 
-    public function mount()
+    private const COLUNAS_ORDENAVEIS = ['id', 'nome', 'status', 'created_at'];
+
+    public function mount(): void
     {
         $this->autorizarTela('comunicacao.esteira_disparo.listar', 'esteiras de disparo');
 
         $this->breadcrumbs = [
             ['label' => 'Dashboard', 'url' => route('dashboard')],
-            ['label' => 'Automações', 'url' => route('automacoes.index')],
+            ['label' => 'Comunicação', 'url' => route('esteiras.index')],
             ['label' => 'Esteiras de Disparo', 'url' => route('esteiras.index')],
         ];
+        
     }
 
-    public function updating($nomePropriedade)
+    public function updating($nomePropriedade): void
     {
-        if (in_array($nomePropriedade, ['filtro_busca', 'filtro_status', 'filtro_publico'])) {
+        if (in_array($nomePropriedade, ['filtro_busca', 'filtro_status', 'filtro_publico', 'filtro_modo'], true)) {
             $this->resetPage();
         }
     }
 
-    public function limparFiltros()
+    public function limparFiltros(): void
     {
-        $this->reset(['filtro_busca', 'filtro_status', 'filtro_publico']);
+        $this->reset(['filtro_busca', 'filtro_status', 'filtro_publico', 'filtro_modo']);
         $this->resetPage();
     }
 
@@ -61,7 +70,7 @@ class EsteiraManager extends Component
             return;
         }
 
-        $esteira = EsteiraComunicacao::findOrFail($id);
+        $esteira         = EsteiraComunicacao::findOrFail($id);
         $esteira->status = !$esteira->status;
         $esteira->save();
 
@@ -106,7 +115,7 @@ class EsteiraManager extends Component
         $this->esteiraReiniciarId                   = $esteira->id;
         $this->esteiraReiniciarNome                 = (string) $esteira->nome;
         $this->reiniciarIgnorarAntiSpam             = true;
-        $this->reiniciarIgnorarGatilhoPrimeiraEtapa = true;
+        $this->reiniciarIgnorarGatilhoPrimeiraEtapa = !$esteira->isPorEvento();
         $this->reiniciarIncluirRetroativos          = (bool) ($condicoes['incluir_retroativos'] ?? true);
         $this->reiniciarDispararAgora               = true;
         $this->reiniciarTotalDisparosAtuais         = EsteiraDisparo::where('esteira_id', $esteira->id)->count();
@@ -161,26 +170,28 @@ class EsteiraManager extends Component
         $this->dispatch('sucesso', msg: 'Esteira de comunicação excluída.');
     }
 
-    public function getHeadersProperty(): array
+    #[Computed]
+    public function headers(): array
     {
         return [
             ['key' => 'id', 'label' => '#ID', 'sortable' => true, 'class' => 'w-16'],
-            ['key' => 'nome', 'label' => 'Esteira & Público-Alvo', 'sortable' => true],
+            ['key' => 'nome', 'label' => 'Esteira, Gatilho & Público', 'sortable' => true],
             ['key' => 'etapas', 'label' => 'Cadência / Etapas', 'sortable' => false],
-            ['key' => 'progresso_etapa', 'label' => 'Etapa Atual / Situação', 'sortable' => false, 'class' => 'text-center'],
-            ['key' => 'disparos', 'label' => 'Disparos Realizados', 'sortable' => false, 'class' => 'text-center'],
+            ['key' => 'progresso_etapa', 'label' => 'Situação Atual', 'sortable' => false, 'class' => 'text-center'],
+            ['key' => 'disparos', 'label' => 'Disparos', 'sortable' => false, 'class' => 'text-center'],
             ['key' => 'status', 'label' => 'Status', 'sortable' => true, 'class' => 'text-center w-28'],
             ['key' => 'acoes', 'label' => 'Ações', 'sortable' => false, 'class' => 'text-right w-36'],
         ];
     }
 
+    #[Renderless]
     public function previewTemplate(int $templateId): void
     {
         if (!$this->autorizarAcao('comunicacao.esteira_disparo.visualizar', 'pré-visualizar template da etapa')) {
             return;
         }
 
-        $template = \App\Modules\Comunicacao\Domain\Models\EmailTemplate::find($templateId);
+        $template = EmailTemplate::select(['id', 'nome', 'assunto', 'corpo', 'canal'])->find($templateId);
         if (!$template) {
             $this->dispatch('erro', msg: 'Template não encontrado.');
             return;
@@ -201,40 +212,75 @@ class EsteiraManager extends Component
 
     public function render()
     {
-        $query = EsteiraComunicacao::with(['etapas.template', 'ciclo', 'formulario'])
+        $temColunaGatilho = ComunicacaoSchemaService::temColuna('comunicacao_esteiras', 'evento_gatilho');
+
+        $query = EsteiraComunicacao::with([
+                'etapas.template:id,nome,canal',
+                'ciclo:id,nome',
+                'formulario:id,titulo',
+            ])
             ->withCount([
                 'disparos as disparos_enviados_count' => fn($q) => $q->where('status', 'enviado'),
             ]);
 
-        $query->when($this->filtro_busca, function ($q) {
-            $q->where('nome', 'ilike', '%' . $this->filtro_busca . '%');
+        $query->when($this->filtro_busca !== '', function ($q) use ($temColunaGatilho) {
+            $termo = '%' . trim($this->filtro_busca) . '%';
+            $q->where(function ($sub) use ($termo, $temColunaGatilho) {
+                $sub->where('nome', 'ilike', $termo);
+                if ($temColunaGatilho) {
+                    $sub->orWhere('evento_gatilho', 'ilike', $termo);
+                }
+            });
         })
         ->when($this->filtro_status !== '', fn($q) => $q->where('status', (bool) $this->filtro_status))
-        ->when($this->filtro_publico !== '', fn($q) => $q->where('publico_alvo', $this->filtro_publico));
+        ->when($this->filtro_publico !== '', fn($q) => $q->where('publico_alvo', $this->filtro_publico))
+        ->when($temColunaGatilho && $this->filtro_modo === 'evento', fn($q) => $q->whereNotNull('evento_gatilho')->where('evento_gatilho', '!=', ''))
+        ->when($temColunaGatilho && $this->filtro_modo === 'agendada', fn($q) => $q->where(fn($sub) => $sub->whereNull('evento_gatilho')->orWhere('evento_gatilho', '')));
 
-        $query->orderBy($this->ordenacaoCampo ?: 'id', $this->ordenacaoDirecao ?: 'desc');
+        $campoOrd = in_array($this->ordenacaoCampo, self::COLUNAS_ORDENAVEIS, true) ? $this->ordenacaoCampo : 'id';
+        $dirOrd   = strtolower((string) $this->ordenacaoDirecao) === 'asc' ? 'asc' : 'desc';
+        $query->orderBy($campoOrd, $dirOrd);
 
-        $totalEsteiras = EsteiraComunicacao::count();
-        $totalAtivas   = EsteiraComunicacao::where('status', true)->count();
-        $totalDisparos = EsteiraDisparo::where('status', 'enviado')->count();
+        $registros    = $query->paginate($this->porPagina);
+        $progressoMap = EsteiraComunicacaoService::obterResumoProgressoEmLote($registros->getCollection());
+
+        // Métricas globais em 2 queries leves agregadas (em vez de N+1)
+        $resumoEst = DB::table('comunicacao_esteiras')
+            ->selectRaw("
+                COUNT(*) AS total,
+                COUNT(*) FILTER (WHERE status = true) AS ativas"
+                . ($temColunaGatilho ? ", COUNT(*) FILTER (WHERE evento_gatilho IS NOT NULL AND evento_gatilho <> '') AS por_evento" : ', 0 AS por_evento')
+            )
+            ->first();
+
+        $totalDisparos = (int) DB::table('comunicacao_esteira_disparos')
+            ->where('status', 'enviado')
+            ->count();
 
         $metricas = [
             [
                 'label'      => 'Total de Esteiras',
-                'value'      => $totalEsteiras,
+                'value'      => (int) ($resumoEst->total ?? 0),
                 'color_text' => 'text-indigo-600 dark:text-indigo-400',
                 'color_bg'   => 'bg-indigo-100 dark:bg-indigo-900/30',
                 'icon'       => '<i class="ph-fill ph-git-merge text-xl text-indigo-600"></i>',
             ],
             [
                 'label'      => 'Esteiras Ativas',
-                'value'      => $totalAtivas,
+                'value'      => (int) ($resumoEst->ativas ?? 0),
                 'color_text' => 'text-emerald-600 dark:text-emerald-400',
                 'color_bg'   => 'bg-emerald-100 dark:bg-emerald-900/30',
                 'icon'       => '<i class="ph-fill ph-check-circle text-xl text-emerald-600"></i>',
             ],
             [
-                'label'      => 'E-mails Disparados',
+                'label'      => 'Por Gatilho de Evento',
+                'value'      => (int) ($resumoEst->por_evento ?? 0),
+                'color_text' => 'text-amber-600 dark:text-amber-400',
+                'color_bg'   => 'bg-amber-100 dark:bg-amber-900/30',
+                'icon'       => '<i class="ph-fill ph-lightning text-xl text-amber-600"></i>',
+            ],
+            [
+                'label'      => 'Disparos Realizados',
                 'value'      => $totalDisparos,
                 'color_text' => 'text-purpura-600 dark:text-purpura-400',
                 'color_bg'   => 'bg-purpura-100 dark:bg-purpura-900/30',
@@ -243,8 +289,11 @@ class EsteiraManager extends Component
         ];
 
         return view('livewire.comunicacao.automacao.esteira-manager', [
-            'registros' => $query->paginate($this->porPagina),
-            'metricas'  => $metricas,
+            'registros'        => $registros,
+            'progressoMap'     => $progressoMap,
+            'gatilhosLabels'   => CatalogoGatilhosService::listarFlat(),
+            'temColunaGatilho' => $temColunaGatilho,
+            'metricas'         => $metricas,
         ])->layout('components.layouts.app', ['title' => 'Esteiras de Disparo']);
     }
 }

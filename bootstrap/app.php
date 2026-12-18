@@ -15,8 +15,10 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         
-        // 1. RATE LIMIT E PROXY: Configuração para o GCP Load Balancer
+        // 1. RATE LIMIT E PROXY: GCP Load Balancer + Nginx do host / Rede Docker
         $middleware->trustProxies(at: [
+            '127.0.0.1',
+            '172.16.0.0/12',
             '130.211.0.0/22',
             '35.191.0.0/16',
         ]);

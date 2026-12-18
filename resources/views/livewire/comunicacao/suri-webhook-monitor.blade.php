@@ -60,9 +60,7 @@
         :headers="$this->headers" 
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
-        :ordenacaoDirecao="$ordenacaoDirecao"
-        :permiteGrid="$permiteGrid"
-        :modoExibicao="$modoExibicao">
+        :ordenacaoDirecao="$ordenacaoDirecao">
         
         @forelse($registros as $evento)
             <tr class="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors duration-200">
@@ -139,7 +137,5 @@
                 </td>
             </tr>
         @endforelse
-
-        <x-slot name="gridSlot"></x-slot>
     </x-table>
 </div>

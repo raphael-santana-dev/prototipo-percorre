@@ -6,31 +6,36 @@
 
 <div class="w-full relative space-y-6 font-sans"
      wire:init="carregarDados"
-     wire:poll.60s="carregarDados">
+     wire:poll.60s.visible="carregarDados">
+
+    <x-comunicacao-nav active="dashboard" />
 
     {{-- CABEÇALHO E FILTROS --}}
     <div class="bg-white dark:bg-gray-800 p-5 rounded-lg border border-gray-200 dark:border-gray-700 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
             <h2 class="text-lg font-bold text-gray-900 dark:text-white">
-                Dashboard de Comunicação & Automação
+                Dashboard de Comunicação &amp; Automação
             </h2>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                Monitoramento de disparos, aberturas, cliques em links internos, WhatsApp Suri e esteiras em andamento.
+                Monitoramento consolidado de disparos, aberturas, cliques em links internos, WhatsApp Suri e esteiras.
             </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
             {{-- Atalhos de Período --}}
             <div class="inline-flex items-center bg-gray-100 dark:bg-gray-900 p-0.5 rounded-md border border-gray-200 dark:border-gray-700">
-                <button type="button" wire:click="aplicarPeriodoRapido('hoje')" class="px-2.5 py-1 rounded text-xs font-medium transition {{ $periodoRapido === 'hoje' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white' : 'text-gray-600 dark:text-gray-400 hover:text-gray-900' }}">
-                    Hoje
-                </button>
-                <button type="button" wire:click="aplicarPeriodoRapido('semana')" class="px-2.5 py-1 rounded text-xs font-medium transition {{ $periodoRapido === 'semana' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white' : 'text-gray-600 dark:text-gray-400 hover:text-gray-900' }}">
-                    7 Dias
-                </button>
-                <button type="button" wire:click="aplicarPeriodoRapido('mes')" class="px-2.5 py-1 rounded text-xs font-medium transition {{ $periodoRapido === 'mes' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white' : 'text-gray-600 dark:text-gray-400 hover:text-gray-900' }}">
-                    30 Dias
-                </button>
+                @foreach([
+                    'hoje'      => 'Hoje',
+                    'semana'    => '7 Dias',
+                    'mes'       => '30 Dias',
+                    'trimestre' => '90 Dias',
+                ] as $pKey => $pLabel)
+                    <button type="button"
+                            wire:click="aplicarPeriodoRapido('{{ $pKey }}')"
+                            class="px-2.5 py-1 rounded text-xs font-medium transition {{ $periodoRapido === $pKey ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xs' : 'text-gray-600 dark:text-gray-400 hover:text-gray-900' }}">
+                        {{ $pLabel }}
+                    </button>
+                @endforeach
             </div>
 
             {{-- Intervalo Entre Datas --}}
@@ -62,50 +67,46 @@
 
     {{-- CARDS DE RESUMO (KPIs) --}}
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {{-- Card 1: Total Disparado --}}
         <div class="bg-white dark:bg-gray-800 p-5 rounded-lg border border-gray-200 dark:border-gray-700">
             <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Total disparado no período</span>
             <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
                 {{ number_format($kpis['total_disparos'], 0, ',', '.') }}
             </div>
             <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-2 text-xs text-gray-500 dark:text-gray-400">
-                <span><strong class="text-gray-700 dark:text-gray-200">{{ $kpis['emails_enviados'] }}</strong> e-mails</span>
+                <span><strong class="text-gray-700 dark:text-gray-200">{{ number_format($kpis['emails_enviados'], 0, ',', '.') }}</strong> e-mails</span>
                 <span>·</span>
-                <span><strong class="text-gray-700 dark:text-gray-200">{{ $kpis['whatsapp_enviados'] }}</strong> WhatsApp</span>
+                <span><strong class="text-gray-700 dark:text-gray-200">{{ number_format($kpis['whatsapp_enviados'], 0, ',', '.') }}</strong> WhatsApp</span>
             </div>
             @if(($kpis['whatsapp_enviados'] ?? 0) > 0)
                 <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
-                    WhatsApp entregues/lidos: <strong class="text-emerald-600 dark:text-emerald-400">{{ $kpis['whatsapp_entregues_lidos'] ?? 0 }}</strong> ({{ $kpis['taxa_whatsapp_entrega'] ?? 0 }}%)
-                    · <strong class="text-gray-700 dark:text-gray-200">{{ $kpis['whatsapp_lidos'] ?? 0 }}</strong> lidos
+                    WhatsApp entregues/lidos: <strong class="text-emerald-600 dark:text-emerald-400">{{ number_format($kpis['whatsapp_entregues_lidos'] ?? 0, 0, ',', '.') }}</strong> ({{ $kpis['taxa_whatsapp_entrega'] ?? 0 }}%)
+                    · <strong class="text-gray-700 dark:text-gray-200">{{ number_format($kpis['whatsapp_lidos'] ?? 0, 0, ',', '.') }}</strong> lidos
                 </p>
             @endif
         </div>
 
-        {{-- Card 2: E-mails Abertos --}}
         <div class="bg-white dark:bg-gray-800 p-5 rounded-lg border border-gray-200 dark:border-gray-700">
             <span class="text-xs font-medium text-gray-500 dark:text-gray-400">E-mails abertos (taxa)</span>
             <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-                {{ $kpis['emails_abertos_unicos'] }}
+                {{ number_format($kpis['emails_abertos_unicos'], 0, ',', '.') }}
                 <span class="text-sm font-medium text-gray-500 dark:text-gray-400">({{ $kpis['taxa_abertura'] }}%)</span>
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                De <strong class="text-gray-700 dark:text-gray-200">{{ $kpis['emails_enviados'] }}</strong> enviados · <strong class="text-gray-700 dark:text-gray-200">{{ $kpis['emails_aberturas_total'] }}</strong> leituras totais
+                De <strong class="text-gray-700 dark:text-gray-200">{{ number_format($kpis['emails_enviados'], 0, ',', '.') }}</strong> enviados · <strong class="text-gray-700 dark:text-gray-200">{{ number_format($kpis['emails_aberturas_total'], 0, ',', '.') }}</strong> leituras totais
             </p>
         </div>
 
-        {{-- Card 3: Links Internos e Cliques --}}
         <div class="bg-white dark:bg-gray-800 p-5 rounded-lg border border-gray-200 dark:border-gray-700">
             <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Links internos e cliques</span>
             <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-                {{ $kpis['links_cliques_total'] }}
+                {{ number_format($kpis['links_cliques_total'], 0, ',', '.') }}
                 <span class="text-xs font-medium text-gray-500 dark:text-gray-400">cliques</span>
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                <strong class="text-gray-700 dark:text-gray-200">{{ $kpis['emails_com_links'] }}</strong> c/ links · <strong class="text-gray-700 dark:text-gray-200">{{ $kpis['emails_clicados_unicos'] }}</strong> clicados ({{ $kpis['taxa_cliques_sobre_links'] }}%)
+                <strong class="text-gray-700 dark:text-gray-200">{{ number_format($kpis['emails_com_links'], 0, ',', '.') }}</strong> c/ links · <strong class="text-gray-700 dark:text-gray-200">{{ number_format($kpis['emails_clicados_unicos'], 0, ',', '.') }}</strong> clicados ({{ $kpis['taxa_cliques_sobre_links'] }}%)
             </p>
         </div>
 
-        {{-- Card 4: Esteiras e Automações Ativas --}}
         <div class="bg-white dark:bg-gray-800 p-5 rounded-lg border border-gray-200 dark:border-gray-700">
             <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Esteiras e regras ativas</span>
             <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
@@ -151,7 +152,7 @@
             </div>
         </div>
 
-        {{-- SEÇÃO 2: RELAÇÃO DE E-MAILS ENVIADOS, ABERTOS, COM LINKS E CLICADOS --}}
+        {{-- SEÇÃO 2: FUNIL DE E-MAILS E LINKS --}}
         <div class="space-y-3">
             <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                 2. Relação de e-mails: enviados, abertos, com links internos e cliques
@@ -172,7 +173,7 @@
             </div>
         </div>
 
-        {{-- SEÇÃO 3: TEMPLATES MAIS DISPARADOS E DISTRIBUIÇÃO POR CANAL --}}
+        {{-- SEÇÃO 3: TEMPLATES MAIS DISPARADOS E CANAIS --}}
         <div class="space-y-3">
             <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                 3. Desempenho por template e canal (E-mail e WhatsApp Suri)
@@ -193,7 +194,7 @@
             </div>
         </div>
 
-        {{-- SEÇÃO 4: ESTEIRAS DE AUTOMAÇÃO E RANKING DE LINKS CLICADOS --}}
+        {{-- SEÇÃO 4: ESTEIRAS E RANKING DE LINKS CLICADOS --}}
         <div class="space-y-4">
             <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                 4. Esteiras de automação e links internos mais clicados
@@ -207,13 +208,12 @@
                         wire:key="w-esteiras-{{ $dataInicio }}-{{ $dataFim }}" />
                 </div>
 
-                {{-- Ranking dos Links Internos Clicados --}}
                 <div class="lg:col-span-5 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-5 flex flex-col">
                     <div class="flex items-center justify-between border-b border-gray-200 dark:border-gray-700 pb-3 mb-3">
                         <h4 class="text-xs font-semibold text-gray-900 dark:text-white">
                             Links internos mais clicados
                         </h4>
-                        <span class="text-xs text-gray-500 dark:text-gray-400 font-mono">{{ $kpis['links_cliques_total'] }} clique(s)</span>
+                        <span class="text-xs text-gray-500 dark:text-gray-400 font-mono">{{ number_format($kpis['links_cliques_total'], 0, ',', '.') }} clique(s)</span>
                     </div>
 
                     <div class="divide-y divide-gray-100 dark:divide-gray-700 max-h-[260px] overflow-y-auto custom-scrollbar pr-1">
@@ -236,16 +236,12 @@
                 </div>
             </div>
 
-            {{-- Painel Detalhado das Esteiras de Automação --}}
+            {{-- Painel Detalhado das Esteiras --}}
             <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
                 <div class="px-5 py-3.5 border-b border-gray-200 dark:border-gray-700 flex flex-wrap items-center justify-between gap-2 bg-gray-50 dark:bg-gray-900">
                     <div>
-                        <h4 class="text-xs font-semibold text-gray-900 dark:text-white">
-                            Status das esteiras de disparo
-                        </h4>
-                        <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-                            Acompanhe em qual etapa cada régua de comunicação está operando.
-                        </p>
+                        <h4 class="text-xs font-semibold text-gray-900 dark:text-white">Status das esteiras de disparo</h4>
+                        <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">Acompanhe em qual etapa cada régua de comunicação está operando.</p>
                     </div>
                     @if($pode('comunicacao.esteira_disparo.listar'))
                         <a href="{{ route('esteiras.index') }}" class="text-xs font-medium text-purpura-600 dark:text-purpura-400 hover:underline">
@@ -266,20 +262,30 @@
                                     @else
                                         <span class="text-sm font-semibold text-gray-900 dark:text-white">{{ $est['nome'] }}</span>
                                     @endif
+
+                                    @if(!empty($est['evento_gatilho']))
+                                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800"
+                                              title="{{ $est['gatilho_label'] }}">
+                                            <i class="ph-fill ph-lightning"></i>
+                                            <code class="font-mono">{{ $est['evento_gatilho'] }}</code>
+                                        </span>
+                                    @endif
+
                                     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border {{ $est['progresso']['cor'] }}">
                                         {{ $est['progresso']['label'] }}
                                     </span>
+
                                     @if(!$est['status'])
                                         <span class="px-2 py-0.5 rounded text-[11px] font-medium bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
                                             Pausada
                                         </span>
                                     @endif
                                 </div>
+
                                 <p class="text-xs text-gray-500 dark:text-gray-400">
                                     Público: <span class="font-medium text-gray-700 dark:text-gray-300">{{ $est['contexto'] }}</span> · {{ $est['progresso']['detalhe'] }}
                                 </p>
 
-                                {{-- Cadência de Etapas --}}
                                 <div class="flex flex-wrap items-center gap-1.5 pt-1">
                                     @foreach($est['etapas'] as $etItem)
                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
@@ -296,8 +302,8 @@
 
                             <div class="flex items-center justify-between lg:justify-end gap-4 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-gray-100 dark:border-gray-700">
                                 <div class="text-left lg:text-right text-xs">
-                                    <span class="block font-semibold text-gray-900 dark:text-white">{{ $est['enviados'] }} enviado(s)</span>
-                                    <span class="block text-[11px] text-gray-500 dark:text-gray-400">{{ $est['poupados'] }} poupado(s)</span>
+                                    <span class="block font-semibold text-gray-900 dark:text-white">{{ number_format($est['enviados'], 0, ',', '.') }} enviado(s)</span>
+                                    <span class="block text-[11px] text-gray-500 dark:text-gray-400">{{ number_format($est['poupados'], 0, ',', '.') }} poupado(s)</span>
                                 </div>
                                 @if($pode('comunicacao.esteira_disparo.detalhar'))
                                     <a href="{{ route('esteiras.show', $est['id']) }}" class="px-3 py-1.5 rounded-md bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-gray-700 text-xs font-medium transition">

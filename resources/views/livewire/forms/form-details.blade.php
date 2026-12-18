@@ -273,7 +273,7 @@
             :registros="$respostas"
             :ordenacaoCampo="$ordenacaoCampo"
             :ordenacaoDirecao="$ordenacaoDirecao"
-            :permiteGrid="false">
+            >
 
             @forelse($respostas as $resp)
                 @php

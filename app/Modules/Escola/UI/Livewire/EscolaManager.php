@@ -41,7 +41,7 @@ class EscolaManager extends Component
     {
         $this->autorizarTela('instituicao.escolas.listar', 'gerenciamento de escolas');
         $this->breadcrumbs = BreadcrumbHelper::generate();
-        $this->permiteGrid = true;
+        
     }
 
     public function updating($nomePropriedade): void

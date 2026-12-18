@@ -5,23 +5,25 @@
 @endphp
 
 <div class="w-full relative">
-    
-    <x-page-header 
-        title="{{ $esteira->nome }}" 
+
+    <x-comunicacao-nav active="esteiras" />
+
+    <x-page-header
+        title="{{ $esteira->nome }}"
         subtitle="Histórico de disparos, destinatários e progresso por etapa"
         icon="ph ph-git-merge"
         badge="{{ $esteira->status ? 'Ativa' : 'Pausada' }}"
         :breadcrumbs="$breadcrumbs"
         :metricas="$metricas">
-        
+
         <x-slot name="actions">
             <a href="{{ route('esteiras.index') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
                 <i class="ph ph-arrow-left"></i> Voltar
             </a>
 
             @if($pode('comunicacao.esteira_disparo.adiantar_processamento'))
-                <button type="button" wire:click="processarEsteiraAgora" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    <i class="ph ph-arrows-clockwise"></i> Processar Fila Agora
+                <button type="button" wire:click="processarEsteiraAgora" wire:loading.attr="disabled" wire:target="processarEsteiraAgora" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700 disabled:opacity-60">
+                    <i class="ph ph-arrows-clockwise" wire:loading.class="animate-spin" wire:target="processarEsteiraAgora"></i> Processar Agora
                 </button>
             @endif
 
@@ -36,21 +38,29 @@
             @if($pode('comunicacao.esteira_disparo.pausar'))
                 <button type="button" wire:click="alternarStatusEsteira" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
                     <i class="ph {{ $esteira->status ? 'ph-pause' : 'ph-play' }}"></i>
-                    {{ $esteira->status ? 'Pausar Esteira' : 'Ativar Esteira' }}
+                    {{ $esteira->status ? 'Pausar' : 'Ativar' }}
                 </button>
             @endif
 
             @if($pode('comunicacao.esteira_disparo.editar'))
                 <a href="{{ route('esteiras.edit', $esteira->id) }}" class="btn btn--primary btn--medium bg-purpura-600 hover:bg-purpura-700 border-none">
-                    <i class="ph ph-pencil-simple"></i> Editar Esteira
+                    <i class="ph ph-pencil-simple"></i> Editar
                 </a>
             @endif
         </x-slot>
 
         <x-slot name="filters">
             <div class="w-full flex flex-col xl:flex-row xl:items-center justify-between gap-3 pt-1">
-                <!-- Resumo das Etapas -->
                 <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                    @if($esteira->isPorEvento())
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800 font-semibold"
+                              title="{{ $gatilhoLabel }}">
+                            <i class="ph-fill ph-lightning"></i>
+                            <code class="font-mono text-[11px]">{{ $esteira->evento_gatilho }}</code>
+                        </span>
+                        <span class="text-gray-300 dark:text-gray-600">→</span>
+                    @endif
+
                     @foreach($esteira->etapas as $et)
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-gray-100 text-gray-700 border border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700 font-medium">
                             <span class="font-mono text-[11px] text-gray-500">#{{ $et->ordem }}</span>
@@ -65,7 +75,6 @@
                     @endforeach
                 </div>
 
-                <!-- Filtros -->
                 <div class="flex flex-wrap items-center gap-2">
                     <div class="relative w-full sm:w-52">
                         <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
@@ -95,7 +104,7 @@
                     </div>
 
                     @if($filtro_busca !== '' || $filtro_etapa !== '' || $filtro_status !== '' || $filtro_data_inicio !== '' || $filtro_data_fim !== '')
-                        <button wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 hover:text-gray-900 bg-gray-100 rounded-lg transition">
+                        <button type="button" wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 hover:text-gray-900 bg-gray-100 rounded-lg transition">
                             Limpar
                         </button>
                     @endif
@@ -111,14 +120,14 @@
             </h3>
             <span class="text-xs text-gray-400">{{ $historico->total() }} registro(s)</span>
         </div>
-        
+
         <div class="overflow-x-auto custom-scrollbar">
             <table class="min-w-full w-full text-sm text-left text-gray-600 dark:text-gray-400">
                 <thead class="text-[11px] text-gray-500 dark:text-gray-400 uppercase border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40">
                     <tr>
                         <th class="px-5 py-3 font-medium">Data e Hora</th>
                         <th class="px-5 py-3 font-medium">Destinatário</th>
-                        <th class="px-5 py-3 font-medium">Etapa & Template</th>
+                        <th class="px-5 py-3 font-medium">Etapa &amp; Template</th>
                         <th class="px-5 py-3 font-medium text-center">Situação</th>
                         <th class="px-5 py-3 font-medium text-right">Ações</th>
                     </tr>
@@ -231,7 +240,7 @@
                 </tbody>
             </table>
         </div>
-        
+
         @if($historico->hasPages())
             <div class="p-4 border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800 flex justify-center">
                 {{ $historico->links('components.paginacao-customizada') }}
@@ -296,7 +305,7 @@
                             <div class="text-xs">
                                 <span class="font-bold text-gray-900 dark:text-white block">Enviar para todos, independente do gatilho da 1ª etapa</span>
                                 <span class="text-gray-500 dark:text-gray-400 leading-relaxed">
-                                    Ignora data fixa, atrasos (ex.: dias após inscrição) e prazos vencidos na 1ª mensagem, disparando para todo o público elegível.
+                                    Ignora data fixa, evento gatilho, atrasos e prazos vencidos na 1ª mensagem, disparando para todo o público elegível.
                                 </span>
                             </div>
                         </label>
@@ -322,10 +331,6 @@
                                 </span>
                             </div>
                         </label>
-                    </div>
-
-                    <div class="p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
-                        Os filtros de público, a trava de registros legado e as condições de saída continuam válidos. Se houver etapas seguintes com <strong>data fixa já vencida</strong>, ajuste as datas em <strong>Editar Esteira</strong> antes de ativar.
                     </div>
                 </div>
 

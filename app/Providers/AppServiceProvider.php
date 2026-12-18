@@ -68,6 +68,8 @@ class AppServiceProvider extends ServiceProvider
             });
         }
 
+        
+
         DB::listen(function (QueryExecuted $query): void {
             if ($query->time < 500) {
                 return;

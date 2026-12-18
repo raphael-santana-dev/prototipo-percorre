@@ -5,24 +5,24 @@
 @endphp
 
 <div class="w-full relative">
-    
-    <x-page-header 
-        title="Esteiras de Disparo" 
-        subtitle="Gerencie réguas de comunicação automatizadas em múltiplas etapas"
+
+    <x-comunicacao-nav active="esteiras" />
+
+    <x-page-header
+        title="Esteiras de Disparo"
+        subtitle="Gerencie réguas automatizadas por gatilho de evento ou por agendamento em múltiplas etapas"
         icon="ph ph-git-merge"
         badge=""
         :breadcrumbs="$breadcrumbs"
         :metricas="$metricas ?? null">
 
         <x-slot name="actions">
-            @if($pode('comunicacao.automacao.listar'))
-                <a href="{{ route('automacoes.index') }}" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    Gatilhos Simples
-                </a>
-            @endif
             @if($pode('comunicacao.esteira_disparo.adiantar_processamento'))
-                <button type="button" wire:click="processarAgora" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700">
-                    <i class="ph ph-play"></i> Executar Fila Agora
+                <button type="button" wire:click="processarAgora" wire:loading.attr="disabled" wire:target="processarAgora" class="btn btn--secondary btn--medium bg-white dark:bg-gray-800 dark:text-gray-200 dark:border-gray-700 disabled:opacity-60">
+                    <i class="ph ph-play" wire:loading.remove wire:target="processarAgora"></i>
+                    <i class="ph ph-spinner animate-spin" wire:loading wire:target="processarAgora"></i>
+                    <span wire:loading.remove wire:target="processarAgora">Executar Fila Agora</span>
+                    <span wire:loading wire:target="processarAgora">Processando...</span>
                 </button>
             @endif
             @if($pode('comunicacao.esteira_disparo.criar'))
@@ -33,8 +33,8 @@
         </x-slot>
     </x-page-header>
 
-    <x-table 
-        :headers="$this->headers" 
+    <x-table
+        :headers="$this->headers"
         :registros="$registros"
         :ordenacaoCampo="$ordenacaoCampo"
         :ordenacaoDirecao="$ordenacaoDirecao">
@@ -42,12 +42,23 @@
         <x-slot name="search">
             <div class="relative w-full sm:w-72 shrink-0">
                 <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
-                <input type="text" wire:model.live.debounce.300ms="filtro_busca" placeholder="Buscar esteira por nome..." class="w-full pl-9 h-9 bg-white border-gray-200 text-sm rounded-lg focus:ring-1 focus:ring-purpura-500 dark:bg-gray-800 dark:border-gray-700 dark:text-white">
+                <input type="text" wire:model.live.debounce.300ms="filtro_busca" placeholder="Buscar por nome ou gatilho..." class="w-full pl-9 h-9 bg-white border-gray-200 text-sm rounded-lg focus:ring-1 focus:ring-purpura-500 dark:bg-gray-800 dark:border-gray-700 dark:text-white">
             </div>
         </x-slot>
 
         <x-slot name="filters">
             <div class="flex flex-wrap items-center gap-2">
+                @if($temColunaGatilho)
+                    <div class="flex items-center h-9 px-2.5 rounded-lg border border-gray-200 bg-white dark:bg-gray-800 dark:border-gray-700">
+                        <span class="text-[11px] text-gray-400 mr-1.5">Disparo:</span>
+                        <select wire:model.live="filtro_modo" class="border-none bg-transparent text-xs font-medium text-gray-700 dark:text-gray-200 focus:ring-0 py-0 pl-1 pr-6 cursor-pointer">
+                            <option value="">Todos</option>
+                            <option value="evento">Por Gatilho de Evento</option>
+                            <option value="agendada">Por Público / Agenda</option>
+                        </select>
+                    </div>
+                @endif
+
                 <div class="flex items-center h-9 px-2.5 rounded-lg border border-gray-200 bg-white dark:bg-gray-800 dark:border-gray-700">
                     <span class="text-[11px] text-gray-400 mr-1.5">Status:</span>
                     <select wire:model.live="filtro_status" class="border-none bg-transparent text-xs font-medium text-gray-700 dark:text-gray-200 focus:ring-0 py-0 pl-1 pr-6 cursor-pointer">
@@ -69,8 +80,8 @@
                     </select>
                 </div>
 
-                @if($filtro_busca !== '' || $filtro_status !== '' || $filtro_publico !== '')
-                    <button wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 hover:text-gray-900 bg-gray-100 rounded-lg transition">
+                @if($filtro_busca !== '' || $filtro_status !== '' || $filtro_publico !== '' || $filtro_modo !== '')
+                    <button type="button" wire:click="limparFiltros" class="h-9 px-3 text-xs font-medium text-gray-500 hover:text-gray-900 bg-gray-100 dark:bg-gray-800 rounded-lg transition">
                         Limpar
                     </button>
                 @endif
@@ -78,19 +89,37 @@
         </x-slot>
 
         @forelse($registros as $esteira)
+            @php
+                $progresso = $progressoMap[$esteira->id] ?? [
+                    'label'   => 'Aguardando',
+                    'detalhe' => '-',
+                    'cor'     => 'bg-gray-100 text-gray-600 border-gray-200',
+                ];
+            @endphp
             <tr wire:key="esteira-row-{{ $esteira->id }}" class="hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors">
                 <td class="px-4 py-3 whitespace-nowrap text-xs font-mono text-gray-400">
                     #{{ str_pad($esteira->id, 3, '0', STR_PAD_LEFT) }}
                 </td>
 
                 <td class="px-4 py-3">
-                    @if($pode('comunicacao.esteira_disparo.detalhar'))
-                        <a href="{{ route('esteiras.show', $esteira->id) }}" class="text-sm font-semibold text-gray-900 dark:text-white hover:text-purpura-600 transition">
-                            {{ $esteira->nome }}
-                        </a>
-                    @else
-                        <span class="text-sm font-semibold text-gray-900 dark:text-white">{{ $esteira->nome }}</span>
-                    @endif
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        @if($pode('comunicacao.esteira_disparo.detalhar'))
+                            <a href="{{ route('esteiras.show', $esteira->id) }}" class="text-sm font-semibold text-gray-900 dark:text-white hover:text-purpura-600 transition">
+                                {{ $esteira->nome }}
+                            </a>
+                        @else
+                            <span class="text-sm font-semibold text-gray-900 dark:text-white">{{ $esteira->nome }}</span>
+                        @endif
+
+                        @if($esteira->isPorEvento())
+                            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800"
+                                  title="{{ $gatilhosLabels[$esteira->evento_gatilho] ?? $esteira->evento_gatilho }}">
+                                <i class="ph-fill ph-lightning"></i>
+                                <span class="font-mono">{{ $esteira->evento_gatilho }}</span>
+                            </span>
+                        @endif
+                    </div>
+
                     <div class="text-xs text-gray-500 mt-0.5">
                         @if($esteira->publico_alvo === 'inscricoes')
                             Inscrições: {{ $esteira->ciclo->nome ?? 'Todos os Ciclos' }}
@@ -134,14 +163,11 @@
                 </td>
 
                 <td class="px-4 py-3 whitespace-nowrap text-center">
-                    @php
-                        $progresso = \App\Modules\Comunicacao\Services\EsteiraComunicacaoService::obterResumoProgressoEsteira($esteira);
-                    @endphp
                     <div class="inline-flex flex-col items-center">
                         <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold border {{ $progresso['cor'] }}">
                             <span>{{ $progresso['label'] }}</span>
                         </span>
-                        <span class="text-[10px] text-gray-400 mt-0.5 truncate max-w-[150px]" title="{{ $progresso['detalhe'] }}">
+                        <span class="text-[10px] text-gray-400 mt-0.5 truncate max-w-[165px]" title="{{ $progresso['detalhe'] }}">
                             {{ $progresso['detalhe'] }}
                         </span>
                     </div>
@@ -150,10 +176,10 @@
                 <td class="px-4 py-3 whitespace-nowrap text-center">
                     @if($pode('comunicacao.esteira_disparo.detalhar'))
                         <a href="{{ route('esteiras.show', $esteira->id) }}" class="text-xs font-semibold text-gray-700 dark:text-gray-200 hover:text-purpura-600 underline decoration-gray-300 underline-offset-2">
-                            {{ $esteira->disparos_enviados_count }}
+                            {{ number_format($esteira->disparos_enviados_count, 0, ',', '.') }}
                         </a>
                     @else
-                        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">{{ $esteira->disparos_enviados_count }}</span>
+                        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">{{ number_format($esteira->disparos_enviados_count, 0, ',', '.') }}</span>
                     @endif
                 </td>
 
@@ -193,7 +219,7 @@
                             </a>
                         @endif
                         @if($pode('comunicacao.esteira_disparo.excluir'))
-                            <button wire:click="excluir({{ $esteira->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir Esteira" onclick="confirm('Excluir esta esteira e todo o seu histórico?') || event.stopImmediatePropagation()">
+                            <button type="button" wire:click="excluir({{ $esteira->id }})" class="p-1.5 text-gray-400 rounded hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-800 transition" title="Excluir Esteira" onclick="confirm('Excluir esta esteira e todo o seu histórico?') || event.stopImmediatePropagation()">
                                 <i class="text-base ph ph-trash"></i>
                             </button>
                         @endif
@@ -266,7 +292,7 @@
                             <div class="text-xs">
                                 <span class="font-bold text-gray-900 dark:text-white block">Enviar para todos, independente do gatilho da 1ª etapa</span>
                                 <span class="text-gray-500 dark:text-gray-400 leading-relaxed">
-                                    Ignora data fixa, atrasos (ex.: dias após inscrição) e prazos vencidos na 1ª mensagem, disparando para todo o público elegível.
+                                    Ignora data fixa, evento gatilho, atrasos e prazos vencidos na 1ª mensagem, disparando para todo o público elegível.
                                 </span>
                             </div>
                         </label>
@@ -292,10 +318,6 @@
                                 </span>
                             </div>
                         </label>
-                    </div>
-
-                    <div class="p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
-                        Os filtros de público, a trava de registros legado e as condições de saída continuam válidos. Se houver etapas seguintes com <strong>data fixa já vencida</strong>, ajuste as datas em <strong>Editar Esteira</strong> antes de ativar.
                     </div>
                 </div>
 
